@@ -289,6 +289,8 @@ end
 local sendOrders: () -> ()
 local refresh: () -> ()
 local playReport: (any, boolean?) -> ()
+local revealing = false -- playback is drawing the board
+local reportStart: { [number]: any } = {} -- round -> units at the start of that round
 
 local function boardUnits()
 	local shown = table.clone(state.units or {})
@@ -483,10 +485,13 @@ refresh = function()
 			end
 		end
 	end
+	renderSheet()
+	if revealing then
+		return -- playback owns the board until it ends
+	end
 	view:highlight(highlights, builder.selected)
 	view:setOrders(builder:list())
 	view:setUnits(boardUnits(), factionColors)
-	renderSheet()
 end
 
 sendOrders = function()
@@ -534,6 +539,7 @@ local playing = 0 -- playback id; a new playback or Skip stops the old one
 local speed = 1
 skipButton.Activated:Connect(function()
 	playing += 1
+	revealing = false
 	caption.Visible = false
 	cameraTarget = nil
 	refresh()
@@ -544,19 +550,57 @@ speedButton.Activated:Connect(function()
 end)
 
 local lastPlayed = -1
+
+-- Every order of the round, coloured by its owner, for the reveal.
+local function revealOrders(report: any, startUnits: any, skip: { [string]: boolean }): { any }
+	local out = {}
+	for at, r in report.resolution.results do
+		local u = startUnits[at]
+		if r.order.type ~= "hold" and not skip[at] then
+			local o = table.clone(r.order)
+			o.color = if u and r.order.type == "move" then factionColors[u.faction] else nil
+			table.insert(out, o)
+		end
+	end
+	return out
+end
+
+local function endReveal()
+	revealing = false
+	caption.Visible = false
+	cameraTarget = nil
+	refresh()
+end
+
 playReport = function(report: any, force: boolean?)
-	if report == nil or (not force and report.round == lastPlayed) then
+	if report == nil or report.resolution == nil or (not force and report.round == lastPlayed) then
 		return
 	end
 	lastPlayed = report.round
 	local scenes = Narrate.scenes(map, report)
-	if #scenes == 0 then
-		return
-	end
+	local startUnits = reportStart[report.round]
 	playing += 1
 	local id = playing
+	local res = report.resolution
 	task.spawn(function()
+		revealing = startUnits ~= nil
 		caption.Visible = true
+		local done: { [string]: boolean } = {} -- units whose arrows are finished
+		local board = if startUnits then table.clone(startUnits) else nil
+		local function redraw()
+			if board then
+				view:setUnits(board, factionColors)
+				view:setOrders(revealOrders(report, board, done))
+			end
+		end
+		-- 1. the reveal: everyone's arrows on the board as it stood
+		if board then
+			view:highlight({}, nil)
+			redraw()
+			captionText.Text = string.format("Round %d · orders revealed", report.round)
+			chipLabel.Visible = false
+			task.wait(2 / speed)
+		end
 		for i, sc in scenes do
 			if playing ~= id then
 				return
@@ -578,12 +622,37 @@ playReport = function(report: any, force: boolean?)
 				cameraTarget = sum / n
 			end
 			view:highlight(set, sc.focus[1])
-			task.wait(2.5 / speed)
+			if board then
+				task.wait(0.9 / speed)
+				if sc.kind == "build" then
+					for _, b in report.builds do
+						board[b.at] = { faction = b.faction, kind = b.kind }
+					end
+					redraw()
+				elseif sc.kind == "disband" then
+					view:removeUnit(sc.focus[1], 0.5 / speed)
+					board[sc.focus[1]] = nil
+				elseif sc.kind == "battle" or sc.kind == "moves" then
+					local province = sc.focus[1]
+					if sc.kind == "battle" and res.dislodged[province] then
+						view:removeUnit(province, 0.5 / speed)
+					end
+					for _, at in sc.focus do
+						local to = res.moved[at]
+						if to and (sc.kind == "moves" or to == province) and not done[at] then
+							view:animateMove(at, to, 0.8 / speed)
+						end
+						done[at] = true
+					end
+					view:setOrders(revealOrders(report, board, done))
+				end
+				task.wait(1.6 / speed)
+			else
+				task.wait(2.5 / speed)
+			end
 		end
 		if playing == id then
-			caption.Visible = false
-			cameraTarget = nil
-			refresh()
+			endReveal()
 		end
 	end)
 end
@@ -672,7 +741,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
 					dragStart = pos
 				end
 				-- show where it can go while dragging
-				view:highlight(OrderBuilder.new(map, state.units, state.you):candidates(), nil)
+				view:highlight(builder:dropTargets(id), id)
 			end
 		end
 		if dragFrom == nil and id then
@@ -731,12 +800,28 @@ UserInputService.InputChanged:Connect(function(input, processed)
 		cameraTarget = nil
 		focus -= Vector3.new(input.Delta.X, 0, input.Delta.Y) * zoom * 0.003
 	end
+	-- while dragging: light up legal targets, the one under the cursor brightest, with a live arrow
+	if dragFrom and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local from = dragFrom :: string
+		local pos = if input.UserInputType == Enum.UserInputType.Touch then Vector2.new(input.Position.X, input.Position.Y) else nil
+		local over = provinceUnderMouse(pos)
+		local targets = builder:dropTargets(from)
+		local preview = builder:list()
+		if over and targets[over] and over ~= from then
+			table.insert(preview, { unit = from, type = "move", to = over })
+		end
+		view:highlight(targets, if over and targets[over] then over else from)
+		view:setOrders(preview)
+	end
 end)
 
 -- State updates -----------------------------------------------------------------------------
 local lastPhaseKey = ""
 local function applyState(s: any)
 	local you = state.you
+	if s.lastReport and s.lastReport.round ~= lastPlayed and reportStart[s.lastReport.round] == nil then
+		reportStart[s.lastReport.round] = state.units -- the board before this round resolved
+	end
 	state = s
 	if state.you == nil then
 		state.you = you

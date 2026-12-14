@@ -917,6 +917,16 @@ test("builder: builds, disbands and the payload", function()
 	eq(#p.orders, 1)
 end)
 
+test("drag: drop targets include neighbours and coasts across your own fleets", function()
+	local b = OrderBuilder.new(map, board({ VHA = "VEL A", NGS = "VEL F", HDP = "VEL F", EGS = "KES F" }), "VEL")
+	local t = b:dropTargets("VHA")
+	assert(t.VHA and t.WOL and t.FRG and t.PIN and t.HMR, "itself and neighbours")
+	assert(t.HOL and t.BRP, "coasts along the chain")
+	eq(t.SUP, nil, "not through another player's fleet")
+	eq(t.NGS, nil, "armies can't stop at sea")
+	eq(next(b:dropTargets("EGS")), nil, "not your unit")
+end)
+
 -- Narrated playback ------------------------------------------------------------------------
 local Narrate = require("../src/shared/Core/Narrate")
 

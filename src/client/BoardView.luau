@@ -78,6 +78,7 @@ export type View = typeof(setmetatable(
 		parts: { [string]: { BasePart } },
 		baseColor: { [string]: Color3 },
 		unitFolder: Folder,
+		pieces: { [string]: Model },
 		arrowFolder: Folder,
 		centers: { [string]: Vector3 },
 		markers: { [string]: BasePart },
@@ -94,6 +95,7 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		parts = {},
 		baseColor = {},
 		unitFolder = Instance.new("Folder"),
+		pieces = {} :: { [string]: Model },
 		arrowFolder = Instance.new("Folder"),
 		centers = {},
 		markers = {},
@@ -261,6 +263,7 @@ end
 -- Units with ghost = true (hidden builds not yet placed) are drawn see-through.
 function BoardView.setUnits(self: View, units: { [string]: { faction: string, kind: string, ghost: boolean? } }, factionColors: { [string]: Color3 })
 	self.unitFolder:ClearAllChildren()
+	self.pieces = {}
 	for at, u in units do
 		local c = self.centers[at]
 		if c == nil then
@@ -309,7 +312,44 @@ function BoardView.setUnits(self: View, units: { [string]: { faction: string, ki
 			end
 		end
 		piece.Parent = self.unitFolder
+		self.pieces[at] = piece
 	end
+end
+
+local TweenService = game:GetService("TweenService")
+
+-- Playback: slide the unit drawn at `from` (as of the last setUnits) to `to`.
+function BoardView.animateMove(self: View, from: string, to: string, seconds: number)
+	local piece = self.pieces[from]
+	local a, b = self.centers[from], self.centers[to]
+	if piece == nil or a == nil or b == nil then
+		return
+	end
+	local delta = b - a
+	local info = TweenInfo.new(seconds, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
+	for _, part in piece:GetChildren() do
+		if part:IsA("BasePart") then
+			TweenService:Create(part, info, { CFrame = part.CFrame + delta }):Play()
+		end
+	end
+end
+
+-- Playback: fade out and remove the unit drawn at `at` (dislodged or disbanded).
+function BoardView.removeUnit(self: View, at: string, seconds: number)
+	local piece = self.pieces[at]
+	if piece == nil then
+		return
+	end
+	self.pieces[at] = nil
+	local info = TweenInfo.new(seconds)
+	for _, part in piece:GetChildren() do
+		if part:IsA("BasePart") then
+			TweenService:Create(part, info, { Transparency = 1 }):Play()
+		end
+	end
+	task.delay(seconds, function()
+		piece:Destroy()
+	end)
 end
 
 local ORDER_COLORS = {
@@ -332,7 +372,7 @@ function BoardView.setOrders(self: View, orders: { any })
 		if from == nil then
 			continue
 		end
-		local color = ORDER_COLORS[o.type] or Color3.new(1, 1, 1)
+		local color = o.color or ORDER_COLORS[o.type] or Color3.new(1, 1, 1)
 		if o.type == "move" and self.centers[o.to] then
 			local to = self.centers[o.to]
 			bar(self.arrowFolder, from + lift, to + lift - (to - from).Unit * 2, 0.6, color, Enum.Material.Neon)

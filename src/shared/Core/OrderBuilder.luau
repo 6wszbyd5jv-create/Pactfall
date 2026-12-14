@@ -282,6 +282,47 @@ function OrderBuilder.ferryChain(self: Builder, from: string, to: string): { str
 	return nil
 end
 
+-- Every province a drag of `from` can be dropped on (itself, neighbours, and coasts
+-- reachable along a chain of this faction's fleets), for highlighting while dragging.
+function OrderBuilder.dropTargets(self: Builder, from: string): { [string]: boolean }
+	local out: { [string]: boolean } = {}
+	local me = self.units[from]
+	if me == nil or me.faction ~= self.faction then
+		return out
+	end
+	out[from] = true
+	for to in (if me.kind == "army" then self.map.armyAdj[from] else self.map.fleetAdj[from]) do
+		out[to] = true
+	end
+	if me.kind == "army" and self.map.provinces[from].kind == "coast" then
+		local seen: { [string]: boolean } = {}
+		local queue: { string } = {}
+		local function push(sea: string)
+			local u = self.units[sea]
+			if not seen[sea] and u and u.faction == self.faction and u.kind == "fleet" and self.map.provinces[sea].kind == "sea" then
+				seen[sea] = true
+				table.insert(queue, sea)
+			end
+		end
+		for sea in self.map.fleetAdj[from] do
+			push(sea)
+		end
+		local head = 1
+		while head <= #queue do
+			local sea = queue[head]
+			head += 1
+			for nxt in self.map.fleetAdj[sea] do
+				if self.map.provinces[nxt].kind == "coast" then
+					out[nxt] = true
+				else
+					push(nxt)
+				end
+			end
+		end
+	end
+	return out
+end
+
 -- Which of this faction's units is ordered to move into `to` (other than `except`)?
 local function ownMoverInto(self: Builder, to: string, except: string): string?
 	for at, o in self.orders do
