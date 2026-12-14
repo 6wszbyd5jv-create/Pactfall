@@ -103,7 +103,10 @@
       }
     },
     "Lighting": {
-      "$className": "Lighting"
+      "$className": "Lighting",
+      "$properties": {
+        "Technology": "ShadowMap"
+      }
     },
     "Players": {
       "$className": "Players",
