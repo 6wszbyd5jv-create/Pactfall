@@ -187,9 +187,9 @@ for id, b in buttons do
 end
 
 StateChanged.OnClientEvent:Connect(function(s)
-	local you = state.you
+	local you = state.you or player:GetAttribute("Faction")
 	state = s
-	state.you = you
+	state.you = if you == "spectator" then nil else you
 	if s.phase ~= "orders" then
 		orders = {}
 	end

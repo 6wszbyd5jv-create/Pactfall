@@ -5,6 +5,7 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local Core = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Core")
 local Map = require(Core:WaitForChild("Map"))
@@ -16,8 +17,9 @@ local CONFIG = {
 	orderSeconds = 180,
 	retreatSeconds = 45,
 	musterSeconds = 45,
-	minPlayers = 2, -- empty seats hold their units ("civil disorder")
-	lobbySeconds = 20,
+	-- empty seats hold their units ("civil disorder"); solo play is allowed in Studio for testing
+	minPlayers = if RunService:IsStudio() then 1 else 2,
+	lobbySeconds = if RunService:IsStudio() then 3 else 20,
 }
 
 local map = Map.build(Map.Emberreach)
