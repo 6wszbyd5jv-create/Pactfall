@@ -12,6 +12,7 @@ default.project.json          Rojo project
 src/shared/Core/Map.luau       The Emberreach map (pure data + builder)
 src/shared/Core/Adjudicator.luau  Order resolution (hold/move/support/ferry)
 src/shared/Core/Phases.luau    Retreats, stronghold ownership, builds/disbands, victory
+src/shared/Core/Blitz.luau     Blitz rules: timed rounds, hidden builds, random retreats, peace switch
 src/shared/Core/OrderBuilder.luau  Click-to-order logic used by the client (tested)
 src/shared/Maps/               Playable maps (Europe1900 is the default) + Registry
 src/client/BoardView.luau      3D board: province shapes, units, order arrows
@@ -36,6 +37,26 @@ player; empty seats hold their units. Click one of your units, then:
 
 Orders are sent as you make them. Press **Ready** to end the turn early. Pan with WASD or
 right-drag, zoom with the mouse wheel. The Output window shows `[Pactfall]` debug lines.
+
+## Blitz mode (default)
+
+Set the Workspace attribute `Mode` to `classic` for Spring/Autumn turns instead.
+
+- 10 rounds, each a year: talks and orders share one 5-minute round. When every surviving
+  player is ready, a 5-second countdown ends it early; changing orders clears your ready.
+- Builds and disbands are hidden orders inside the round. Builds land first, on owned home
+  strongholds that were empty when the round started (any owned one with `buildAnywhere`).
+  A new unit holds that round; others may support it, and a supported attack can dislodge it.
+  Missed builds become armies in free homes; missed disbands remove the units farthest from home.
+- Ferries run along any chain of your own fleets. No split coasts.
+- Dislodged units get 20 seconds to pick a retreat, then the server picks one at random.
+- Strongholds change hands after every round.
+- Each player has a hidden peace/war switch (`SetPeace` remote). The game ends when more than
+  half of the surviving players are on peace, when one player is left, or after round 10.
+  Most strongholds wins; ties share the win.
+- Every resolution carries `explain`: each contested province with attackers, defender,
+  strengths and the supports that counted, every support's status (counted, cut, dislodged,
+  void, unused) with who cut it, and whether each ferry route held. Playback narrates from it.
 
 ## Maps
 
@@ -65,5 +86,6 @@ luau tests/run.luau
 
 ## Status
 
-- Rules engine, order entry and maps: tested outside Roblox (47 tests + importer round-trip).
+- Rules engine, blitz rules, order entry and maps: tested outside Roblox (67 tests + importer round-trip).
+- Blitz builds, disbands and the peace switch have server remotes but no client controls yet (phase 6).
 - Server loop, chat channels and the 3D board: not yet confirmed in Studio.

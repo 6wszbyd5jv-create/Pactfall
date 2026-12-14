@@ -1,7 +1,10 @@
 --!strict
--- Match loop: seats players, runs Spring/Autumn order phases, retreats and muster.
--- Orders stay on the server until the timer ends (or every seated player is ready),
--- then all are revealed and resolved at once.
+-- Match loop: seats players and runs the game.
+--   blitz (default): timed rounds, each a year; hidden builds, disbands and a hidden
+--     peace/war switch inside the round; random retreats on timeout (see Core/Blitz).
+--   classic: Spring/Autumn order phases, retreats and a separate muster phase.
+-- Set the Workspace attribute "Mode" to "classic" for the old loop.
+-- Orders stay on the server until the round ends, then all are revealed and resolved at once.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -11,6 +14,7 @@ local Core = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Core")
 local Map = require(Core:WaitForChild("Map"))
 local Adjudicator = require(Core:WaitForChild("Adjudicator"))
 local Phases = require(Core:WaitForChild("Phases"))
+local Blitz = require(Core:WaitForChild("Blitz"))
 local Registry = require(ReplicatedStorage.Shared:WaitForChild("Maps"):WaitForChild("Registry"))
 local Negotiation = require(script.Parent:WaitForChild("Negotiation"))
 
@@ -18,7 +22,11 @@ local function log(...)
 	print("[Pactfall]", ...)
 end
 
+local mode = workspace:GetAttribute("Mode") or "blitz"
+workspace:SetAttribute("Mode", mode)
+
 local CONFIG = {
+	-- blitz timings come from Blitz.defaults (5 min rounds, 20 s retreats, 10 rounds)
 	orderSeconds = 180,
 	retreatSeconds = 45,
 	musterSeconds = 45,
@@ -41,6 +49,9 @@ SubmitOrders.Parent = remotes
 local SetReady = Instance.new("RemoteEvent")
 SetReady.Name = "SetReady"
 SetReady.Parent = remotes
+local SetPeace = Instance.new("RemoteEvent") -- blitz: hidden peace/war switch
+SetPeace.Name = "SetPeace"
+SetPeace.Parent = remotes
 local StateChanged = Instance.new("RemoteEvent")
 StateChanged.Name = "StateChanged"
 StateChanged.Parent = remotes
@@ -53,7 +64,7 @@ remotes.Parent = ReplicatedStorage
 local init = Map.initialState(map)
 local match = {
 	year = 1,
-	season = "Spring" :: "Spring" | "Autumn",
+	season = "Spring" :: string, -- Spring/Autumn, or Round/Final round in blitz
 	phase = "lobby" :: "lobby" | "orders" | "retreats" | "muster" | "over",
 	deadline = 0,
 	units = init.units,
@@ -65,6 +76,13 @@ local match = {
 	retreatOptions = {} :: { [string]: { string } },
 	dislodged = {} :: any,
 	winner = nil :: string?,
+	-- blitz
+	game = nil :: any, -- Blitz.Game
+	clock = nil :: any, -- Blitz.Clock for the current round or retreat window
+	readyNeeds = nil :: { [string]: boolean }?, -- retreat window: only these factions need to be ready
+	builds = {} :: { [string]: any }, -- faction -> hidden builds
+	disbands = {} :: { [string]: any }, -- faction -> units picked to disband
+	lastReport = nil :: any, -- Blitz.RoundReport of the last round (builds, explain, retreats)
 }
 
 local function factionOf(player: Player): string?
@@ -79,8 +97,30 @@ local function factionOf(player: Player): string?
 	return nil
 end
 
+-- Seated, connected, surviving factions: the ones whose ready counts.
+local function activeFactions(): { string }
+	local alive = if match.game then Blitz.survivors(match.game) else nil
+	local out = {}
+	for f, uid in match.seats do
+		local needed = match.readyNeeds == nil or match.readyNeeds[f]
+		if needed and Players:GetPlayerByUserId(uid) and (alive == nil or table.find(alive, f)) then
+			table.insert(out, f)
+		end
+	end
+	return out
+end
+
 local function publicState()
+	local g = match.game
 	return {
+		mode = mode,
+		round = if g then g.round else nil,
+		maxRounds = if g then g.config.maxRounds else nil,
+		finalRound = if g then Blitz.isFinalRound(g) else nil,
+		allowance = if g and match.phase == "orders" then Blitz.allowance(g) else nil,
+		lastReport = match.lastReport,
+		endReason = if g then g.endReason else nil,
+		winners = if g then g.winners else nil,
 		year = match.year,
 		season = match.season,
 		phase = match.phase,
@@ -105,6 +145,12 @@ GetState.OnServerInvoke = function(player: Player)
 	s.you = factionOf(player)
 	s.mapName = mapName
 	s.yourOrders = if s.you then match.pending[s.you] else nil
+	if s.you and match.game then
+		s.yourBuilds = match.builds[s.you]
+		s.yourDisbands = match.disbands[s.you]
+		s.yourPeace = match.game.peace[s.you] == true
+		s.buildSites = Blitz.buildSites(match.game, s.you)
+	end
 	return s
 end
 
@@ -116,8 +162,37 @@ SubmitOrders.OnServerInvoke = function(player: Player, payload: any)
 		return false, "not seated"
 	end
 	if match.phase == "orders" then
+		-- blitz payload: { orders = {...}?, builds = {...}?, disbands = {...}? }; a plain list is orders
+		local orderList = payload
+		if mode == "blitz" and (payload.orders ~= nil or payload.builds ~= nil or payload.disbands ~= nil) then
+			orderList = payload.orders
+			if typeof(payload.builds) == "table" then
+				local builds = {}
+				for _, b in payload.builds do
+					if typeof(b) == "table" and typeof(b.at) == "string" then
+						table.insert(builds, { at = b.at, kind = if b.kind == "fleet" then "fleet" else "army" })
+					end
+				end
+				match.builds[f] = Blitz.validBuilds(match.game, f, builds)
+			end
+			if typeof(payload.disbands) == "table" then
+				local picks = {}
+				for _, at in payload.disbands do
+					if typeof(at) == "string" then
+						table.insert(picks, at)
+					end
+				end
+				match.disbands[f] = picks
+			end
+		end
+		if match.clock then
+			Blitz.ordersChanged(match.clock, f, workspace:GetServerTimeNow(), activeFactions())
+		end
+		if typeof(orderList) ~= "table" then
+			return true
+		end
 		local clean = {}
-		for _, o in payload do
+		for _, o in orderList do
 			if typeof(o) == "table" and typeof(o.unit) == "string" and match.units[o.unit]
 				and match.units[o.unit].faction == f then
 				table.insert(clean, {
@@ -159,8 +234,21 @@ SetReady.OnServerEvent:Connect(function(player: Player, isReady: any)
 	local f = factionOf(player)
 	if f and match.phase ~= "lobby" then
 		match.ready[f] = isReady == true
+		if match.clock then
+			Blitz.setReady(match.clock, f, isReady == true, workspace:GetServerTimeNow(), activeFactions())
+			match.ready = match.clock.ready
+			match.deadline = match.clock.endsAt
+		end
 		log(f, "ready =", match.ready[f])
 		broadcast()
+	end
+end)
+
+SetPeace.OnServerEvent:Connect(function(player: Player, peace: any)
+	local f = factionOf(player)
+	if f and match.game and not match.game.over then
+		Blitz.setPeace(match.game, f, peace == true)
+		-- private: nobody else learns the switch, so no broadcast
 	end
 end)
 
@@ -282,6 +370,74 @@ local function runMuster()
 	end
 end
 
+-- Blitz loop ---------------------------------------------------------------------------
+local function blitzWindow(seconds: number, countdown: number)
+	match.clock = Blitz.newClock(workspace:GetServerTimeNow(), seconds, countdown)
+	match.ready = match.clock.ready
+	match.deadline = match.clock.endsAt
+	broadcast()
+	while not Blitz.clockDone(match.clock, workspace:GetServerTimeNow()) do
+		match.deadline = match.clock.endsAt
+		task.wait(0.25)
+	end
+	match.clock = nil
+end
+
+local function runBlitz()
+	local g = Blitz.newGame(map, { units = match.units, owners = match.owners })
+	match.game = g
+	while not g.over do
+		match.phase = "orders"
+		match.season = if Blitz.isFinalRound(g) then "Final round" else "Round"
+		match.year = g.round
+		match.pending, match.builds, match.disbands = {}, {}, {}
+		log("round", g.round, "of", g.config.maxRounds)
+		blitzWindow(g.config.roundSeconds, g.config.readyCountdown)
+
+		local subs = {}
+		for _, fac in map.def.factions do
+			subs[fac.id] = { orders = match.pending[fac.id], builds = match.builds[fac.id], disbands = match.disbands[fac.id] }
+		end
+		local report = Blitz.resolveRound(g, subs)
+		for _, b in report.builds do
+			log("  build", b.faction, b.kind, b.at, if b.auto then "(auto)" else "")
+		end
+		for _, d in report.disbands do
+			log("  disband", d.faction, d.at, if d.auto then "(auto)" else "")
+		end
+		match.lastResolution = report.resolution
+		match.lastReport = report
+		match.units = g.units
+
+		if g.stage == "retreats" then
+			match.phase = "retreats"
+			match.dislodged = report.resolution.dislodged
+			match.retreatOptions = Blitz.retreatsNeeded(g)
+			match.pending = {}
+			local needs: { [string]: boolean } = {}
+			for _, d in match.dislodged do
+				needs[d.unit.faction] = true
+			end
+			match.readyNeeds = needs
+			blitzWindow(g.config.retreatSeconds, 0)
+			match.readyNeeds = nil
+		end
+		local choices = {}
+		for _, r in match.pending do
+			if match.phase == "retreats" then
+				for at, to in r do
+					choices[at] = to
+				end
+			end
+		end
+		Blitz.finishRound(g, choices)
+		match.units, match.owners = g.units, g.owners
+		match.dislodged, match.retreatOptions = {}, {}
+	end
+	match.winner = table.concat(g.winners or {}, ",")
+	log("game over:", g.endReason, "winners", match.winner)
+end
+
 task.spawn(function()
 	-- lobby: wait for enough players, then a short countdown
 	while true do
@@ -299,13 +455,17 @@ task.spawn(function()
 	broadcast()
 	task.wait(CONFIG.lobbySeconds)
 
-	while not match.winner do
-		match.season = "Spring"
-		runOrders()
-		match.season = "Autumn"
-		runOrders()
-		runMuster()
-		match.year += 1
+	if mode == "blitz" then
+		runBlitz()
+	else
+		while not match.winner do
+			match.season = "Spring"
+			runOrders()
+			match.season = "Autumn"
+			runOrders()
+			runMuster()
+			match.year += 1
+		end
 	end
 	match.phase = "over"
 	log("winner:", match.winner)

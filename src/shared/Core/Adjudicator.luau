@@ -32,6 +32,54 @@ export type OrderResult = {
 	order: Order, -- normalized order actually adjudicated
 	success: boolean,
 	reason: string?,
+	by: string?, -- supports: province of the unit that cut or dislodged the supporter
+}
+
+export type Options = {
+	ownFerriesOnly: boolean?, -- blitz: fleets may only ferry armies of their own faction
+}
+
+-- One unit's side in a fight: who, its strength, and the supports that counted.
+export type Side = {
+	unit: string, -- province the unit started in
+	faction: string,
+	strength: number,
+	supports: { string }, -- provinces of supporters whose support counted
+	ferried: boolean?,
+	success: boolean?, -- attackers only: did this move get in?
+	headToHead: boolean?, -- attackers only: fought a unit moving the other way
+}
+
+-- Every contested province (more than one unit trying to be there).
+export type Battle = {
+	province: string,
+	defender: Side?, -- unit that stays in the province (holding, supporting, ferrying or failed to leave)
+	attackers: { Side }, -- every move into the province, strongest first
+	outcome: "moved" | "dislodged" | "bounced" | "held",
+	winner: string?, -- province the winning attacker came from
+}
+
+export type SupportInfo = {
+	supporter: string,
+	faction: string,
+	target: string, -- unit being supported
+	to: string?, -- destination of the supported move (nil = support hold)
+	status: "counted" | "cut" | "dislodged" | "void" | "unused",
+	cutBy: string?, -- province of the attacker that cut (or dislodged) the supporter
+}
+
+export type FerryInfo = {
+	army: string,
+	to: string,
+	fleets: { string }, -- every fleet ordered to ferry this move
+	held: boolean, -- an unbroken chain of fleets carried the army
+}
+
+export type Explain = {
+	battles: { [string]: Battle },
+	supports: { [string]: SupportInfo }, -- keyed by supporter province
+	ferries: { [string]: FerryInfo }, -- keyed by army province
+	uncontested: { [string]: string }, -- from -> to for moves nobody else fought over
 }
 
 export type Resolution = {
@@ -39,6 +87,7 @@ export type Resolution = {
 	moved: { [string]: string }, -- from -> to for every successful move
 	dislodged: { [string]: { unit: Unit, by: string, byFerry: boolean } }, -- keyed by province
 	standoffs: { [string]: boolean }, -- provinces left empty because of a bounce
+	explain: Explain, -- why each result happened, for narrated playback
 }
 
 type Internal = {
@@ -63,7 +112,7 @@ end
 
 -- Validates orders against the board. Units without a valid order hold.
 -- Returns normalized orders and a map of province -> reason for anything rewritten.
-function Adjudicator.normalize(map: MapLike, units: Units, orders: { Order }): ({ [string]: Order }, { [string]: string })
+function Adjudicator.normalize(map: MapLike, units: Units, orders: { Order }, options: Options?): ({ [string]: Order }, { [string]: string })
 	local byUnit: { [string]: Order } = {}
 	local notes: { [string]: string } = {}
 	for _, o in orders do
@@ -102,6 +151,8 @@ function Adjudicator.normalize(map: MapLike, units: Units, orders: { Order }): (
 				ok, why = false, "only fleets at sea can ferry"
 			elseif target == nil or units[target] == nil or units[target].kind ~= "army" or o.to == nil then
 				ok, why = false, "no army to ferry"
+			elseif options and options.ownFerriesOnly and units[target].faction ~= u.faction then
+				ok, why = false, "can only ferry your own armies"
 			end
 		elseif o.type ~= "hold" then
 			ok, why = false, "unknown order type"
@@ -123,8 +174,8 @@ end
 
 local UNRESOLVED, GUESSING, RESOLVED = 0, 1, 2
 
-function Adjudicator.resolve(map: MapLike, units: Units, rawOrders: { Order }): Resolution
-	local normalized, notes = Adjudicator.normalize(map, units, rawOrders)
+function Adjudicator.resolve(map: MapLike, units: Units, rawOrders: { Order }, options: Options?): Resolution
+	local normalized, notes = Adjudicator.normalize(map, units, rawOrders, options)
 
 	-- Deterministic ordering of orders by province id.
 	local keys: { string } = {}
@@ -248,15 +299,19 @@ function Adjudicator.resolve(map: MapLike, units: Units, rawOrders: { Order }): 
 
 	-- Count successful supports for the move/hold of unit `target` (to = nil for hold),
 	-- ignoring supports from `excludeFaction`.
-	local function supportCount(target: string, to: string?, excludeFaction: string?): number
-		local n = 0
+	local function countedSupports(target: string, to: string?, excludeFaction: string?): { number }
+		local counted: { number } = {}
 		local key = target .. ">" .. (to or "")
 		for _, s in supportsFor[key] or {} do
 			if list[s].faction ~= excludeFaction and resolveOrder(s) then
-				n += 1
+				table.insert(counted, s)
 			end
 		end
-		return n
+		return counted
+	end
+
+	local function supportCount(target: string, to: string?, excludeFaction: string?): number
+		return #countedSupports(target, to, excludeFaction)
 	end
 
 	local function holdStrength(at: string): number
@@ -473,7 +528,13 @@ function Adjudicator.resolve(map: MapLike, units: Units, rawOrders: { Order }): 
 		resolveOrder(i)
 	end
 
-	local out: Resolution = { results = {}, moved = {}, dislodged = {}, standoffs = {} }
+	local out: Resolution = {
+		results = {},
+		moved = {},
+		dislodged = {},
+		standoffs = {},
+		explain = { battles = {}, supports = {}, ferries = {}, uncontested = {} },
+	}
 	for i, it in list do
 		local o = it.order
 		local ok = result[i]
@@ -491,6 +552,7 @@ function Adjudicator.resolve(map: MapLike, units: Units, rawOrders: { Order }): 
 		end
 		out.results[o.unit] = { order = o, success = ok, reason = reason }
 	end
+
 	for i, it in list do
 		local at = it.order.unit
 		local stays = it.order.type ~= "move" or not result[i]
@@ -515,6 +577,158 @@ function Adjudicator.resolve(map: MapLike, units: Units, rawOrders: { Order }): 
 		local occupied = units[at] ~= nil and out.moved[at] == nil and out.dislodged[at] == nil
 		if anyReal and not anyOk and not occupied then
 			out.standoffs[at] = true
+		end
+	end
+
+	-- Explain: who fought where, with what, and why supports did or didn't count. ----------
+	local explain = out.explain
+	local function provinces(idx: { number }): { string }
+		local names: { string } = {}
+		for _, k in idx do
+			table.insert(names, list[k].order.unit)
+		end
+		table.sort(names)
+		return names
+	end
+
+	-- the unit that cut support order s (an attacker from elsewhere with a real path), if any
+	local function cutterOf(s: number): string?
+		local it = list[s]
+		local into = it.order.to or it.order.target
+		local found: string? = nil
+		for _, m in movesInto[it.order.unit] or {} do
+			local attacker = list[m]
+			if attacker.faction ~= it.faction and attacker.order.unit ~= into and hasPath(m) then
+				if found == nil or attacker.order.unit < found then
+					found = attacker.order.unit
+				end
+			end
+		end
+		return found
+	end
+
+	local function dislodgerOf(at: string): string?
+		for _, m in movesInto[at] or {} do
+			if result[m] then
+				return list[m].order.unit
+			end
+		end
+		return nil
+	end
+
+	local excludedSupport: { [number]: boolean } = {}
+
+	local function attackerSide(i: number): Side
+		local it = list[i]
+		local from, to = it.order.unit, it.order.to :: string
+		local side: Side = {
+			unit = from,
+			faction = it.faction,
+			strength = 0,
+			supports = {},
+			ferried = it.ferried,
+			success = result[i],
+			headToHead = isHeadToHead(i) ~= nil,
+		}
+		if not hasPath(i) then
+			return side
+		end
+		local occupant = orderAt(to)
+		local exclude: string? = nil
+		if occupant ~= nil and not (not side.headToHead and occupant.order.type == "move" and result[indexOf[to]]) then
+			exclude = occupant.faction
+		end
+		local counted = countedSupports(from, to, exclude)
+		local key = from .. ">" .. to
+		for _, s in supportsFor[key] or {} do
+			if result[s] and not table.find(counted, s) then
+				excludedSupport[s] = true -- a faction's support never helps dislodge its own unit
+			end
+		end
+		side.supports = provinces(counted)
+		side.strength = if occupant ~= nil and occupant.faction == it.faction and exclude ~= nil then 0 else 1 + #counted
+		return side
+	end
+
+	for at, ms in movesInto do
+		local occupant = orderAt(at)
+		local occIdx = indexOf[at]
+		local occupantStays = occupant ~= nil and not (occupant.order.type == "move" and result[occIdx])
+		local occupantH2H = occupant ~= nil and occupant.order.type == "move" and isHeadToHead(occIdx) ~= nil
+			and list[isHeadToHead(occIdx) :: number].order.to == at
+		local winnerIdx: number? = nil
+		for _, m in ms do
+			if result[m] then
+				winnerIdx = m
+			end
+		end
+		if #ms == 1 and not occupantStays and not occupantH2H and winnerIdx ~= nil then
+			explain.uncontested[list[ms[1]].order.unit] = at
+			continue
+		end
+		local battle: Battle = { province = at, attackers = {}, outcome = "held" }
+		for _, m in ms do
+			table.insert(battle.attackers, attackerSide(m))
+		end
+		table.sort(battle.attackers, function(a: Side, b: Side)
+			if a.strength ~= b.strength then
+				return a.strength > b.strength
+			end
+			return a.unit < b.unit
+		end)
+		if occupant ~= nil and (occupantStays or occupantH2H) then
+			local counted: { number }
+			if occupant.order.type == "move" then
+				counted = if occupantH2H then countedSupports(at, occupant.order.to, nil) else {}
+			else
+				counted = countedSupports(at, nil, nil)
+			end
+			battle.defender = {
+				unit = at,
+				faction = occupant.faction,
+				strength = 1 + #counted,
+				supports = provinces(counted),
+				headToHead = occupantH2H or nil,
+			}
+		end
+		if winnerIdx ~= nil then
+			battle.winner = list[winnerIdx].order.unit
+			battle.outcome = if occupantStays then "dislodged" else "moved"
+		else
+			battle.outcome = if occupantStays then "held" else "bounced"
+		end
+		explain.battles[at] = battle
+	end
+
+	for i, it in list do
+		local o = it.order
+		if o.type == "support" then
+			local info: SupportInfo = {
+				supporter = o.unit,
+				faction = it.faction,
+				target = o.target :: string,
+				to = o.to,
+				status = "void",
+			}
+			if result[i] then
+				info.status = if excludedSupport[i] then "unused" else "counted"
+			elseif dislodgedAt(o.unit) then
+				info.status, info.cutBy = "dislodged", dislodgerOf(o.unit)
+			else
+				local cutter = cutterOf(i)
+				if cutter then
+					info.status, info.cutBy = "cut", cutter
+				end
+			end
+			explain.supports[o.unit] = info
+			out.results[o.unit].by = info.cutBy
+		elseif o.type == "move" and it.ferried then
+			local fleets: { string } = {}
+			for _, j in it.ferries do
+				table.insert(fleets, list[j].order.unit)
+			end
+			table.sort(fleets)
+			explain.ferries[o.unit] = { army = o.unit, to = o.to :: string, fleets = fleets, held = hasPath(i) }
 		end
 	end
 	return out
