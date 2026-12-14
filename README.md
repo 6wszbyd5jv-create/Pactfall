@@ -16,7 +16,8 @@ src/shared/Core/Blitz.luau     Blitz rules: timed rounds, hidden builds, random 
 src/shared/Core/Narrate.luau   Turns a round's results into captioned playback scenes
 src/shared/Core/OrderBuilder.luau  Drag- and click-to-order, builds and disbands (tested)
 src/shared/Maps/               Playable maps (Europe1900 is the default) + Registry
-src/client/BoardView.luau      3D board: province shapes, units, order arrows
+src/client/BoardView.luau      3D board: province shapes, units, order arrows, move animations
+src/client/Hud.luau, Ui.luau   Screen layout and shared styling
 src/server/GameService.server.luau  Seats, phase loop, timers, remotes
 src/server/Negotiation.luau    Council + private parley TextChannels
 src/client/BoardController.client.luau   Camera, input, HUD; sends orders as you make them
@@ -43,8 +44,9 @@ player; empty seats hold their units.
 - **Retreats**: pick a highlighted province or a button in the panel within 20 seconds.
 - **Ready** ends your round (5 s countdown once everyone is ready). **War/Peace** is your
   secret switch.
-- After each round the result plays back as captioned scenes; **Skip**, **2x speed**, or
-  **Replay last round** from the panel.
+- After each round every player's arrows are revealed, then units move scene by scene with a
+  caption and strength chip. **Only my battles**, **2x speed**, **Skip**, or **Replay** from the panel.
+- On touch, the drop point floats above your finger and snaps to the nearest legal province.
 
 Pan with WASD or right-drag, zoom with the mouse wheel. The Output window shows `[Pactfall]` debug lines.
 
