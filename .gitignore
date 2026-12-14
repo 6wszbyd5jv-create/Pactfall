@@ -1,4 +1,6 @@
 *.rbxl
 *.rbxlx
 *.lock
-/tools/
+/tools/**/data/
+/tools/**/__pycache__/
+/tools/**/out/
