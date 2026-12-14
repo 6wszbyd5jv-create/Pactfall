@@ -13,7 +13,8 @@ src/shared/Core/Map.luau       The Emberreach map (pure data + builder)
 src/shared/Core/Adjudicator.luau  Order resolution (hold/move/support/ferry)
 src/shared/Core/Phases.luau    Retreats, stronghold ownership, builds/disbands, victory
 src/shared/Core/Blitz.luau     Blitz rules: timed rounds, hidden builds, random retreats, peace switch
-src/shared/Core/OrderBuilder.luau  Click-to-order logic used by the client (tested)
+src/shared/Core/Narrate.luau   Turns a round's results into captioned playback scenes
+src/shared/Core/OrderBuilder.luau  Drag- and click-to-order, builds and disbands (tested)
 src/shared/Maps/               Playable maps (Europe1900 is the default) + Registry
 src/client/BoardView.luau      3D board: province shapes, units, order arrows
 src/server/GameService.server.luau  Seats, phase loop, timers, remotes
@@ -28,15 +29,24 @@ tools/import_map.py            Converts a community .map (DPjudge format) file i
 ## How to play (in Studio)
 
 Open `Pactfall.rbxlx` (or `rojo serve`) and press Play. In Studio a match starts with one
-player; empty seats hold their units. Click one of your units, then:
+player; empty seats hold their units.
 
-- click a neighbouring province to **move** (click the unit itself to **hold**),
-- press **S** (or the Support button), click the unit to support, then its destination
-  (click that unit again to support it holding),
-- for a fleet at sea press **F**, click the army, then where it is going.
+- **Drag** one of your units onto a province: onto itself to hold, onto an empty or enemy
+  province to move or attack, where another of your units is attacking to support it, onto
+  your own unit to support its hold, or onto a far coast to ferry across your own fleets.
+  If another player could also enter, a sheet asks: attack, or support one of them.
+- Or **click** a unit, then a province. With a unit selected, **S** supports, **F** ferries
+  (fleet at sea), **H** holds, **Esc** cancels. Click an order in the side panel to clear it.
+- **Builds**: when you own more strongholds than units, press Place army / Place fleet and
+  click a highlighted home stronghold. Builds are hidden and hold for the round.
+  **Disbands** work the same way with Pick units to disband.
+- **Retreats**: pick a highlighted province or a button in the panel within 20 seconds.
+- **Ready** ends your round (5 s countdown once everyone is ready). **War/Peace** is your
+  secret switch.
+- After each round the result plays back as captioned scenes; **Skip**, **2x speed**, or
+  **Replay last round** from the panel.
 
-Orders are sent as you make them. Press **Ready** to end the turn early. Pan with WASD or
-right-drag, zoom with the mouse wheel. The Output window shows `[Pactfall]` debug lines.
+Pan with WASD or right-drag, zoom with the mouse wheel. The Output window shows `[Pactfall]` debug lines.
 
 ## Blitz mode (default)
 
@@ -86,6 +96,7 @@ luau tests/run.luau
 
 ## Status
 
-- Rules engine, blitz rules, order entry and maps: tested outside Roblox (67 tests + importer round-trip).
-- Blitz builds, disbands and the peace switch have server remotes but no client controls yet (phase 6).
+- Rules engine, blitz rules, order entry, narration and maps: tested outside Roblox (76 tests + importer round-trip).
+- Client blitz controls (drag, builds, disbands, retreats, ready, peace, playback) type-check
+  but are not yet confirmed in Studio.
 - Server loop, chat channels and the 3D board: not yet confirmed in Studio.

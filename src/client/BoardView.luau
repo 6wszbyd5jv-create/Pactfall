@@ -258,7 +258,8 @@ function BoardView.highlight(self: View, set: { [string]: boolean }, selected: s
 	end
 end
 
-function BoardView.setUnits(self: View, units: { [string]: { faction: string, kind: string } }, factionColors: { [string]: Color3 })
+-- Units with ghost = true (hidden builds not yet placed) are drawn see-through.
+function BoardView.setUnits(self: View, units: { [string]: { faction: string, kind: string, ghost: boolean? } }, factionColors: { [string]: Color3 })
 	self.unitFolder:ClearAllChildren()
 	for at, u in units do
 		local c = self.centers[at]
@@ -300,6 +301,13 @@ function BoardView.setUnits(self: View, units: { [string]: { faction: string, ki
 			sail.Parent = piece
 		end
 		base.Parent = piece
+		if u.ghost then
+			for _, part in piece:GetChildren() do
+				if part:IsA("BasePart") then
+					part.Transparency = 0.55
+				end
+			end
+		end
 		piece.Parent = self.unitFolder
 	end
 end
@@ -310,6 +318,11 @@ local ORDER_COLORS = {
 	ferry = Color3.fromRGB(90, 200, 255),
 	hold = Color3.fromRGB(255, 255, 255),
 }
+
+-- Centre of a province on the board (for the camera).
+function BoardView.centerOf(self: View, id: string): Vector3?
+	return self.centers[id]
+end
 
 function BoardView.setOrders(self: View, orders: { any })
 	self.arrowFolder:ClearAllChildren()

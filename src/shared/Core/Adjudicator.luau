@@ -43,6 +43,7 @@ export type Options = {
 export type Side = {
 	unit: string, -- province the unit started in
 	faction: string,
+	kind: UnitKind,
 	strength: number,
 	supports: { string }, -- provinces of supporters whose support counted
 	ferried: boolean?,
@@ -624,6 +625,7 @@ function Adjudicator.resolve(map: MapLike, units: Units, rawOrders: { Order }, o
 		local side: Side = {
 			unit = from,
 			faction = it.faction,
+			kind = it.kind,
 			strength = 0,
 			supports = {},
 			ferried = it.ferried,
@@ -686,6 +688,7 @@ function Adjudicator.resolve(map: MapLike, units: Units, rawOrders: { Order }, o
 			battle.defender = {
 				unit = at,
 				faction = occupant.faction,
+				kind = occupant.kind,
 				strength = 1 + #counted,
 				supports = provinces(counted),
 				headToHead = occupantH2H or nil,

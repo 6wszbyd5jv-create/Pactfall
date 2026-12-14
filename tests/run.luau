@@ -833,6 +833,134 @@ test("blitz: a 10-round Europe game with random moves runs to the end", function
 	assert(#g.winners >= 1)
 end)
 
+-- Drag-to-order --------------------------------------------------------------------------
+local function orderOf(b, at)
+	local o = b.orders[at]
+	if o == nil then
+		return nil
+	end
+	return o.type .. " " .. tostring(o.target or "") .. ">" .. tostring(o.to or "")
+end
+
+test("drag: drop on itself holds, on an empty neighbour moves", function()
+	local b = OrderBuilder.new(map, board({ HMR = "VEL A", FRG = "VEL A" }), "VEL")
+	assert(b:drop("HMR", "HMR"))
+	eq(orderOf(b, "HMR"), "hold >")
+	assert(b:drop("HMR", "STN"))
+	eq(orderOf(b, "HMR"), "move >STN")
+end)
+
+test("drag: dropping where your unit attacks supports it; on your holding unit supports the hold", function()
+	local b = OrderBuilder.new(map, board({ HMR = "VEL A", FRG = "VEL A", VHA = "VEL F" }), "VEL")
+	b:drop("HMR", "STN")
+	assert(b:drop("FRG", "STN"))
+	eq(orderOf(b, "FRG"), "support HMR>STN")
+	assert(b:drop("VHA", "FRG"))
+	eq(orderOf(b, "VHA"), "support FRG>")
+end)
+
+test("drag: dropping on your unit that is leaving follows it in", function()
+	local b = OrderBuilder.new(map, board({ HMR = "VEL A", VHA = "VEL A" }), "VEL")
+	b:drop("HMR", "STN")
+	assert(b:drop("VHA", "HMR"))
+	eq(orderOf(b, "VHA"), "move >HMR")
+end)
+
+test("drag: attack or support? when another player could also enter", function()
+	local b = OrderBuilder.new(map, board({ HMR = "VEL A", STN = "SUN A", BRP = "SUN A", MOR = "TAR A" }), "VEL")
+	eq(b:drop("HMR", "STN"), false)
+	eq(#b.choices, 3)
+	eq(b.choices[1].label, "Attack STN")
+	eq(b.choices[2].label, "Support SUN BRP into STN")
+	eq(b.choices[3].label, "Support SUN STN holding")
+	assert(b:choose(2))
+	eq(orderOf(b, "HMR"), "support BRP>STN")
+	eq(b.choices, nil)
+	-- an enemy unit alone in the target, with nobody else around, is just attacked
+	local c = OrderBuilder.new(map, board({ HMR = "VEL A", PIN = "SUN A" }), "VEL")
+	assert(c:drop("HMR", "PIN"))
+	eq(orderOf(c, "HMR"), "move >PIN")
+end)
+
+test("drag: a ferry across a chain of your own fleets", function()
+	local b = OrderBuilder.new(map, board({ VHA = "VEL A", NGS = "VEL F", HDP = "VEL F" }), "VEL")
+	b:drop("HDP", "SGS")
+	assert(b:drop("VHA", "HOL"))
+	eq(orderOf(b, "VHA"), "move >HOL")
+	assert(b.orders.VHA.viaFerry)
+	eq(orderOf(b, "NGS"), "ferry VHA>HOL")
+	eq(orderOf(b, "HDP"), "ferry VHA>HOL")
+	assert(string.find(b.message, "HDP dropped its old order"), b.message)
+	local r = Adj.resolve(map, b.units, b:list(), { ownFerriesOnly = true })
+	eq(r.moved.VHA, "HOL")
+	local c = OrderBuilder.new(map, board({ VHA = "VEL A", NGS = "KES F", HDP = "VEL F" }), "VEL")
+	eq(c:drop("VHA", "HOL"), false)
+	eq(c.message, "No chain of your fleets reaches HOL.")
+end)
+
+test("builder: builds, disbands and the payload", function()
+	local b = OrderBuilder.new(map, board({ FRG = "VEL A", HOL = "VEL A" }), "VEL")
+	local sites = { "HMR", "VHA" }
+	eq(b:toggleBuild("HMR", "fleet", sites, 2), false, "no fleets inland")
+	assert(b:toggleBuild("HMR", "army", sites, 2))
+	eq(b:toggleBuild("WOL", "army", sites, 2), false, "not a site")
+	assert(b:toggleBuild("VHA", "fleet", sites, 2))
+	assert(b:toggleBuild("HMR", "army", sites, 2), "second tap removes it")
+	assert(b:toggleDisband("HOL", 1))
+	eq(b:toggleDisband("FRG", 1), false, "only one needed")
+	b:drop("FRG", "STN")
+	local p = b:payload()
+	eq(#p.builds, 1)
+	eq(p.builds[1].at, "VHA")
+	eq(p.builds[1].kind, "fleet")
+	eq(table.concat(p.disbands, ","), "HOL")
+	eq(#p.orders, 1)
+end)
+
+-- Narrated playback ------------------------------------------------------------------------
+local Narrate = require("../src/shared/Core/Narrate")
+
+test("narrate: builds first, then the battle with its supports and strength chip", function()
+	local g = buildScene()
+	local rep = Blitz.resolveRound(g, {
+		VEL = sub({ "FRG S HMR" }, { { at = "HMR", kind = "army" } }),
+		SUN = sub({ "STN - HMR", "PIN S STN - HMR" }),
+	})
+	local scenes = Narrate.scenes(map, rep)
+	eq(scenes[1].kind, "build")
+	eq(scenes[1].text, "Vellmark builds an army in Highmoor.")
+	local battle
+	for _, sc in scenes do
+		if sc.kind == "battle" then
+			battle = sc
+		end
+	end
+	eq(battle.text, "Vellmark holds Highmoor against Sunhold, supported from Frostgate.")
+	eq(battle.chip, "2 vs 2")
+end)
+
+test("narrate: cut supports come before battles and name who cut them", function()
+	local r = run(
+		{ HMR = "VEL A", FRG = "VEL A", STN = "SUN A", BRP = "SUN A" },
+		{ "HMR - STN", "FRG S HMR - STN", "BRP - FRG" }
+	)
+	local scenes = Narrate.scenes(map, { builds = {}, disbands = {}, resolution = r })
+	eq(scenes[1].kind, "cut")
+	eq(scenes[1].text, "Vellmark tries to support the move from Highmoor into Stonereach from Frostgate, but Sunhold's attack from Brightpass cuts the support.")
+end)
+
+test("narrate: a dislodge, and dependent fights in order", function()
+	local r = run({ HMR = "VEL A", FRG = "VEL A", STN = "SUN A" }, { "HMR - STN", "FRG S HMR - STN" })
+	local scenes = Narrate.scenes(map, { resolution = r })
+	eq(scenes[1].text, "The Vellmark army from Highmoor takes Stonereach from Sunhold, supported from Frostgate.")
+	eq(scenes[1].chip, "2 vs 1")
+	-- HMR's defender tried to move to STN, so the STN fight is shown first
+	local d = run({ VHA = "VEL A", HMR = "SUN A", STN = "TAR A" }, { "VHA - HMR", "HMR - STN" })
+	local sc = Narrate.scenes(map, { resolution = d })
+	eq(sc[1].focus[1], "STN")
+	eq(sc[2].focus[1], "HMR")
+end)
+
 print(string.format("%d passed, %d failed", passed, failed))
 if failed > 0 then
 	error("tests failed")

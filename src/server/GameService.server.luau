@@ -121,6 +121,15 @@ local function publicState()
 		lastReport = match.lastReport,
 		endReason = if g then g.endReason else nil,
 		winners = if g then g.winners else nil,
+		buildAnywhere = if g then g.config.buildAnywhere else nil,
+		-- retreats: dislodged province -> owning faction (the units are off the board)
+		dislodgedBy = (function()
+			local out = {}
+			for at, d in match.dislodged do
+				out[at] = d.unit.faction
+			end
+			return out
+		end)(),
 		year = match.year,
 		season = match.season,
 		phase = match.phase,
@@ -185,8 +194,10 @@ SubmitOrders.OnServerInvoke = function(player: Player, payload: any)
 				match.disbands[f] = picks
 			end
 		end
-		if match.clock then
+		if match.clock and match.clock.ready[f] then
 			Blitz.ordersChanged(match.clock, f, workspace:GetServerTimeNow(), activeFactions())
+			match.deadline = match.clock.endsAt
+			broadcast()
 		end
 		if typeof(orderList) ~= "table" then
 			return true

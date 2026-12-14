@@ -6,6 +6,16 @@
 --   Mode support: click the unit to support, then its destination (click it again = support hold)
 --   Mode ferry:   click the army to carry, then where it is going
 --   cancel() clears the selection; setMode() switches mode for the selected unit.
+--
+-- Drag-to-order (drop): drag one of your units and drop it on a province.
+--   back onto itself                      -> hold
+--   onto your unit that is leaving        -> move in behind it
+--   onto your unit that stays             -> support it holding
+--   where your other unit is moving       -> support that move (the arrows merge)
+--   a far coast across your own fleets    -> ferry: every fleet in the chain gets a ferry order
+--   where another player could also enter -> a choice: attack, or support one of them / the defender
+--   anywhere else in reach                -> move or attack
+-- Builds and disbands (blitz) are kept here too, so the client sends one payload.
 
 export type Mode = "move" | "support" | "ferry"
 export type Order = { unit: string, type: string, to: string?, target: string?, viaFerry: boolean? }
@@ -21,6 +31,8 @@ type Units = { [string]: { faction: string, kind: string } }
 local OrderBuilder = {}
 OrderBuilder.__index = OrderBuilder
 
+export type Choice = { label: string, orders: { Order } }
+
 export type Builder = typeof(setmetatable(
 	{} :: {
 		map: MapLike,
@@ -31,6 +43,9 @@ export type Builder = typeof(setmetatable(
 		mode: Mode,
 		target: string?,
 		message: string,
+		choices: { Choice }?, -- pending "attack or support?" choice after a drop
+		builds: { [string]: string }, -- province -> "army" | "fleet"
+		disbands: { [string]: boolean },
 	},
 	OrderBuilder
 ))
@@ -45,6 +60,9 @@ function OrderBuilder.new(map: MapLike, units: Units, faction: string?): Builder
 		mode = "move" :: Mode,
 		target = nil :: string?,
 		message = "",
+		choices = nil :: { Choice }?,
+		builds = {} :: { [string]: string },
+		disbands = {} :: { [string]: boolean },
 	}, OrderBuilder)
 	self.message = self:hint()
 	return self
@@ -60,11 +78,14 @@ function OrderBuilder.reset(self: Builder, units: Units, faction: string?)
 	self.units = units
 	self.faction = faction
 	self.orders = {}
+	self.builds = {}
+	self.disbands = {}
 	self:cancel()
 end
 
 function OrderBuilder.cancel(self: Builder)
 	self.selected, self.target, self.mode = nil, nil, "move"
+	self.choices = nil
 	self.message = self:hint()
 end
 
@@ -213,6 +234,252 @@ function OrderBuilder.click(self: Builder, id: string): boolean
 	end
 	self:cancel()
 	return true
+end
+
+-- Drag-to-order ------------------------------------------------------------------------
+
+-- Shortest chain of this faction's fleets at sea carrying an army from `from` to `to`.
+function OrderBuilder.ferryChain(self: Builder, from: string, to: string): { string }?
+	local faction = self.faction
+	local function ownFleetAt(sea: string): boolean
+		local u = self.units[sea]
+		return u ~= nil and u.faction == faction and u.kind == "fleet" and self.map.provinces[sea].kind == "sea"
+	end
+	local prev: { [string]: string } = {}
+	local queue: { string } = {}
+	for sea in self.map.fleetAdj[from] do
+		if ownFleetAt(sea) then
+			prev[sea] = from
+			table.insert(queue, sea)
+		end
+	end
+	table.sort(queue)
+	local head = 1
+	while head <= #queue do
+		local sea = queue[head]
+		head += 1
+		if self.map.fleetAdj[sea][to] then
+			local chain: { string } = {}
+			local cur = sea
+			while cur ~= from do
+				table.insert(chain, 1, cur)
+				cur = prev[cur]
+			end
+			return chain
+		end
+		local nexts: { string } = {}
+		for nxt in self.map.fleetAdj[sea] do
+			if prev[nxt] == nil and ownFleetAt(nxt) then
+				table.insert(nexts, nxt)
+			end
+		end
+		table.sort(nexts)
+		for _, nxt in nexts do
+			prev[nxt] = sea
+			table.insert(queue, nxt)
+		end
+	end
+	return nil
+end
+
+-- Which of this faction's units is ordered to move into `to` (other than `except`)?
+local function ownMoverInto(self: Builder, to: string, except: string): string?
+	for at, o in self.orders do
+		if at ~= except and o.type == "move" and o.to == to then
+			return at
+		end
+	end
+	return nil
+end
+
+local function apply(self: Builder, list: { Order })
+	local replaced: { string } = {}
+	for _, o in list do
+		local old = self.orders[o.unit]
+		if o.type == "ferry" and old and old.type ~= "ferry" and old.type ~= "hold" then
+			table.insert(replaced, o.unit)
+		end
+		self.orders[o.unit] = o
+	end
+	self.selected, self.target, self.mode, self.choices = nil, nil, "move", nil
+	self.message = if #replaced > 0
+		then table.concat(replaced, ", ") .. " dropped its old order to ferry."
+		else OrderBuilder.describe(list[1]) .. "."
+end
+
+-- Drop unit `from` on province `to`. Returns true when an order was set; when the drop
+-- could mean two things, sets self.choices and returns false until choose() is called.
+function OrderBuilder.drop(self: Builder, from: string, to: string): boolean
+	local me = self.units[from]
+	self.choices = nil
+	if me == nil or self.faction == nil or me.faction ~= self.faction or self.map.provinces[to] == nil then
+		self.message = "Drag one of your own units."
+		return false
+	end
+	if to == from then
+		apply(self, { { unit = from, type = "hold" } })
+		return true
+	end
+	local adj = adjacent(self.map, me.kind, from, to)
+	local there = self.units[to]
+	if there and there.faction == self.faction then
+		local theirs = self.orders[to]
+		if theirs and theirs.type == "move" then
+			if not adj then
+				self.message = from .. " can't reach " .. to .. "."
+				return false
+			end
+			apply(self, { { unit = from, type = "move", to = to } })
+			return true
+		end
+		if not adj then
+			self.message = from .. " can't reach " .. to .. " to support it."
+			return false
+		end
+		apply(self, { { unit = from, type = "support", target = to } })
+		return true
+	end
+	local mover = ownMoverInto(self, to, from)
+	if mover and adj then
+		apply(self, { { unit = from, type = "support", target = mover, to = to } })
+		return true
+	end
+	if not adj then
+		local p, q = self.map.provinces[from], self.map.provinces[to]
+		if me.kind == "army" and p.kind == "coast" and q.kind == "coast" then
+			local chain = self:ferryChain(from, to)
+			if chain then
+				local list: { Order } = { { unit = from, type = "move", to = to, viaFerry = true } }
+				for _, sea in chain do
+					table.insert(list, { unit = sea, type = "ferry", target = from, to = to })
+				end
+				apply(self, list)
+				return true
+			end
+			self.message = "No chain of your fleets reaches " .. to .. "."
+			return false
+		end
+		self.message = from .. " can't reach " .. to .. "."
+		return false
+	end
+	-- Could another player's unit also enter? Then ask: attack, or support someone.
+	local others: { string } = {}
+	for at, u in self.units do
+		if at ~= to and at ~= from and u.faction ~= self.faction and adjacent(self.map, u.kind, at, to) then
+			table.insert(others, at)
+		end
+	end
+	table.sort(others)
+	local attack: Order = { unit = from, type = "move", to = to }
+	if #others == 0 then
+		apply(self, { attack })
+		return true
+	end
+	local choices: { Choice } = {
+		{ label = (if there then "Attack " else "Move to ") .. to, orders = { attack } },
+	}
+	for _, at in others do
+		table.insert(choices, {
+			label = "Support " .. self.units[at].faction .. " " .. at .. " into " .. to,
+			orders = { { unit = from, type = "support", target = at, to = to } },
+		})
+	end
+	if there then
+		table.insert(choices, {
+			label = "Support " .. there.faction .. " " .. to .. " holding",
+			orders = { { unit = from, type = "support", target = to } },
+		})
+	end
+	self.choices = choices
+	self.selected = from
+	self.message = "Attack or support?"
+	return false
+end
+
+function OrderBuilder.choose(self: Builder, index: number): boolean
+	local c = self.choices and self.choices[index]
+	if c == nil then
+		return false
+	end
+	apply(self, c.orders)
+	return true
+end
+
+function OrderBuilder.clearOrder(self: Builder, unit: string)
+	self.orders[unit] = nil
+	self.message = unit .. " will hold."
+end
+
+-- Builds and disbands --------------------------------------------------------------------
+
+-- Place (or remove, if one is already there) a build. sites: legal build provinces;
+-- allowance: how many builds this faction has.
+function OrderBuilder.toggleBuild(self: Builder, at: string, kind: string, sites: { string }, allowance: number): boolean
+	if self.builds[at] then
+		self.builds[at] = nil
+		self.message = "Build removed from " .. at .. "."
+		return true
+	end
+	if not table.find(sites, at) then
+		self.message = at .. " can't take a build (it must be an empty home stronghold you own)."
+		return false
+	end
+	if kind == "fleet" and self.map.provinces[at].kind ~= "coast" then
+		self.message = "Fleets can only be built on a coast."
+		return false
+	end
+	local n = 0
+	for _ in self.builds do
+		n += 1
+	end
+	if n >= allowance then
+		self.message = "No builds left."
+		return false
+	end
+	self.builds[at] = kind
+	self.message = "Building a " .. kind .. " in " .. at .. ". It holds this round."
+	return true
+end
+
+function OrderBuilder.toggleDisband(self: Builder, at: string, needed: number): boolean
+	if self.disbands[at] then
+		self.disbands[at] = nil
+		self.message = at .. " will not be disbanded."
+		return true
+	end
+	local u = self.units[at]
+	if u == nil or u.faction ~= self.faction then
+		self.message = "Pick one of your own units to disband."
+		return false
+	end
+	local n = 0
+	for _ in self.disbands do
+		n += 1
+	end
+	if n >= needed then
+		self.message = "You've picked enough units to disband."
+		return false
+	end
+	self.disbands[at] = true
+	self.message = at .. " will be disbanded."
+	return true
+end
+
+-- Everything to send to the server.
+function OrderBuilder.payload(self: Builder)
+	local builds: { { at: string, kind: string } } = {}
+	for at, kind in self.builds do
+		table.insert(builds, { at = at, kind = kind })
+	end
+	table.sort(builds, function(a: { at: string, kind: string }, b: { at: string, kind: string })
+		return a.at < b.at
+	end)
+	local disbands = {}
+	for at in self.disbands do
+		table.insert(disbands, at)
+	end
+	table.sort(disbands)
+	return { orders = self:list(), builds = builds, disbands = disbands }
 end
 
 function OrderBuilder.list(self: Builder): { Order }
