@@ -1,206 +1,341 @@
 --!strict
--- Placeholder 2D board: shows provinces, units and owners; lets the player write orders.
--- Click your unit, pick Hold / Move / Support / Ferry, then click the province(s) involved.
--- Meant to be replaced by a 3D tabletop later; the order flow stays the same.
+-- The player's view: a 3D board, a top-down camera and click-to-order.
+--   Left click: select your unit / pick a province.   H hold, M move, S support, F ferry, Esc cancel.
+--   WASD or arrow keys pan, mouse wheel zooms, right-drag pans.
+-- Orders are sent to the server after every change; press Ready to end the turn early.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 
-local Core = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Core")
+local function log(...)
+	print("[Pactfall client]", ...)
+end
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Core = Shared:WaitForChild("Core")
 local Map = require(Core:WaitForChild("Map"))
+local OrderBuilder = require(Core:WaitForChild("OrderBuilder"))
+local Registry = require(Shared:WaitForChild("Maps"):WaitForChild("Registry"))
+local BoardView = require(script.Parent:WaitForChild("BoardView"))
+
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 local SubmitOrders = remotes:WaitForChild("SubmitOrders") :: RemoteFunction
 local SetReady = remotes:WaitForChild("SetReady") :: RemoteEvent
 local StateChanged = remotes:WaitForChild("StateChanged") :: RemoteEvent
 local GetState = remotes:WaitForChild("GetState") :: RemoteFunction
 
-local map = Map.build(Map.Emberreach)
 local player = Players.LocalPlayer
+local state: any = GetState:InvokeServer()
+log("joined; faction =", state.you, "phase =", state.phase, "map =", state.mapName)
 
+local entry = Registry.get(state.mapName)
+local map = Map.build(entry.def)
+local factionColors: { [string]: Color3 } = {}
+for _, f in map.def.factions do
+	factionColors[f.id] = Color3.fromRGB(f.color.r, f.color.g, f.color.b)
+end
+
+local view = BoardView.new(map, entry.geometry, factionColors)
+view.root.Parent = workspace
+local builder = OrderBuilder.new(map, state.units, state.you)
+
+-- Camera ---------------------------------------------------------------------------------
+local camera = workspace.CurrentCamera
+local focus = Vector3.new(0, 0, 0)
+local zoom = 170
+local function updateCamera()
+	camera.CameraType = Enum.CameraType.Scriptable
+	local eye = focus + Vector3.new(0, zoom, zoom * 0.45)
+	camera.CFrame = CFrame.lookAt(eye, focus)
+end
+RunService.RenderStepped:Connect(function(dt)
+	local speed = zoom * 0.9 * dt
+	local move = Vector3.zero
+	if not UserInputService:GetFocusedTextBox() then
+		if UserInputService:IsKeyDown(Enum.KeyCode.W) or UserInputService:IsKeyDown(Enum.KeyCode.Up) then
+			move += Vector3.new(0, 0, -1)
+		end
+		if UserInputService:IsKeyDown(Enum.KeyCode.S) and not UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) or UserInputService:IsKeyDown(Enum.KeyCode.Down) then
+			-- plain S is "support" when a unit is selected
+			if builder.selected == nil or UserInputService:IsKeyDown(Enum.KeyCode.Down) then
+				move += Vector3.new(0, 0, 1)
+			end
+		end
+		if UserInputService:IsKeyDown(Enum.KeyCode.A) or UserInputService:IsKeyDown(Enum.KeyCode.Left) then
+			move += Vector3.new(-1, 0, 0)
+		end
+		if UserInputService:IsKeyDown(Enum.KeyCode.D) or UserInputService:IsKeyDown(Enum.KeyCode.Right) then
+			move += Vector3.new(1, 0, 0)
+		end
+	end
+	focus += move * speed
+	updateCamera()
+end)
+
+-- HUD -------------------------------------------------------------------------------------
 local gui = Instance.new("ScreenGui")
-gui.Name = "PactfallBoard"
+gui.Name = "PactfallHud"
 gui.ResetOnSpawn = false
 gui.Parent = player:WaitForChild("PlayerGui")
 
-local boardFrame = Instance.new("Frame")
-boardFrame.Size = UDim2.fromScale(0.6, 0.85)
-boardFrame.Position = UDim2.fromScale(0.02, 0.1)
-boardFrame.BackgroundColor3 = Color3.fromRGB(28, 34, 44)
-boardFrame.Parent = gui
-local aspect = Instance.new("UIAspectRatioConstraint")
-aspect.Parent = boardFrame
+local top = Instance.new("TextLabel")
+top.Size = UDim2.new(1, 0, 0, 34)
+top.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+top.BackgroundTransparency = 0.2
+top.TextColor3 = Color3.new(1, 1, 1)
+top.Font = Enum.Font.GothamBold
+top.TextSize = 20
+top.Parent = gui
 
-local status = Instance.new("TextLabel")
-status.Size = UDim2.fromScale(0.6, 0.06)
-status.Position = UDim2.fromScale(0.02, 0.02)
-status.BackgroundTransparency = 1
-status.TextColor3 = Color3.new(1, 1, 1)
-status.TextScaled = true
-status.Parent = gui
+local hint = Instance.new("TextLabel")
+hint.Size = UDim2.new(1, 0, 0, 28)
+hint.Position = UDim2.fromOffset(0, 34)
+hint.BackgroundTransparency = 0.4
+hint.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+hint.TextColor3 = Color3.fromRGB(255, 235, 150)
+hint.Font = Enum.Font.Gotham
+hint.TextSize = 18
+hint.Parent = gui
 
-local panel = Instance.new("Frame")
-panel.Size = UDim2.fromScale(0.3, 0.85)
-panel.Position = UDim2.fromScale(0.66, 0.1)
-panel.BackgroundColor3 = Color3.fromRGB(40, 40, 48)
+local panel = Instance.new("ScrollingFrame")
+panel.Size = UDim2.new(0, 280, 1, -80)
+panel.Position = UDim2.new(1, -290, 0, 70)
+panel.BackgroundColor3 = Color3.fromRGB(28, 30, 38)
+panel.BackgroundTransparency = 0.15
+panel.AutomaticCanvasSize = Enum.AutomaticSize.Y
+panel.CanvasSize = UDim2.new()
+panel.ScrollBarThickness = 6
 panel.Parent = gui
 local layout = Instance.new("UIListLayout")
 layout.Padding = UDim.new(0, 4)
+layout.SortOrder = Enum.SortOrder.LayoutOrder
 layout.Parent = panel
+local pad = Instance.new("UIPadding")
+pad.PaddingLeft, pad.PaddingRight, pad.PaddingTop = UDim.new(0, 8), UDim.new(0, 8), UDim.new(0, 8)
+pad.Parent = panel
 
-local state: any = GetState:InvokeServer()
-local orders: { [string]: any } = {} -- unit province -> order
-local selecting: { unit: string?, mode: string?, target: string? } = {}
-
-local buttons: { [string]: TextButton } = {}
-for id, p in map.provinces do
+local order = 0
+local function label(text: string, color: Color3?)
+	order += 1
+	local l = Instance.new("TextLabel")
+	l.LayoutOrder = order
+	l.Size = UDim2.new(1, 0, 0, 0)
+	l.AutomaticSize = Enum.AutomaticSize.Y
+	l.BackgroundTransparency = 1
+	l.TextWrapped = true
+	l.TextXAlignment = Enum.TextXAlignment.Left
+	l.Font = Enum.Font.Gotham
+	l.TextSize = 16
+	l.TextColor3 = color or Color3.new(1, 1, 1)
+	l.Text = text
+	l.Parent = panel
+end
+local function button(text: string, fn: () -> (), color: Color3?)
+	order += 1
 	local b = Instance.new("TextButton")
-	b.Name = id
-	b.Size = UDim2.fromScale(0.09, 0.07)
-	b.AnchorPoint = Vector2.new(0.5, 0.5)
-	b.Position = UDim2.fromScale(p.pos.x / 100, p.pos.y / 100)
-	b.TextScaled = true
-	b.BackgroundColor3 = if p.kind == "sea" then Color3.fromRGB(40, 80, 130) else Color3.fromRGB(110, 100, 80)
+	b.LayoutOrder = order
+	b.Size = UDim2.new(1, 0, 0, 32)
+	b.Font = Enum.Font.GothamBold
+	b.TextSize = 16
+	b.Text = text
+	b.BackgroundColor3 = color or Color3.fromRGB(70, 80, 100)
 	b.TextColor3 = Color3.new(1, 1, 1)
-	b.Parent = boardFrame
-	buttons[id] = b
+	b.Parent = panel
+	b.Activated:Connect(fn)
 end
 
-local function describe(o: any): string
-	if o.type == "hold" then
-		return o.unit .. " holds"
-	elseif o.type == "move" then
-		return o.unit .. " -> " .. o.to
-	elseif o.type == "support" then
-		return o.unit .. " supports " .. o.target .. (if o.to then " -> " .. o.to else " holding")
-	elseif o.type == "ferry" then
-		return o.unit .. " ferries " .. o.target .. " -> " .. o.to
-	end
-	return "?"
-end
+local sendOrders: () -> ()
+local refresh: () -> ()
 
-local function renderPanel()
+refresh = function()
 	for _, c in panel:GetChildren() do
 		if c:IsA("GuiObject") then
 			c:Destroy()
 		end
 	end
-	local function label(text: string)
-		local l = Instance.new("TextLabel")
-		l.Size = UDim2.new(1, 0, 0, 24)
-		l.BackgroundTransparency = 1
-		l.TextColor3 = Color3.new(1, 1, 1)
-		l.TextXAlignment = Enum.TextXAlignment.Left
-		l.Text = text
-		l.Parent = panel
-	end
-	local function button(text: string, fn: () -> ())
-		local b = Instance.new("TextButton")
-		b.Size = UDim2.new(1, 0, 0, 30)
-		b.Text = text
-		b.Parent = panel
-		b.Activated:Connect(fn)
-	end
-	label("You are: " .. tostring(state.you or "spectating"))
-	if selecting.unit then
-		label("Selected: " .. selecting.unit .. (if selecting.mode then " (" .. selecting.mode .. ")" else ""))
-		for _, mode in { "hold", "move", "support", "ferry" } do
-			button(mode, function()
-				if mode == "hold" then
-					orders[selecting.unit :: string] = { unit = selecting.unit, type = "hold" }
-					selecting = {}
-				else
-					selecting.mode = mode
-				end
-				renderPanel()
+	order = 0
+	local you = state.you
+	local fname = if you and map.factions[you] then map.factions[you].name else "Spectator"
+	label("You are: " .. fname, if you then factionColors[you] else nil)
+	if state.phase == "orders" and you then
+		if builder.selected then
+			label("Selected: " .. builder.selected .. " (" .. builder.mode .. ")")
+			button("Hold (H)", function()
+				builder:holdSelected()
+				sendOrders()
+			end)
+			button("Move (M)", function()
+				builder:setMode("move")
+				refresh()
+			end)
+			button("Support (S)", function()
+				builder:setMode("support")
+				refresh()
+			end)
+			button("Ferry (F)", function()
+				builder:setMode("ferry")
+				refresh()
+			end)
+			button("Cancel (Esc)", function()
+				builder:cancel()
+				refresh()
 			end)
 		end
-	end
-	label("Your orders:")
-	for _, o in orders do
-		label("  " .. describe(o))
-	end
-	button("Send orders", function()
-		local list = {}
-		for _, o in orders do
-			table.insert(list, o)
+		label("Your orders (units without one hold):", Color3.fromRGB(180, 200, 255))
+		for _, o in builder:list() do
+			label("  " .. OrderBuilder.describe(o))
 		end
-		SubmitOrders:InvokeServer(list)
-	end)
-	button("Ready", function()
-		SetReady:FireServer(true)
-	end)
+		local ready = state.ready and state.ready[you]
+		button(if ready then "Ready! (click to undo)" else "Ready - end my turn", function()
+			SetReady:FireServer(not ready)
+		end, if ready then Color3.fromRGB(60, 150, 80) else Color3.fromRGB(150, 110, 40))
+	elseif state.phase == "lobby" then
+		label("Waiting for players to join...")
+	end
 	if state.lastResolution then
-		label("Last turn:")
+		label("Last turn:", Color3.fromRGB(180, 200, 255))
+		local lines = {}
 		for _, r in state.lastResolution.results do
-			label("  " .. describe(r.order) .. (if r.success then "  ok" else "  failed: " .. tostring(r.reason)))
+			if r.order.type ~= "hold" or not r.success then
+				table.insert(lines, "  " .. OrderBuilder.describe(r.order) .. (if r.success then "" else "  [" .. tostring(r.reason) .. "]"))
+			end
 		end
+		table.sort(lines)
+		for _, l in lines do
+			label(l)
+		end
+	end
+	hint.Text = builder.message
+	view:highlight(if state.phase == "orders" then builder:candidates() else {}, builder.selected)
+	view:setOrders(builder:list())
+end
+
+sendOrders = function()
+	refresh()
+	local ok, err = SubmitOrders:InvokeServer(builder:list())
+	if not ok then
+		log("server refused orders:", err)
+		hint.Text = "Server refused orders: " .. tostring(err)
 	end
 end
 
-local function renderBoard()
-	for id, b in buttons do
-		local u = state.units[id]
-		local owner = state.owners[id]
-		local label = id
-		if map.provinces[id].stronghold then
-			label ..= "*"
-		end
-		if u then
-			label ..= "\n" .. u.faction .. " " .. (if u.kind == "army" then "A" else "F")
-		end
-		b.Text = label
-		local f = if u then map.factions[u.faction] else (if owner then map.factions[owner] else nil)
-		b.BorderColor3 = if f then Color3.fromRGB(f.color.r, f.color.g, f.color.b) else Color3.new(0, 0, 0)
-		b.BorderSizePixel = if f then 4 else 1
-	end
+local function renderTop()
 	local left = math.max(0, math.floor((state.deadline or 0) - workspace:GetServerTimeNow()))
-	status.Text = string.format("%s, year %d: %s (%ds)", state.season, state.year, state.phase, left)
 	if state.winner then
-		status.Text = map.factions[state.winner].name .. " wins!"
+		top.Text = map.factions[state.winner].name .. " wins!"
+	elseif state.phase == "lobby" then
+		top.Text = "Lobby - starting soon"
+	else
+		top.Text = string.format("%s %d  |  %s  |  %d s left", state.season, 1900 + state.year, state.phase, left)
 	end
 end
 
-for id, b in buttons do
-	b.Activated:Connect(function()
-		if state.phase ~= "orders" then
+-- Input -----------------------------------------------------------------------------------
+local function provinceUnderMouse(): string?
+	local pos = UserInputService:GetMouseLocation()
+	local ray = camera:ViewportPointToRay(pos.X, pos.Y)
+	local params = RaycastParams.new()
+	params.FilterType = Enum.RaycastFilterType.Include
+	params.FilterDescendantsInstances = { view.root:FindFirstChild("Provinces") :: Instance }
+	local hit = workspace:Raycast(ray.Origin, ray.Direction * 2000, params)
+	if hit then
+		return hit.Instance:GetAttribute("Province") :: string?
+	end
+	return nil
+end
+
+local dragging = false
+UserInputService.InputBegan:Connect(function(input, processed)
+	if processed then
+		return
+	end
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		local id = provinceUnderMouse()
+		log("click", id, "phase", state.phase, "selected", builder.selected, "mode", builder.mode)
+		if id == nil then
 			return
 		end
-		local u = state.units[id]
-		if selecting.unit == nil or selecting.mode == nil then
-			if u and u.faction == state.you then
-				selecting = { unit = id }
-			end
-		elseif selecting.mode == "move" then
-			orders[selecting.unit :: string] = { unit = selecting.unit, type = "move", to = id }
-			selecting = {}
-		elseif selecting.target == nil then
-			-- support/ferry: first click picks the unit being helped;
-			-- the second click picks its destination (click it again to support a hold)
-			selecting.target = id
-		else
-			local to = if id == selecting.target then nil else id
-			orders[selecting.unit :: string] = { unit = selecting.unit, type = selecting.mode, target = selecting.target, to = to }
-			selecting = {}
+		if state.phase ~= "orders" then
+			hint.Text = id .. ": " .. map.provinces[id].name .. " (orders open during the order phase)"
+			return
 		end
-		renderPanel()
-	end)
+		if builder:click(id) then
+			if builder.selected == nil then
+				sendOrders()
+			else
+				refresh()
+			end
+		else
+			refresh()
+		end
+	elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
+		dragging = true
+	elseif input.KeyCode == Enum.KeyCode.Escape then
+		builder:cancel()
+		refresh()
+	elseif builder.selected and state.phase == "orders" then
+		if input.KeyCode == Enum.KeyCode.H then
+			builder:holdSelected()
+			sendOrders()
+		elseif input.KeyCode == Enum.KeyCode.M then
+			builder:setMode("move")
+			refresh()
+		elseif input.KeyCode == Enum.KeyCode.S then
+			builder:setMode("support")
+			refresh()
+		elseif input.KeyCode == Enum.KeyCode.F then
+			builder:setMode("ferry")
+			refresh()
+		end
+	end
+end)
+UserInputService.InputEnded:Connect(function(input)
+	if input.UserInputType == Enum.UserInputType.MouseButton2 then
+		dragging = false
+	end
+end)
+UserInputService.InputChanged:Connect(function(input, processed)
+	if input.UserInputType == Enum.UserInputType.MouseWheel and not processed then
+		zoom = math.clamp(zoom - input.Position.Z * zoom * 0.12, 25, 400)
+	elseif input.UserInputType == Enum.UserInputType.MouseMovement and dragging then
+		focus -= Vector3.new(input.Delta.X, 0, input.Delta.Y) * zoom * 0.003
+	end
+end)
+
+-- State updates -----------------------------------------------------------------------------
+local lastPhaseKey = ""
+local function applyState(s: any)
+	local you = state.you
+	state = s
+	if state.you == nil then
+		state.you = you
+	end
+	local faction = player:GetAttribute("Faction")
+	if state.you == nil and typeof(faction) == "string" and faction ~= "spectator" then
+		state.you = faction
+	end
+	local key = tostring(s.phase) .. tostring(s.season) .. tostring(s.year)
+	if key ~= lastPhaseKey then
+		lastPhaseKey = key
+		builder:reset(s.units, state.you)
+		log("phase", s.phase, s.season, s.year, "you =", state.you)
+	else
+		builder.units = s.units
+	end
+	view:setOwners(s.owners, factionColors)
+	view:setUnits(s.units, factionColors)
+	refresh()
+	renderTop()
 end
 
-StateChanged.OnClientEvent:Connect(function(s)
-	local you = state.you or player:GetAttribute("Faction")
-	state = s
-	state.you = if you == "spectator" then nil else you
-	if s.phase ~= "orders" then
-		orders = {}
-	end
-	renderBoard()
-	renderPanel()
-end)
+StateChanged.OnClientEvent:Connect(applyState)
+applyState(state)
 
 task.spawn(function()
 	while true do
-		renderBoard()
-		task.wait(1)
+		renderTop()
+		task.wait(0.5)
 	end
 end)
-renderPanel()

@@ -1,0 +1,353 @@
+--!strict
+-- Draws the board in 3D on the client: province shapes (from map geometry, or round tiles
+-- when a map has none), borders, labels, stronghold markers, units and order arrows.
+
+local BoardView = {}
+BoardView.__index = BoardView
+
+local LAND_Y, SEA_Y = 1.0, 0.0
+local THICK = 1.0
+
+local SEA_COLOR = Color3.fromRGB(46, 84, 128)
+local LAND_COLOR = Color3.fromRGB(196, 182, 148)
+local BORDER_COLOR = Color3.fromRGB(40, 34, 28)
+
+local function wedge(parent: Instance, color: Color3, province: string): WedgePart
+	local w = Instance.new("WedgePart")
+	w.Anchored = true
+	w.CanCollide = false
+	w.CastShadow = false
+	w.TopSurface = Enum.SurfaceType.Smooth
+	w.BottomSurface = Enum.SurfaceType.Smooth
+	w.Material = Enum.Material.SmoothPlastic
+	w.Color = color
+	w:SetAttribute("Province", province)
+	w.Parent = parent
+	return w
+end
+
+-- Classic two-wedge triangle fill.
+local function triangle(parent: Instance, a: Vector3, b: Vector3, c: Vector3, color: Color3, province: string): { BasePart }
+	local ab, ac, bc = b - a, c - a, c - b
+	local abd, acd, bcd = ab:Dot(ab), ac:Dot(ac), bc:Dot(bc)
+	if abd > acd and abd > bcd then
+		c, a = a, c
+	elseif acd > bcd and acd > abd then
+		a, b = b, a
+	end
+	ab, ac, bc = b - a, c - a, c - b
+	local cross = ac:Cross(ab)
+	if cross.Magnitude < 1e-4 or bc.Magnitude < 1e-4 then
+		return {}
+	end
+	local right = cross.Unit
+	local up = bc:Cross(right).Unit
+	local back = bc.Unit
+	local height = math.abs(ab:Dot(up))
+	if height < 0.02 then
+		return {}
+	end
+	local w1 = wedge(parent, color, province)
+	w1.Size = Vector3.new(THICK, height, math.abs(ab:Dot(back)))
+	w1.CFrame = CFrame.fromMatrix((a + b) / 2, right, up, back)
+	local w2 = wedge(parent, color, province)
+	w2.Size = Vector3.new(THICK, height, math.abs(ac:Dot(back)))
+	w2.CFrame = CFrame.fromMatrix((a + c) / 2, -right, up, -back)
+	return { w1, w2 }
+end
+
+local function bar(parent: Instance, a: Vector3, b: Vector3, width: number, color: Color3, material: Enum.Material?): Part
+	local p = Instance.new("Part")
+	p.Anchored = true
+	p.CanCollide = false
+	p.CanQuery = false
+	p.CastShadow = false
+	p.Material = material or Enum.Material.SmoothPlastic
+	p.Color = color
+	local len = (b - a).Magnitude
+	p.Size = Vector3.new(width, width * 0.5, len + width * 0.5)
+	p.CFrame = CFrame.lookAt((a + b) / 2, b)
+	p.Parent = parent
+	return p
+end
+
+export type View = typeof(setmetatable(
+	{} :: {
+		map: any,
+		root: Model,
+		parts: { [string]: { BasePart } },
+		baseColor: { [string]: Color3 },
+		unitFolder: Folder,
+		arrowFolder: Folder,
+		centers: { [string]: Vector3 },
+		markers: { [string]: BasePart },
+	},
+	BoardView
+))
+
+function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Color3 }): View
+	local root = Instance.new("Model")
+	root.Name = "PactfallBoard"
+	local self = setmetatable({
+		map = map,
+		root = root,
+		parts = {},
+		baseColor = {},
+		unitFolder = Instance.new("Folder"),
+		arrowFolder = Instance.new("Folder"),
+		centers = {},
+		markers = {},
+	}, BoardView)
+	self.unitFolder.Name = "Units"
+	self.unitFolder.Parent = root
+	self.arrowFolder.Name = "Orders"
+	self.arrowFolder.Parent = root
+
+	local shapes = Instance.new("Folder")
+	shapes.Name = "Provinces"
+	shapes.Parent = root
+	local borders = Instance.new("Folder")
+	borders.Name = "Borders"
+	borders.Parent = root
+
+	-- With no geometry, spread positions to a sensible board size.
+	local scale = 1
+	if geometry == nil then
+		local maxAbs = 1
+		for _, p in map.provinces do
+			maxAbs = math.max(maxAbs, math.abs(p.pos.x), math.abs(p.pos.y))
+		end
+		scale = 120 / maxAbs
+	end
+
+	local built = 0
+	for id, p in map.provinces do
+		local y = if p.kind == "sea" then SEA_Y else LAND_Y
+		local color = if p.kind == "sea" then SEA_COLOR else LAND_COLOR
+		local folder = Instance.new("Model")
+		folder.Name = id
+		folder.Parent = shapes
+		local list: { BasePart } = {}
+		local g = geometry and geometry[id]
+		if g then
+			local t = g.tris
+			for i = 1, #t, 6 do
+				for _, w in triangle(folder, Vector3.new(t[i], y, t[i + 1]), Vector3.new(t[i + 2], y, t[i + 3]), Vector3.new(t[i + 4], y, t[i + 5]), color, id) do
+					table.insert(list, w)
+				end
+			end
+			for _, ring in g.rings do
+				for i = 1, #ring - 3, 2 do
+					bar(borders, Vector3.new(ring[i], y + THICK / 2, ring[i + 1]), Vector3.new(ring[i + 2], y + THICK / 2, ring[i + 3]), 0.35, BORDER_COLOR)
+				end
+			end
+			self.centers[id] = Vector3.new(p.pos.x, y + THICK / 2, p.pos.y)
+		else
+			local c = Vector3.new(p.pos.x * scale, y, p.pos.y * scale)
+			local disc = Instance.new("Part")
+			disc.Shape = Enum.PartType.Cylinder
+			disc.Anchored = true
+			disc.Size = Vector3.new(THICK, 14, 14)
+			disc.CFrame = CFrame.new(c) * CFrame.Angles(0, 0, math.rad(90))
+			disc.Color = color
+			disc.Material = Enum.Material.SmoothPlastic
+			disc:SetAttribute("Province", id)
+			disc.Parent = folder
+			table.insert(list, disc)
+			self.centers[id] = c + Vector3.new(0, THICK / 2, 0)
+		end
+		self.parts[id] = list
+		self.baseColor[id] = color
+		built += #list
+	end
+
+	if geometry == nil then
+		local done: { [string]: boolean } = {}
+		for a, adj in map.armyAdj do
+			for b in adj do
+				local key = if a < b then a .. b else b .. a
+				if not done[key] then
+					done[key] = true
+					bar(borders, self.centers[a], self.centers[b], 0.4, Color3.fromRGB(120, 100, 70))
+				end
+			end
+		end
+		for a, adj in map.fleetAdj do
+			for b in adj do
+				local key = if a < b then a .. b else b .. a
+				if not done[key] then
+					done[key] = true
+					bar(borders, self.centers[a], self.centers[b], 0.4, Color3.fromRGB(90, 130, 190))
+				end
+			end
+		end
+	end
+
+	-- Labels and stronghold markers.
+	for id, p in map.provinces do
+		local anchor = Instance.new("Part")
+		anchor.Name = id .. "_Label"
+		anchor.Anchored = true
+		anchor.CanCollide = false
+		anchor.CanQuery = false
+		anchor.Transparency = 1
+		anchor.Size = Vector3.new(1, 1, 1)
+		anchor.Position = self.centers[id] + Vector3.new(0, 0.5, 2.6)
+		anchor.Parent = borders
+		local gui = Instance.new("BillboardGui")
+		gui.Size = UDim2.fromOffset(60, 18)
+		gui.MaxDistance = 260
+		gui.LightInfluence = 0
+		gui.Parent = anchor
+		local text = Instance.new("TextLabel")
+		text.Size = UDim2.fromScale(1, 1)
+		text.BackgroundTransparency = 1
+		text.Font = Enum.Font.GothamBold
+		text.TextScaled = true
+		text.Text = id
+		text.TextColor3 = if p.kind == "sea" then Color3.fromRGB(200, 220, 255) else Color3.fromRGB(40, 30, 20)
+		text.Parent = gui
+		if p.stronghold then
+			local star = Instance.new("Part")
+			star.Name = id .. "_Stronghold"
+			star.Shape = Enum.PartType.Cylinder
+			star.Anchored = true
+			star.CanCollide = false
+			star.CanQuery = false
+			star.Size = Vector3.new(0.3, 2.2, 2.2)
+			star.CFrame = CFrame.new(self.centers[id] + Vector3.new(2.6, 0.2, -1.6)) * CFrame.Angles(0, 0, math.rad(90))
+			star.Color = Color3.fromRGB(250, 250, 250)
+			star.Material = Enum.Material.Neon
+			star.Parent = borders
+			self.markers[id] = star
+		end
+	end
+	print("[Pactfall] board built:", built, "province parts")
+	return self
+end
+
+function BoardView.setOwners(self: View, owners: { [string]: string }, factionColors: { [string]: Color3 })
+	for id, p in self.map.provinces do
+		if p.kind ~= "sea" then
+			local owner = owners[id]
+			local color = LAND_COLOR
+			if owner and factionColors[owner] then
+				color = LAND_COLOR:Lerp(factionColors[owner], 0.55)
+			end
+			self.baseColor[id] = color
+		end
+		local marker = self.markers[id]
+		if marker then
+			marker.Color = if owners[id] and factionColors[owners[id]] then factionColors[owners[id]] else Color3.fromRGB(250, 250, 250)
+		end
+	end
+end
+
+-- Highlight a set of provinces (and a selected one) on top of their base colours.
+function BoardView.highlight(self: View, set: { [string]: boolean }, selected: string?)
+	for id, list in self.parts do
+		local color = self.baseColor[id]
+		if id == selected then
+			color = color:Lerp(Color3.fromRGB(255, 240, 120), 0.7)
+		elseif set[id] then
+			color = color:Lerp(Color3.new(1, 1, 1), 0.35)
+		end
+		for _, part in list do
+			part.Color = color
+		end
+	end
+end
+
+function BoardView.setUnits(self: View, units: { [string]: { faction: string, kind: string } }, factionColors: { [string]: Color3 })
+	self.unitFolder:ClearAllChildren()
+	for at, u in units do
+		local c = self.centers[at]
+		if c == nil then
+			continue
+		end
+		local color = factionColors[u.faction] or Color3.new(1, 1, 1)
+		local piece = Instance.new("Model")
+		piece.Name = at
+		local base = Instance.new("Part")
+		base.Anchored = true
+		base.CanCollide = false
+		base.CanQuery = false
+		base.Color = color
+		base.Material = Enum.Material.SmoothPlastic
+		if u.kind == "army" then
+			base.Shape = Enum.PartType.Cylinder
+			base.Size = Vector3.new(1.4, 3.6, 3.6)
+			base.CFrame = CFrame.new(c + Vector3.new(0, 0.7, 0)) * CFrame.Angles(0, 0, math.rad(90))
+			local head = Instance.new("Part")
+			head.Shape = Enum.PartType.Ball
+			head.Anchored = true
+			head.CanCollide = false
+			head.CanQuery = false
+			head.Color = color
+			head.Size = Vector3.new(2, 2, 2)
+			head.Position = c + Vector3.new(0, 2.2, 0)
+			head.Parent = piece
+		else
+			base.Size = Vector3.new(2.2, 1.2, 4.6)
+			base.CFrame = CFrame.new(c + Vector3.new(0, 0.6, 0))
+			local sail = Instance.new("WedgePart")
+			sail.Anchored = true
+			sail.CanCollide = false
+			sail.CanQuery = false
+			sail.Color = Color3.fromRGB(240, 240, 240)
+			sail.Size = Vector3.new(0.3, 2.6, 2.4)
+			sail.CFrame = CFrame.new(c + Vector3.new(0, 2.5, 0))
+			sail.Parent = piece
+		end
+		base.Parent = piece
+		piece.Parent = self.unitFolder
+	end
+end
+
+local ORDER_COLORS = {
+	move = Color3.fromRGB(255, 255, 255),
+	support = Color3.fromRGB(255, 210, 60),
+	ferry = Color3.fromRGB(90, 200, 255),
+	hold = Color3.fromRGB(255, 255, 255),
+}
+
+function BoardView.setOrders(self: View, orders: { any })
+	self.arrowFolder:ClearAllChildren()
+	local lift = Vector3.new(0, 3.5, 0)
+	for _, o in orders do
+		local from = self.centers[o.unit]
+		if from == nil then
+			continue
+		end
+		local color = ORDER_COLORS[o.type] or Color3.new(1, 1, 1)
+		if o.type == "move" and self.centers[o.to] then
+			local to = self.centers[o.to]
+			bar(self.arrowFolder, from + lift, to + lift - (to - from).Unit * 2, 0.6, color, Enum.Material.Neon)
+			local tip = Instance.new("Part")
+			tip.Shape = Enum.PartType.Ball
+			tip.Anchored, tip.CanCollide, tip.CanQuery = true, false, false
+			tip.Material = Enum.Material.Neon
+			tip.Color = color
+			tip.Size = Vector3.new(1.6, 1.6, 1.6)
+			tip.Position = to + lift - (to - from).Unit * 2
+			tip.Parent = self.arrowFolder
+		elseif (o.type == "support" or o.type == "ferry") and self.centers[o.target] then
+			local target = self.centers[o.target]
+			local dest = if o.to and self.centers[o.to] then self.centers[o.to] else target
+			local mid = if dest == target then target else (target + dest) / 2
+			bar(self.arrowFolder, from + lift, mid + lift, 0.35, color, Enum.Material.Neon)
+		elseif o.type == "hold" then
+			local ring = Instance.new("Part")
+			ring.Shape = Enum.PartType.Cylinder
+			ring.Anchored, ring.CanCollide, ring.CanQuery = true, false, false
+			ring.Material = Enum.Material.Neon
+			ring.Color = color
+			ring.Transparency = 0.4
+			ring.Size = Vector3.new(0.2, 6, 6)
+			ring.CFrame = CFrame.new(from + Vector3.new(0, 0.3, 0)) * CFrame.Angles(0, 0, math.rad(90))
+			ring.Parent = self.arrowFolder
+		end
+	end
+end
+
+return BoardView

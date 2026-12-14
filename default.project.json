@@ -110,6 +110,12 @@
       "$properties": {
         "CharacterAutoLoads": false
       }
+    },
+    "TextChatService": {
+      "$className": "TextChatService",
+      "$properties": {
+        "ChatVersion": "TextChatService"
+      }
     }
   }
 }

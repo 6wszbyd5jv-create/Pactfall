@@ -11,7 +11,12 @@ local Core = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Core")
 local Map = require(Core:WaitForChild("Map"))
 local Adjudicator = require(Core:WaitForChild("Adjudicator"))
 local Phases = require(Core:WaitForChild("Phases"))
+local Registry = require(ReplicatedStorage.Shared:WaitForChild("Maps"):WaitForChild("Registry"))
 local Negotiation = require(script.Parent:WaitForChild("Negotiation"))
+
+local function log(...)
+	print("[Pactfall]", ...)
+end
 
 local CONFIG = {
 	orderSeconds = 180,
@@ -22,7 +27,10 @@ local CONFIG = {
 	lobbySeconds = if RunService:IsStudio() then 3 else 20,
 }
 
-local map = Map.build(Map.Emberreach)
+local mapName = workspace:GetAttribute("Map") or Registry.default
+workspace:SetAttribute("Map", mapName)
+local map = Map.build(Registry.get(mapName).def)
+log("map", mapName, "loaded")
 
 -- Remotes -------------------------------------------------------------------------
 local remotes = Instance.new("Folder")
@@ -60,6 +68,9 @@ local match = {
 }
 
 local function factionOf(player: Player): string?
+	if player == nil then
+		return nil
+	end
 	for f, uid in match.seats do
 		if uid == player.UserId then
 			return f
@@ -92,6 +103,7 @@ end
 GetState.OnServerInvoke = function(player: Player)
 	local s = publicState() :: any
 	s.you = factionOf(player)
+	s.mapName = mapName
 	s.yourOrders = if s.you then match.pending[s.you] else nil
 	return s
 end
@@ -100,6 +112,7 @@ end
 SubmitOrders.OnServerInvoke = function(player: Player, payload: any)
 	local f = factionOf(player)
 	if not f or typeof(payload) ~= "table" then
+		log("orders refused from", player.Name, "(not seated)")
 		return false, "not seated"
 	end
 	if match.phase == "orders" then
@@ -117,6 +130,7 @@ SubmitOrders.OnServerInvoke = function(player: Player, payload: any)
 			end
 		end
 		match.pending[f] = clean
+		log(f, "submitted", #clean, "orders")
 	elseif match.phase == "retreats" then
 		local clean = {}
 		for at, to in payload do
@@ -135,6 +149,7 @@ SubmitOrders.OnServerInvoke = function(player: Player, payload: any)
 		end
 		match.pending[f] = clean
 	else
+		log("orders refused from", f, "during", match.phase)
 		return false, "no orders this phase"
 	end
 	return true
@@ -144,6 +159,7 @@ SetReady.OnServerEvent:Connect(function(player: Player, isReady: any)
 	local f = factionOf(player)
 	if f and match.phase ~= "lobby" then
 		match.ready[f] = isReady == true
+		log(f, "ready =", match.ready[f])
 		broadcast()
 	end
 end)
@@ -153,19 +169,21 @@ local function seat(player: Player)
 	local existing = factionOf(player)
 	if existing then -- rejoining: restore their seat and channels
 		player:SetAttribute("Faction", existing)
-		Negotiation.onSeated(player, existing, match.seats)
+		task.spawn(Negotiation.onSeated, player, existing, match.seats)
 		return
 	end
 	for _, f in map.def.factions do
 		if match.seats[f.id] == nil then
 			match.seats[f.id] = player.UserId
 			player:SetAttribute("Faction", f.id)
-			Negotiation.onSeated(player, f.id, match.seats)
+			log("seated", player.Name, "as", f.id)
+			task.spawn(Negotiation.onSeated, player, f.id, match.seats)
 			broadcast()
 			return
 		end
 	end
 	player:SetAttribute("Faction", "spectator")
+	log(player.Name, "is spectating (all seats taken)")
 end
 
 Players.PlayerAdded:Connect(seat)
@@ -176,6 +194,7 @@ end
 
 -- Phase loop --------------------------------------------------------------------------
 local function waitPhase(seconds: number, needs: { [string]: boolean }?)
+	log("phase", match.phase, match.season, match.year, "for", seconds, "s")
 	match.deadline = workspace:GetServerTimeNow() + seconds
 	match.ready = {}
 	broadcast()
@@ -208,6 +227,11 @@ local function runOrders()
 		end
 	end
 	local res = Adjudicator.resolve(map, match.units, all)
+	for at, r in res.results do
+		if r.order.type ~= "hold" or not r.success then
+			log("  ", at, r.order.type, r.order.target or "", r.order.to or "", if r.success then "ok" else "FAILED " .. tostring(r.reason))
+		end
+	end
 	match.lastResolution = res
 	match.units = Adjudicator.applyMoves(match.units, res)
 	match.dislodged = res.dislodged
@@ -270,6 +294,7 @@ task.spawn(function()
 		end
 		task.wait(1)
 	end
+	log("enough players; starting in", CONFIG.lobbySeconds, "s")
 	match.deadline = workspace:GetServerTimeNow() + CONFIG.lobbySeconds
 	broadcast()
 	task.wait(CONFIG.lobbySeconds)
@@ -283,5 +308,6 @@ task.spawn(function()
 		match.year += 1
 	end
 	match.phase = "over"
+	log("winner:", match.winner)
 	broadcast()
 end)

@@ -3,6 +3,7 @@
 local Map = require("../src/shared/Core/Map")
 local Adj = require("../src/shared/Core/Adjudicator")
 local Phases = require("../src/shared/Core/Phases")
+local OrderBuilder = require("../src/shared/Core/OrderBuilder")
 
 local map = Map.build(Map.Emberreach)
 
@@ -371,6 +372,121 @@ test("winner at 9 strongholds", function()
 	eq(Phases.winner(map, owners), nil)
 	owners.REM = "VEL"
 	eq(Phases.winner(map, owners), "VEL")
+end)
+
+
+-- Order entry (client click flow) ---------------------------------------------------
+test("builder: select unit then click neighbour = move", function()
+	local b = OrderBuilder.new(map, board({ HMR = "VEL A" }), "VEL")
+	assert(b:click("HMR"))
+	assert(b:click("STN"))
+	eq(b.orders.HMR.type, "move")
+	eq(b.orders.HMR.to, "STN")
+	eq(b.selected, nil)
+end)
+
+test("builder: clicking the selected unit again = hold", function()
+	local b = OrderBuilder.new(map, board({ HMR = "VEL A" }), "VEL")
+	b:click("HMR")
+	b:click("HMR")
+	eq(b.orders.HMR.type, "hold")
+end)
+
+test("builder: cannot select another faction's unit", function()
+	local b = OrderBuilder.new(map, board({ AMB = "SUN A" }), "VEL")
+	assert(not b:click("AMB"))
+	eq(b.selected, nil)
+end)
+
+test("builder: support move and support hold", function()
+	local b = OrderBuilder.new(map, board({ HMR = "VEL A", FRG = "VEL A", STN = "SUN A" }), "VEL")
+	b:click("FRG")
+	b:setMode("support")
+	b:click("HMR")
+	b:click("STN")
+	eq(b.orders.FRG.type, "support")
+	eq(b.orders.FRG.target, "HMR")
+	eq(b.orders.FRG.to, "STN")
+	b:click("FRG")
+	b:setMode("support")
+	b:click("HMR")
+	b:click("HMR")
+	eq(b.orders.FRG.to, nil)
+end)
+
+test("builder: support out of reach is refused", function()
+	local b = OrderBuilder.new(map, board({ HMR = "VEL A", VHA = "VEL F", STN = "SUN A" }), "VEL")
+	b:click("VHA")
+	b:setMode("support")
+	b:click("HMR")
+	assert(not b:click("STN"))
+	eq(b.orders.VHA, nil)
+end)
+
+test("builder: ferry flow and ferried move", function()
+	local b = OrderBuilder.new(map, board({ VHA = "VEL A", NGS = "VEL F", HDP = "VEL F" }), "VEL")
+	b:click("NGS")
+	b:setMode("ferry")
+	b:click("VHA")
+	b:click("HOL")
+	eq(b.orders.NGS.type, "ferry")
+	b:click("VHA")
+	b:click("HOL")
+	eq(b.orders.VHA.to, "HOL")
+	eq(b.orders.VHA.viaFerry, true)
+	local r = Adj.resolve(map, b.units, b:list())
+	eq(r.results.VHA.success, false) -- HDP has no ferry order yet
+end)
+
+test("builder: fleet on coast cannot ferry; unreachable move refused", function()
+	local b = OrderBuilder.new(map, board({ VHA = "VEL F", HMR = "VEL A" }), "VEL")
+	b:click("VHA")
+	b:setMode("ferry")
+	eq(b.mode, "move")
+	assert(not b:click("SUP"))
+	b:click("HMR") -- switches selection to own unit
+	eq(b.selected, "HMR")
+end)
+
+test("builder: spectator cannot order", function()
+	local b = OrderBuilder.new(map, board({ HMR = "VEL A" }), nil)
+	assert(not b:click("HMR"))
+end)
+
+-- Europe 1900 map -------------------------------------------------------------------
+local europe = Map.build(require("../src/shared/Maps/Europe1900"))
+local europeGeo = require("../src/shared/Maps/Europe1900Geometry")
+
+test("europe: start units stand on legal home provinces", function()
+	local s = Map.initialState(europe)
+	local n = 0
+	for at, u in s.units do
+		n += 1
+		local p = europe.provinces[at]
+		assert(Map.canOccupy(europe, u.kind, at), at .. " cannot hold a " .. u.kind)
+		eq(p.home, u.faction, at)
+	end
+	eq(n, 22)
+end)
+
+test("europe: every home is a stronghold, every province has neighbours and geometry", function()
+	for id, p in europe.provinces do
+		if p.home then
+			assert(p.stronghold, id)
+		end
+		assert(next(europe.armyAdj[id]) or next(europe.fleetAdj[id]), id .. " isolated")
+		assert(europeGeo[id] and #europeGeo[id].tris >= 6, id .. " has no shape")
+		if p.kind == "coast" then
+			assert(next(europe.fleetAdj[id]), id .. " coast without sea access")
+		end
+	end
+end)
+
+test("europe: a first-turn game resolves", function()
+	local s = Map.initialState(europe)
+	local r = Adj.resolve(europe, s.units, orders({ "PAR - PIC", "BER - SIL", "WAR - SIL", "MOS - SMO", "CON - AEG" }))
+	assert(not ok(r, "BER") and not ok(r, "WAR"), "bounce in Silesia")
+	assert(ok(r, "PAR") and ok(r, "MOS") and ok(r, "CON"))
 end)
 
 print(string.format("%d passed, %d failed", passed, failed))
