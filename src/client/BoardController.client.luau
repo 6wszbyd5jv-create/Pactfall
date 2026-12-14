@@ -55,12 +55,28 @@ local camera = workspace.CurrentCamera
 local focus = Vector3.new(0, 0, 0)
 local zoom = 170
 local cameraTarget: Vector3? = nil -- playback pans here
+local revealing = false -- playback is drawing the board
+
+-- In the war room the board is only "open" while the player is at the map table
+-- (WarRoomController sets the BoardOpen attribute) or while playback runs.
+local function boardActive(): boolean
+	if workspace:GetAttribute("WarRoom") ~= true then
+		return true
+	end
+	return player:GetAttribute("BoardOpen") == true or revealing
+end
 local function updateCamera()
 	camera.CameraType = Enum.CameraType.Scriptable
 	local eye = focus + Vector3.new(0, zoom, zoom * 0.45)
 	camera.CFrame = CFrame.lookAt(eye, focus)
 end
 RunService.RenderStepped:Connect(function(dt)
+	if not boardActive() then
+		if camera.CameraType == Enum.CameraType.Scriptable then
+			camera.CameraType = Enum.CameraType.Custom
+		end
+		return
+	end
 	local speed = zoom * 0.9 * dt
 	local move = Vector3.zero
 	if not UserInputService:GetFocusedTextBox() then
@@ -91,164 +107,40 @@ RunService.RenderStepped:Connect(function(dt)
 end)
 
 -- HUD -------------------------------------------------------------------------------------
-local gui = Instance.new("ScreenGui")
-gui.Name = "PactfallHud"
-gui.ResetOnSpawn = false
-gui.Parent = player:WaitForChild("PlayerGui")
+local Ui = require(script.Parent:WaitForChild("Ui"))
+local Hud = require(script.Parent:WaitForChild("Hud"))
+local C = Ui.colors
+local hud = Hud.new(player:WaitForChild("PlayerGui"))
+local caption = hud.caption
+local captionText = hud.captionText
+local chipLabel = hud.chip
+local skipButton = hud.skipButton
+local speedButton = hud.speedButton
 
-local DARK = Color3.fromRGB(20, 22, 28)
+local sendOrders: () -> ()
+local refresh: () -> ()
+local playReport: (any, boolean?) -> ()
+local reportStart: { [number]: any } = {} -- round -> units at the start of that round
+local lastToast = ""
 
-local top = Instance.new("TextLabel")
-top.Size = UDim2.new(1, 0, 0, 34)
-top.BackgroundColor3 = DARK
-top.BackgroundTransparency = 0.2
-top.TextColor3 = Color3.new(1, 1, 1)
-top.Font = Enum.Font.GothamBold
-top.TextSize = 20
-top.Parent = gui
-
-local hint = Instance.new("TextLabel")
-hint.Size = UDim2.new(1, 0, 0, 28)
-hint.Position = UDim2.fromOffset(0, 34)
-hint.BackgroundTransparency = 0.4
-hint.BackgroundColor3 = DARK
-hint.TextColor3 = Color3.fromRGB(255, 235, 150)
-hint.Font = Enum.Font.Gotham
-hint.TextSize = 18
-hint.Parent = gui
-
-local panel = Instance.new("ScrollingFrame")
-panel.Size = UDim2.new(0, 290, 1, -80)
-panel.Position = UDim2.new(1, -300, 0, 70)
-panel.BackgroundColor3 = Color3.fromRGB(28, 30, 38)
-panel.BackgroundTransparency = 0.15
-panel.AutomaticCanvasSize = Enum.AutomaticSize.Y
-panel.CanvasSize = UDim2.new()
-panel.ScrollBarThickness = 6
-panel.Parent = gui
-local layout = Instance.new("UIListLayout")
-layout.Padding = UDim.new(0, 4)
-layout.SortOrder = Enum.SortOrder.LayoutOrder
-layout.Parent = panel
-local pad = Instance.new("UIPadding")
-pad.PaddingLeft, pad.PaddingRight, pad.PaddingTop = UDim.new(0, 8), UDim.new(0, 8), UDim.new(0, 8)
-pad.Parent = panel
-
--- "Attack or support?" sheet
-local sheet = Instance.new("Frame")
-sheet.Size = UDim2.new(0, 360, 0, 0)
-sheet.AutomaticSize = Enum.AutomaticSize.Y
-sheet.AnchorPoint = Vector2.new(0.5, 1)
-sheet.Position = UDim2.new(0.5, -150, 1, -20)
-sheet.BackgroundColor3 = Color3.fromRGB(34, 36, 46)
-sheet.Visible = false
-sheet.Parent = gui
-local sheetLayout = Instance.new("UIListLayout")
-sheetLayout.Padding = UDim.new(0, 6)
-sheetLayout.SortOrder = Enum.SortOrder.LayoutOrder
-sheetLayout.Parent = sheet
-local sheetPad = Instance.new("UIPadding")
-sheetPad.PaddingLeft, sheetPad.PaddingRight = UDim.new(0, 10), UDim.new(0, 10)
-sheetPad.PaddingTop, sheetPad.PaddingBottom = UDim.new(0, 10), UDim.new(0, 10)
-sheetPad.Parent = sheet
-
--- Playback caption
-local caption = Instance.new("Frame")
-caption.Size = UDim2.new(0.6, 0, 0, 0)
-caption.AutomaticSize = Enum.AutomaticSize.Y
-caption.AnchorPoint = Vector2.new(0.5, 0)
-caption.Position = UDim2.new(0.5, -150, 0, 74)
-caption.BackgroundColor3 = DARK
-caption.BackgroundTransparency = 0.1
-caption.Visible = false
-caption.Parent = gui
-local captionLayout = Instance.new("UIListLayout")
-captionLayout.Padding = UDim.new(0, 6)
-captionLayout.SortOrder = Enum.SortOrder.LayoutOrder
-captionLayout.Parent = caption
-local captionPad = Instance.new("UIPadding")
-captionPad.PaddingLeft, captionPad.PaddingRight = UDim.new(0, 12), UDim.new(0, 12)
-captionPad.PaddingTop, captionPad.PaddingBottom = UDim.new(0, 10), UDim.new(0, 10)
-captionPad.Parent = caption
-local captionText = Instance.new("TextLabel")
-captionText.LayoutOrder = 1
-captionText.Size = UDim2.new(1, 0, 0, 0)
-captionText.AutomaticSize = Enum.AutomaticSize.Y
-captionText.BackgroundTransparency = 1
-captionText.TextWrapped = true
-captionText.Font = Enum.Font.GothamMedium
-captionText.TextSize = 20
-captionText.TextColor3 = Color3.new(1, 1, 1)
-captionText.Parent = caption
-local captionRow = Instance.new("Frame")
-captionRow.LayoutOrder = 2
-captionRow.Size = UDim2.new(1, 0, 0, 30)
-captionRow.BackgroundTransparency = 1
-captionRow.Parent = caption
-local function smallButton(parent: Instance, text: string, x: number): TextButton
-	local b = Instance.new("TextButton")
-	b.Size = UDim2.new(0, 110, 1, 0)
-	b.Position = UDim2.new(0, x, 0, 0)
-	b.Font = Enum.Font.GothamBold
-	b.TextSize = 15
-	b.Text = text
-	b.BackgroundColor3 = Color3.fromRGB(70, 80, 100)
-	b.TextColor3 = Color3.new(1, 1, 1)
-	b.Parent = parent
-	return b
+local function toast(text: string?)
+	if text and text ~= lastToast then
+		lastToast = text
+		Hud.toast(hud, text)
+	end
 end
-local chipLabel = Instance.new("TextLabel")
-chipLabel.Size = UDim2.new(0, 90, 1, 0)
-chipLabel.BackgroundColor3 = Color3.fromRGB(200, 160, 40)
-chipLabel.Font = Enum.Font.GothamBold
-chipLabel.TextSize = 16
-chipLabel.TextColor3 = DARK
-chipLabel.Parent = captionRow
-local speedButton = smallButton(captionRow, "2x speed", 100)
-local skipButton = smallButton(captionRow, "Skip", 220)
-
-local order = 0
-local function label(text: string, color: Color3?)
-	order += 1
-	local l = Instance.new("TextLabel")
-	l.LayoutOrder = order
-	l.Size = UDim2.new(1, 0, 0, 0)
-	l.AutomaticSize = Enum.AutomaticSize.Y
-	l.BackgroundTransparency = 1
-	l.TextWrapped = true
-	l.TextXAlignment = Enum.TextXAlignment.Left
-	l.Font = Enum.Font.Gotham
-	l.TextSize = 16
-	l.TextColor3 = color or Color3.new(1, 1, 1)
-	l.Text = text
-	l.Parent = panel
-end
-local function button(text: string, fn: () -> (), color: Color3?, parent: Instance?)
-	order += 1
-	local b = Instance.new("TextButton")
-	b.LayoutOrder = order
-	b.Size = UDim2.new(1, 0, 0, 34)
-	b.Font = Enum.Font.GothamBold
-	b.TextSize = 16
-	b.TextWrapped = true
-	b.Text = text
-	b.BackgroundColor3 = color or Color3.fromRGB(70, 80, 100)
-	b.TextColor3 = Color3.new(1, 1, 1)
-	b.Parent = parent or panel
-	b.Activated:Connect(fn)
-end
-
-local HEADING = Color3.fromRGB(180, 200, 255)
-local GREEN = Color3.fromRGB(60, 150, 80)
-local AMBER = Color3.fromRGB(150, 110, 40)
 
 local function pname(id: string): string
 	local p = map.provinces[id]
-	return if p then p.name .. " (" .. id .. ")" else id
+	return if p then p.name else id
 end
 
 local function fname(f: string): string
 	return if map.factions[f] then map.factions[f].name else f
+end
+
+local function hex(c: Color3): string
+	return string.format("#%02X%02X%02X", math.floor(c.R * 255), math.floor(c.G * 255), math.floor(c.B * 255))
 end
 
 local function myAllowance(): number
@@ -286,12 +178,6 @@ local function countOf(t: { [any]: any }): number
 	return n
 end
 
-local sendOrders: () -> ()
-local refresh: () -> ()
-local playReport: (any, boolean?) -> ()
-local revealing = false -- playback is drawing the board
-local reportStart: { [number]: any } = {} -- round -> units at the start of that round
-
 local function boardUnits()
 	local shown = table.clone(state.units or {})
 	for at, kind in builder.builds do
@@ -300,183 +186,331 @@ local function boardUnits()
 	return shown
 end
 
-local function renderSheet()
-	for _, c in sheet:GetChildren() do
-		if c:IsA("GuiObject") then
-			c:Destroy()
-		end
+-- Plain-words order line, with province names.
+local function describe(o: any): string
+	if o.type == "hold" then
+		return pname(o.unit) .. " holds"
+	elseif o.type == "move" then
+		return pname(o.unit) .. "  →  " .. pname(o.to) .. (if o.viaFerry then "  (ferry)" else "")
+	elseif o.type == "support" then
+		return pname(o.unit) .. " supports " .. pname(o.target) .. (if o.to then " → " .. pname(o.to) else " holding")
+	elseif o.type == "ferry" then
+		return pname(o.unit) .. " ferries " .. pname(o.target) .. " → " .. pname(o.to)
 	end
+	return o.unit
+end
+
+local cardOrder = 0
+local function card(title: string?): Frame
+	cardOrder += 1
+	local f = Ui.card(hud.panel, { LayoutOrder = cardOrder })
+	Ui.padding(f, 12)
+	Ui.list(f, 6)
+	if title then
+		Ui.heading(f, title, 0)
+	end
+	return f
+end
+
+local function renderSheet()
+	local sheet = hud.sheet
+	Hud.clear(sheet)
 	local choices = builder.choices
 	sheet.Visible = choices ~= nil
 	if choices == nil then
 		return
 	end
-	local title = Instance.new("TextLabel")
-	title.LayoutOrder = 0
-	title.Size = UDim2.new(1, 0, 0, 26)
-	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.GothamBold
-	title.TextSize = 18
-	title.TextColor3 = Color3.new(1, 1, 1)
-	title.Text = "Attack or support?"
-	title.Parent = sheet
+	Ui.text(sheet, "Attack or support?", { Font = Ui.fonts.title, TextSize = 20, LayoutOrder = 0 })
+	Ui.text(sheet, "Someone else could also move here.", { TextColor3 = C.muted, TextSize = 14, LayoutOrder = 1 })
 	for i, c in choices do
-		button(c.label, function()
+		Ui.button(sheet, c.label, if i == 1 then "bad" else "primary", function()
 			builder:choose(i)
 			sendOrders()
-		end, if i == 1 then Color3.fromRGB(150, 60, 60) else AMBER, sheet)
+		end, { LayoutOrder = 1 + i, Size = UDim2.new(1, 0, 0, 44), TextSize = 16 })
 	end
-	button("Cancel", function()
+	Ui.button(sheet, "Cancel", "ghost", function()
 		builder:cancel()
 		refresh()
-	end, nil, sheet)
+	end, { LayoutOrder = 99 })
+end
+
+local function renderFactions()
+	local counts: { [string]: number } = {}
+	local alive: { [string]: boolean } = {}
+	for at, f in state.owners or {} do
+		counts[f] = (counts[f] or 0) + 1
+		alive[f] = true
+	end
+	for _, u in state.units or {} do
+		alive[u.faction] = true
+	end
+	local winners: { [string]: boolean } = {}
+	for _, f in state.winners or {} do
+		winners[f] = true
+	end
+	local rows = {}
+	for _, f in map.def.factions do
+		table.insert(rows, {
+			name = f.name,
+			color = factionColors[f.id],
+			count = counts[f.id] or 0,
+			you = f.id == state.you,
+			out = not alive[f.id],
+			winner = winners[f.id] == true,
+		})
+	end
+	Hud.setFactions(hud, rows)
+end
+
+local function renderFooter()
+	local footer = hud.footer
+	Hud.clear(footer)
+	local you = state.you
+	if you and (state.phase == "orders" or state.phase == "retreats") then
+		local ready = state.ready and state.ready[you]
+		local waiting = 0
+		for f, isReady in state.ready or {} do
+			if isReady then
+				waiting += 1
+			end
+		end
+		Ui.button(footer, if ready then "✓  READY  ·  tap to undo" else "READY  ·  END MY ROUND", if ready then "good" else "primary", function()
+			SetReady:FireServer(not ready)
+		end, { Size = UDim2.new(1, 0, 0, 48), TextSize = 17, LayoutOrder = 1 })
+		Ui.text(footer, if ready then "The round ends 5 s after everyone is ready. Changing an order un-readies you." else "Everyone ready ends the round early.", {
+			TextSize = 12,
+			TextColor3 = C.muted,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			LayoutOrder = 2,
+		})
+	end
+	if blitz and you and SetPeace and state.phase ~= "over" and state.phase ~= "lobby" then
+		-- two-segment secret switch
+		local row = Instance.new("Frame")
+		row.LayoutOrder = 3
+		row.Size = UDim2.new(1, 0, 0, 40)
+		row.BackgroundColor3 = C.card
+		Ui.corner(row, 20)
+		Ui.stroke(row)
+		Ui.padding(row, 4)
+		local list = Ui.list(row, 4, true)
+		list.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		row.Parent = footer
+		local function side(text: string, on: boolean, style: string, value: boolean)
+			local b = Ui.button(row, text, if on then style else "ghost", function()
+				if peaceOn ~= value then
+					peaceOn = value
+					;(SetPeace :: RemoteEvent):FireServer(peaceOn)
+					toast(if peaceOn then "You're on peace. Nobody else can see this." else "You're on war.")
+					refresh()
+				end
+			end, { Size = UDim2.new(0.5, -2, 1, 0), TextSize = 14 })
+			Ui.corner(b, 16)
+			if not on then
+				b.TextColor3 = C.muted
+			end
+		end
+		side("⚔  WAR", not peaceOn, "bad", false)
+		side("☮  PEACE", peaceOn, "calm", true)
+		Ui.text(footer, "Secret. When most survivors choose peace, the game ends and the leader wins.", {
+			TextSize = 12,
+			TextColor3 = C.muted,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			LayoutOrder = 4,
+		})
+	end
 end
 
 refresh = function()
-	for _, c in panel:GetChildren() do
-		if c:IsA("GuiObject") then
-			c:Destroy()
-		end
-	end
-	order = 0
+	Hud.clear(hud.panel)
+	cardOrder = 0
 	local you = state.you
-	label("You are: " .. (if you then fname(you) else "Spectator"), if you then factionColors[you] else nil)
 
-	if blitz and state.owners then
-		local counts: { [string]: number } = {}
-		for _, f in state.owners do
-			counts[f] = (counts[f] or 0) + 1
+	-- Who you are
+	do
+		local c = card(nil)
+		local color = if you then factionColors[you] else C.muted
+		local units, strongholds = 0, 0
+		for _, u in state.units or {} do
+			if u.faction == you then
+				units += 1
+			end
 		end
-		local parts = {}
-		for _, f in map.def.factions do
-			table.insert(parts, f.name .. " " .. (counts[f.id] or 0))
+		for _, f in state.owners or {} do
+			if f == you then
+				strongholds += 1
+			end
 		end
-		label("Strongholds: " .. table.concat(parts, " · "), HEADING)
+		Ui.text(c, "YOU COMMAND", { Font = Ui.fonts.bold, TextSize = 12, TextColor3 = C.muted, LayoutOrder = 1 })
+		Ui.text(c, if you then fname(you) else "Spectating", {
+			Font = Ui.fonts.title,
+			TextSize = 24,
+			TextColor3 = color,
+			LayoutOrder = 2,
+		})
+		if you then
+			Ui.text(c, string.format("%d strongholds · %d units", strongholds, units), { TextColor3 = C.muted, LayoutOrder = 3 })
+		end
 	end
 
 	if state.phase == "orders" and you then
 		local n = myAllowance()
 		if blitz and n > 0 then
-			local sites = buildSites()
-			label(string.format("Builds: %d of %d placed. They land first and hold this round.", countOf(builder.builds), n), HEADING)
-			button(if buildKind == "army" then "Placing armies (click to stop)" else "Place army", function()
-				buildKind = if buildKind == "army" then nil else "army"
-				disbandMode = false
-				refresh()
-			end, if buildKind == "army" then GREEN else nil)
-			button(if buildKind == "fleet" then "Placing fleets (click to stop)" else "Place fleet", function()
-				buildKind = if buildKind == "fleet" then nil else "fleet"
-				disbandMode = false
-				refresh()
-			end, if buildKind == "fleet" then GREEN else nil)
-			if #sites == 0 then
-				label("No free home stronghold to build in.")
+			local c = card("Builds")
+			local placed = countOf(builder.builds)
+			Ui.text(c, string.format("<b>%d of %d</b> placed. New units appear first and hold this round, and your other units can support them.", placed, n), { LayoutOrder = 1 })
+			local row = Instance.new("Frame")
+			row.LayoutOrder = 2
+			row.Size = UDim2.new(1, 0, 0, 36)
+			row.BackgroundTransparency = 1
+			Ui.list(row, 6, true)
+			row.Parent = c
+			for _, kind in { "army", "fleet" } do
+				local on = buildKind == kind
+				Ui.button(row, (if on then "✓ " else "+ ") .. (if kind == "army" then "Army" else "Fleet"), if on then "good" else "neutral", function()
+					buildKind = if on then nil else kind
+					disbandMode = false
+					refresh()
+				end, { Size = UDim2.new(0.5, -3, 1, 0) })
+			end
+			for at, kind in builder.builds do
+				Ui.button(c, "＋ " .. kind .. " in " .. pname(at) .. "   ✕", "ghost", function()
+					builder.builds[at] = nil
+					sendOrders()
+				end, { LayoutOrder = 3, TextXAlignment = Enum.TextXAlignment.Left })
+			end
+			if #buildSites() == 0 then
+				Ui.text(c, "No free home stronghold to build in.", { TextColor3 = C.muted, LayoutOrder = 4 })
 			end
 		elseif blitz and n < 0 then
-			label(string.format("Disband %d unit(s): %d picked. Unpicked ones go automatically.", -n, countOf(builder.disbands)), HEADING)
-			button(if disbandMode then "Picking (click to stop)" else "Pick units to disband", function()
+			local c = card("Disbands")
+			Ui.text(c, string.format("Too few strongholds: disband <b>%d</b>. %d picked. Any you don't pick are chosen for you, farthest from home first.", -n, countOf(builder.disbands)), { LayoutOrder = 1 })
+			Ui.button(c, if disbandMode then "✓ Picking units" else "Pick units to disband", if disbandMode then "good" else "neutral", function()
 				disbandMode = not disbandMode
 				buildKind = nil
 				refresh()
-			end, if disbandMode then GREEN else nil)
+			end, { LayoutOrder = 2 })
 		end
+
 		if builder.selected and not builder.choices then
-			label("Selected: " .. builder.selected .. " (" .. builder.mode .. ")")
-			button("Hold (H)", function()
+			local c = card(pname(builder.selected :: string))
+			Ui.text(c, builder.mode == "move" and "Drag or click where it should go." or builder.message, { TextColor3 = C.muted, LayoutOrder = 1 })
+			local row = Instance.new("Frame")
+			row.LayoutOrder = 2
+			row.Size = UDim2.new(1, 0, 0, 34)
+			row.BackgroundTransparency = 1
+			Ui.list(row, 4, true)
+			row.Parent = c
+			local function act(text: string, fn: () -> ())
+				Ui.button(row, text, "neutral", fn, { Size = UDim2.new(0.25, -3, 1, 0), TextSize = 13 })
+			end
+			act("Hold", function()
 				builder:holdSelected()
 				sendOrders()
 			end)
-			button("Support (S)", function()
+			act("Support", function()
 				builder:setMode("support")
 				refresh()
 			end)
-			button("Ferry (F)", function()
+			act("Ferry", function()
 				builder:setMode("ferry")
 				refresh()
 			end)
-			button("Cancel (Esc)", function()
+			act("Cancel", function()
 				builder:cancel()
 				refresh()
 			end)
 		end
-		label("Your orders (units without one hold):", HEADING)
-		for _, o in builder:list() do
-			button(OrderBuilder.describe(o) .. "   ✕", function()
+
+		local c = card("Your orders")
+		local list = builder:list()
+		if #list == 0 then
+			Ui.text(c, "Drag a unit to give it an order. Units without one hold.", { TextColor3 = C.muted, LayoutOrder = 1 })
+		end
+		for i, o in list do
+			Ui.button(c, describe(o) .. "", "ghost", function()
 				builder:clearOrder(o.unit)
 				sendOrders()
-			end, Color3.fromRGB(45, 50, 64))
+			end, {
+				LayoutOrder = i,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextSize = 14,
+				Size = UDim2.new(1, 0, 0, 32),
+			})
 		end
-		for at, kind in builder.builds do
-			label("  build " .. kind .. " in " .. at)
+		if #list > 0 then
+			Ui.text(c, "Tap an order to cancel it.", { TextColor3 = C.muted, TextSize = 12, LayoutOrder = 999 })
 		end
 		for at in builder.disbands do
-			label("  disband " .. at)
+			Ui.text(c, "✕ disband " .. pname(at), { TextColor3 = C.bad, LayoutOrder = 1000 })
 		end
 	elseif state.phase == "retreats" and you then
 		local mine = myRetreats()
+		local c = card("Retreats")
 		if next(mine) then
-			label("Retreat your dislodged units. If you don't pick, one is picked at random.", HEADING)
+			Ui.text(c, "Pick where each dislodged unit goes. If you don't, one is picked at random.", { LayoutOrder = 0 })
 			for at, opts in mine do
-				label(pname(at) .. ":")
+				Ui.text(c, "<b>" .. pname(at) .. "</b>", { LayoutOrder = 1 })
 				if #opts == 0 then
-					label("  nowhere to go: it will be disbanded")
+					Ui.text(c, "Nowhere to go: it will be disbanded.", { TextColor3 = C.bad, LayoutOrder = 1 })
 				end
 				for _, to in opts do
 					local picked = retreatPicks[at] == to
-					button((if picked then "✓ " else "") .. "to " .. pname(to), function()
+					Ui.button(c, (if picked then "✓  " else "→  ") .. pname(to), if picked then "good" else "neutral", function()
 						retreatPicks[at] = to
 						sendOrders()
-					end, if picked then GREEN else nil)
+					end, { LayoutOrder = 1 })
 				end
 			end
 		else
-			label("Other players are retreating.")
+			Ui.text(c, "Other players are choosing retreats.", { TextColor3 = C.muted })
 		end
 	elseif state.phase == "lobby" then
-		label("Waiting for players to join...")
-	elseif state.phase == "over" then
-		label("Game over.", HEADING)
-	end
-
-	if you and (state.phase == "orders" or state.phase == "retreats") then
-		local ready = state.ready and state.ready[you]
-		button(if ready then "Ready! (click to undo)" else "Ready - end my round", function()
-			SetReady:FireServer(not ready)
-		end, if ready then GREEN else AMBER)
-	end
-	if blitz and you and SetPeace and state.phase ~= "over" and state.phase ~= "lobby" then
-		label("Your secret switch. When most survivors are on peace, the game ends and the leader wins.", Color3.fromRGB(170, 170, 170))
-		button(if peaceOn then "☮ Peace (click for war)" else "⚔ War (click for peace)", function()
-			peaceOn = not peaceOn
-			;(SetPeace :: RemoteEvent):FireServer(peaceOn)
-			refresh()
-		end, if peaceOn then Color3.fromRGB(60, 120, 160) else Color3.fromRGB(120, 50, 50))
+		local c = card("Lobby")
+		Ui.text(c, "Waiting for players to join…", { TextColor3 = C.muted })
 	end
 
 	if state.lastReport then
-		button("Replay last round", function()
+		local c = card("Last round")
+		Ui.button(c, "▶  Replay round " .. tostring(state.lastReport.round), "neutral", function()
 			playReport(state.lastReport, true)
-		end)
+		end, { LayoutOrder = 1 })
 	end
 
-	-- Highlights and hint
+	do
+		local c = card("How to order")
+		for i, line in {
+			"Drag a unit onto a glowing province to move or attack.",
+			"Drag onto a province your unit is attacking to support it.",
+			"Drag onto your own unit to support it holding.",
+			"Drag an army to a far coast to ferry it across your fleets.",
+			"Drop it back on itself to hold.",
+		} do
+			Ui.text(c, "• " .. line, { TextSize = 13, TextColor3 = C.muted, LayoutOrder = i })
+		end
+	end
+
+	renderFooter()
+	renderFactions()
+
+	-- Highlights and the toast line
 	local highlights: { [string]: boolean } = {}
 	if state.phase == "orders" then
 		if buildKind then
 			for _, at in buildSites() do
 				highlights[at] = true
 			end
-			hint.Text = "Click a highlighted stronghold to place a " .. buildKind .. " (click it again to remove)."
+			toast("Click a glowing stronghold to build a " .. buildKind .. ". Click it again to remove.")
 		elseif disbandMode then
 			for at, u in state.units do
 				if u.faction == you then
 					highlights[at] = true
 				end
 			end
-			hint.Text = "Click your units to disband."
+			toast("Click your units to disband them.")
 		else
 			highlights = builder:candidates()
-			hint.Text = builder.message
+			toast(builder.message)
 		end
 	elseif state.phase == "retreats" then
 		for _, opts in myRetreats() do
@@ -507,30 +541,45 @@ sendOrders = function()
 	local ok, err = SubmitOrders:InvokeServer(payload)
 	if not ok then
 		log("server refused orders:", err)
-		hint.Text = "Server refused orders: " .. tostring(err)
+		toast("Server refused orders: " .. tostring(err))
 	end
 end
 
+local PHASE_NAMES = {
+	orders = "Orders & talks",
+	retreats = "Retreats",
+	lobby = "Lobby",
+	muster = "Builds",
+	over = "Game over",
+}
+
+local shownGameOver = false
 local function renderTop()
-	local left = math.max(0, math.floor((state.deadline or 0) - workspace:GetServerTimeNow()))
-	local clock = string.format("%d:%02d", left // 60, left % 60)
+	local left = (state.deadline or 0) - workspace:GetServerTimeNow()
 	if state.phase == "over" then
 		local names = {}
 		for _, f in state.winners or {} do
-			table.insert(names, fname(f))
+			table.insert(names, "<font color=\"" .. hex(factionColors[f] or C.text) .. "\">" .. fname(f) .. "</font>")
 		end
 		if #names == 0 and state.winner and map.factions[state.winner] then
 			table.insert(names, fname(state.winner))
 		end
-		local why = if state.endReason == "peace" then "Peace agreed" elseif state.endReason == "last standing" then "Last one standing" else "Final round over"
-		top.Text = string.format("%s: %s %s", why, table.concat(names, " & "), if #names > 1 then "share the win!" else "wins!")
+		local why = if state.endReason == "peace" then "Peace was agreed."
+			elseif state.endReason == "last standing" then "Only one power is left."
+			else "The final round is over."
+		Hud.setTop(hud, "GAME OVER", "", nil, false)
+		if not shownGameOver then
+			shownGameOver = true
+			hud.overlayTitle.Text = if #names > 1 then "A shared victory" else "Victory"
+			hud.overlayBody.Text = why .. "\n" .. table.concat(names, " & ") .. (if #names > 1 then " share the win" else " wins") .. " with the most strongholds."
+			hud.overlay.Visible = true
+		end
 	elseif state.phase == "lobby" then
-		top.Text = "Lobby - starting soon"
+		Hud.setTop(hud, "PACTFALL", "Waiting for players", math.max(0, left), false)
 	elseif blitz and state.round then
-		top.Text = string.format("%sRound %d of %d  |  %s  |  %s left",
-			if state.finalRound then "FINAL ROUND  |  " else "", state.round, state.maxRounds, state.phase, clock)
+		Hud.setTop(hud, string.format("ROUND %d / %d", state.round, state.maxRounds), PHASE_NAMES[state.phase] or state.phase, left, state.finalRound == true)
 	else
-		top.Text = string.format("%s %d  |  %s  |  %s left", state.season, 1900 + state.year, state.phase, clock)
+		Hud.setTop(hud, string.format("%s %d", string.upper(state.season), 1900 + state.year), PHASE_NAMES[state.phase] or state.phase, left, false)
 	end
 end
 
@@ -547,6 +596,11 @@ end)
 speedButton.Activated:Connect(function()
 	speed = if speed == 1 then 2 else 1
 	speedButton.Text = if speed == 1 then "2x speed" else "1x speed"
+end)
+local mineOnly = false
+hud.mineButton.Activated:Connect(function()
+	mineOnly = not mineOnly
+	hud.mineButton.Text = if mineOnly then "All battles" else "Only my battles"
 end)
 
 local lastPlayed = -1
@@ -597,7 +651,8 @@ playReport = function(report: any, force: boolean?)
 		if board then
 			view:highlight({}, nil)
 			redraw()
-			captionText.Text = string.format("Round %d · orders revealed", report.round)
+			hud.captionStep.Text = string.format("ROUND %d  ·  ORDERS REVEALED", report.round)
+			captionText.Text = "Every player's orders, as they were given."
 			chipLabel.Visible = false
 			task.wait(2 / speed)
 		end
@@ -605,9 +660,21 @@ playReport = function(report: any, force: boolean?)
 			if playing ~= id then
 				return
 			end
-			captionText.Text = string.format("Round %d · %d/%d\n%s", report.round, i, #scenes, sc.text)
-			chipLabel.Text = sc.chip or ""
-			chipLabel.Visible = sc.chip ~= nil
+			local mine = false
+			for _, at in sc.focus do
+				local u = board and board[at]
+				if (u and u.faction == state.you) or (state.owners and state.owners[at] == state.you) then
+					mine = true
+				end
+			end
+			local quick = mineOnly and not mine -- still animate, but without stopping
+			local pace = if quick then speed * 8 else speed
+			if not quick then
+				hud.captionStep.Text = string.format("ROUND %d  ·  %d OF %d", report.round, i, #scenes)
+				captionText.Text = sc.text
+				chipLabel.Text = sc.chip or ""
+				chipLabel.Visible = sc.chip ~= nil
+			end
 			local sum, n = Vector3.zero, 0
 			local set: { [string]: boolean } = {}
 			for _, at in sc.focus do
@@ -618,10 +685,13 @@ playReport = function(report: any, force: boolean?)
 				end
 				set[at] = true
 			end
-			if n > 0 then
+			if n > 0 and not quick then
 				cameraTarget = sum / n
 			end
-			view:highlight(set, sc.focus[1])
+			if not quick then
+				view:highlight(set, sc.focus[1])
+			end
+			local speed = pace
 			if board then
 				task.wait(0.9 / speed)
 				if sc.kind == "build" then
@@ -680,11 +750,11 @@ local function clickProvince(id: string)
 				return
 			end
 		end
-		hint.Text = pname(id)
+		toast(pname(id))
 		return
 	end
 	if state.phase ~= "orders" then
-		hint.Text = pname(id) .. " (orders open during the round)"
+		toast(pname(id) .. " (orders open during the round)")
 		return
 	end
 	if buildKind then
@@ -692,7 +762,7 @@ local function clickProvince(id: string)
 			sendOrders()
 		else
 			refresh()
-			hint.Text = builder.message
+			toast(builder.message)
 		end
 		return
 	end
@@ -701,7 +771,7 @@ local function clickProvince(id: string)
 			sendOrders()
 		else
 			refresh()
-			hint.Text = builder.message
+			toast(builder.message)
 		end
 		return
 	end
@@ -725,7 +795,7 @@ local dragStart: Vector2? = nil
 local DRAG_PIXELS = 10
 
 UserInputService.InputBegan:Connect(function(input, processed)
-	if processed then
+	if processed or not boardActive() then
 		return
 	end
 	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
@@ -794,6 +864,9 @@ UserInputService.InputEnded:Connect(function(input)
 end)
 
 UserInputService.InputChanged:Connect(function(input, processed)
+	if not boardActive() then
+		return
+	end
 	if input.UserInputType == Enum.UserInputType.MouseWheel and not processed then
 		zoom = math.clamp(zoom - input.Position.Z * zoom * 0.12, 25, 400)
 	elseif input.UserInputType == Enum.UserInputType.MouseMovement and panning then
@@ -852,9 +925,23 @@ end
 StateChanged.OnClientEvent:Connect(applyState)
 applyState(state)
 
+-- Side panel and sheet only while the board is open (always, outside the war room).
+local function applyBoardOpen()
+	local open = boardActive()
+	local side = hud.panel.Parent :: GuiObject
+	side.Visible = open
+	if not open then
+		hud.sheet.Visible = false
+	end
+end
+player:GetAttributeChangedSignal("BoardOpen"):Connect(applyBoardOpen)
+workspace:GetAttributeChangedSignal("WarRoom"):Connect(applyBoardOpen)
+applyBoardOpen()
+
 task.spawn(function()
 	while true do
 		renderTop()
+		applyBoardOpen()
 		task.wait(0.5)
 	end
 end)

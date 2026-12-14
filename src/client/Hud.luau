@@ -1,0 +1,350 @@
+--!strict
+-- Screen layout for the board: top bar (round, phase, clock), faction strip, side panel with
+-- a pinned footer, toast line, attack-or-support sheet, playback caption and game-over card.
+
+local TweenService = game:GetService("TweenService")
+local Ui = require(script.Parent:WaitForChild("Ui"))
+
+local C = Ui.colors
+
+export type Hud = {
+	gui: ScreenGui,
+	roundText: TextLabel,
+	phaseText: TextLabel,
+	clockText: TextLabel,
+	finalBadge: TextLabel,
+	strip: Frame,
+	panel: ScrollingFrame,
+	footer: Frame,
+	toastFrame: Frame,
+	toastText: TextLabel,
+	sheet: Frame,
+	caption: Frame,
+	captionStep: TextLabel,
+	captionText: TextLabel,
+	chip: TextLabel,
+	speedButton: TextButton,
+	skipButton: TextButton,
+	mineButton: TextButton,
+	overlay: Frame,
+	overlayTitle: TextLabel,
+	overlayBody: TextLabel,
+}
+
+local Hud = {}
+
+function Hud.new(parent: Instance): Hud
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "PactfallHud"
+	gui.ResetOnSpawn = false
+	gui.IgnoreGuiInset = true
+	gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+
+	-- Top bar: ROUND 3 / 10 · Orders & talks · 4:12
+	local top = Instance.new("Frame")
+	top.AnchorPoint = Vector2.new(0.5, 0)
+	top.Position = UDim2.new(0.5, 0, 0, 10)
+	top.Size = UDim2.fromOffset(560, 52)
+	top.BackgroundColor3 = C.bg
+	top.BackgroundTransparency = 0.08
+	Ui.corner(top, 26)
+	Ui.stroke(top, C.brass, 0.55, 1.5)
+	Ui.sheen(top, 0.25)
+	Ui.padding(top, 22, 0)
+	top.Parent = gui
+
+	local roundText = Ui.text(top, "", {
+		Size = UDim2.new(0.33, 0, 1, 0),
+		AutomaticSize = Enum.AutomaticSize.None,
+		Font = Ui.fonts.title,
+		TextSize = 18,
+		TextColor3 = C.brass,
+		TextWrapped = false,
+	})
+	local phaseText = Ui.text(top, "", {
+		Size = UDim2.new(0.4, 0, 1, 0),
+		Position = UDim2.new(0.33, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.None,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Font = Ui.fonts.medium,
+		TextSize = 16,
+		TextColor3 = C.muted,
+		TextWrapped = false,
+	})
+	local clockText = Ui.text(top, "", {
+		Size = UDim2.new(0.27, 0, 1, 0),
+		Position = UDim2.new(0.73, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.None,
+		TextXAlignment = Enum.TextXAlignment.Right,
+		Font = Ui.fonts.mono,
+		TextSize = 26,
+		TextWrapped = false,
+	})
+	local finalBadge = Ui.text(gui, "FINAL ROUND", {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, 0, 0, 66),
+		Size = UDim2.fromOffset(150, 24),
+		AutomaticSize = Enum.AutomaticSize.None,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		BackgroundTransparency = 0,
+		BackgroundColor3 = C.brass,
+		TextColor3 = C.bg,
+		Font = Ui.fonts.title,
+		TextSize = 13,
+		Visible = false,
+	})
+	Ui.corner(finalBadge, 12)
+
+	-- Faction strip: one chip per power with its stronghold count
+	local strip = Instance.new("Frame")
+	strip.AnchorPoint = Vector2.new(0.5, 0)
+	strip.Position = UDim2.new(0.5, 0, 0, 96)
+	strip.Size = UDim2.new(1, -660, 0, 28)
+	strip.BackgroundTransparency = 1
+	local stripLayout = Ui.list(strip, 6, true)
+	stripLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	stripLayout.Wraps = true
+	strip.Parent = gui
+
+	-- Side panel with a pinned footer (ready + peace)
+	local side = Instance.new("Frame")
+	side.AnchorPoint = Vector2.new(1, 0)
+	side.Position = UDim2.new(1, -12, 0, 60)
+	side.Size = UDim2.new(0, 310, 1, -72)
+	side.BackgroundColor3 = C.bg
+	side.BackgroundTransparency = 0.12
+	Ui.corner(side, 16)
+	Ui.stroke(side)
+	side.Parent = gui
+
+	local footer = Instance.new("Frame")
+	footer.AnchorPoint = Vector2.new(0, 1)
+	footer.Position = UDim2.new(0, 0, 1, 0)
+	footer.Size = UDim2.new(1, 0, 0, 0)
+	footer.AutomaticSize = Enum.AutomaticSize.Y
+	footer.BackgroundTransparency = 1
+	Ui.padding(footer, 12)
+	Ui.list(footer, 8)
+	footer.Parent = side
+
+	local panel = Instance.new("ScrollingFrame")
+	panel.Size = UDim2.new(1, 0, 1, -150)
+	panel.BackgroundTransparency = 1
+	panel.BorderSizePixel = 0
+	panel.AutomaticCanvasSize = Enum.AutomaticSize.Y
+	panel.CanvasSize = UDim2.new()
+	panel.ScrollBarThickness = 4
+	panel.ScrollBarImageColor3 = C.brass
+	Ui.padding(panel, 12)
+	Ui.list(panel, 10)
+	panel.Parent = side
+	-- keep the scroll area above the footer, whatever the footer's height
+	footer:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
+		panel.Size = UDim2.new(1, 0, 1, -footer.AbsoluteSize.Y)
+	end)
+
+	-- Toast line
+	local toastFrame = Instance.new("Frame")
+	toastFrame.AnchorPoint = Vector2.new(0.5, 1)
+	toastFrame.Position = UDim2.new(0.5, -160, 1, -18)
+	toastFrame.Size = UDim2.fromOffset(0, 40)
+	toastFrame.AutomaticSize = Enum.AutomaticSize.X
+	toastFrame.BackgroundColor3 = C.bg
+	toastFrame.BackgroundTransparency = 0.08
+	toastFrame.Visible = false
+	Ui.corner(toastFrame, 20)
+	Ui.stroke(toastFrame, C.brass, 0.6)
+	Ui.padding(toastFrame, 18, 0)
+	toastFrame.Parent = gui
+	local toastText = Ui.text(toastFrame, "", {
+		Size = UDim2.new(0, 0, 1, 0),
+		AutomaticSize = Enum.AutomaticSize.X,
+		TextWrapped = false,
+		Font = Ui.fonts.medium,
+		TextSize = 16,
+	})
+
+	-- Attack-or-support sheet
+	local sheet = Ui.card(gui, {
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, -160, 1, -70),
+		Size = UDim2.fromOffset(380, 0),
+		BackgroundColor3 = C.bg,
+		Visible = false,
+	})
+	Ui.padding(sheet, 14)
+	Ui.list(sheet, 8)
+
+	-- Playback caption
+	local caption = Ui.card(gui, {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, -160, 0, 132),
+		Size = UDim2.new(0, 620, 0, 0),
+		BackgroundColor3 = C.bg,
+		Visible = false,
+	})
+	Ui.padding(caption, 16, 12)
+	Ui.list(caption, 8)
+	local captionStep = Ui.heading(caption, "", 1)
+	local captionText = Ui.text(caption, "", {
+		LayoutOrder = 2,
+		Font = Ui.fonts.medium,
+		TextSize = 20,
+	})
+	local row = Instance.new("Frame")
+	row.LayoutOrder = 3
+	row.Size = UDim2.new(1, 0, 0, 30)
+	row.BackgroundTransparency = 1
+	Ui.list(row, 8, true)
+	row.Parent = caption
+	local chip = Ui.text(row, "", {
+		Size = UDim2.fromOffset(84, 28),
+		AutomaticSize = Enum.AutomaticSize.None,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		BackgroundTransparency = 0,
+		BackgroundColor3 = C.brass,
+		TextColor3 = C.bg,
+		Font = Ui.fonts.title,
+		TextSize = 15,
+		LayoutOrder = 1,
+	})
+	Ui.corner(chip, 14)
+	local function small(text: string, order: number): TextButton
+		return Ui.button(row, text, "ghost", function() end, {
+			Size = UDim2.fromOffset(120, 28),
+			TextSize = 13,
+			LayoutOrder = order,
+		})
+	end
+	local mineButton = small("Only my battles", 2)
+	local speedButton = small("2x speed", 3)
+	local skipButton = small("Skip ▸▸", 4)
+
+	-- Game-over card
+	local overlay = Ui.card(gui, {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, -160, 0.5, 0),
+		Size = UDim2.fromOffset(460, 0),
+		BackgroundColor3 = C.bg,
+		Visible = false,
+	})
+	Ui.stroke(overlay, C.brass, 0.3, 2)
+	Ui.padding(overlay, 24)
+	Ui.list(overlay, 10).HorizontalAlignment = Enum.HorizontalAlignment.Center
+	local overlayTitle = Ui.text(overlay, "", {
+		Font = Ui.fonts.title,
+		TextSize = 30,
+		TextColor3 = C.brass,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		LayoutOrder = 1,
+	})
+	local overlayBody = Ui.text(overlay, "", {
+		TextSize = 17,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		LayoutOrder = 2,
+	})
+	Ui.button(overlay, "Close", "ghost", function()
+		overlay.Visible = false
+	end, { Size = UDim2.fromOffset(140, 34), LayoutOrder = 3 })
+
+	gui.Parent = parent
+	return {
+		gui = gui,
+		roundText = roundText,
+		phaseText = phaseText,
+		clockText = clockText,
+		finalBadge = finalBadge,
+		strip = strip,
+		panel = panel,
+		footer = footer,
+		toastFrame = toastFrame,
+		toastText = toastText,
+		sheet = sheet,
+		caption = caption,
+		captionStep = captionStep,
+		captionText = captionText,
+		chip = chip,
+		speedButton = speedButton,
+		skipButton = skipButton,
+		mineButton = mineButton,
+		overlay = overlay,
+		overlayTitle = overlayTitle,
+		overlayBody = overlayBody,
+	}
+end
+
+function Hud.clear(container: Instance)
+	for _, c in container:GetChildren() do
+		if c:IsA("GuiObject") then
+			c:Destroy()
+		end
+	end
+end
+
+local toastSerial = 0
+-- Show a short message above the bottom edge; it fades after a few seconds.
+function Hud.toast(self: Hud, text: string?)
+	if text == nil or text == "" then
+		return
+	end
+	if self.toastText.Text == text and self.toastFrame.Visible then
+		return
+	end
+	toastSerial += 1
+	local serial = toastSerial
+	self.toastText.Text = text
+	self.toastFrame.Visible = true
+	self.toastFrame.BackgroundTransparency = 0.08
+	self.toastText.TextTransparency = 0
+	task.delay(4, function()
+		if serial == toastSerial then
+			local info = TweenInfo.new(0.4)
+			TweenService:Create(self.toastFrame, info, { BackgroundTransparency = 1 }):Play()
+			local t = TweenService:Create(self.toastText, info, { TextTransparency = 1 })
+			t:Play()
+			t.Completed:Connect(function()
+				if serial == toastSerial then
+					self.toastFrame.Visible = false
+				end
+			end)
+		end
+	end)
+end
+
+-- Top bar: round, phase and clock (red in the last 30 seconds).
+function Hud.setTop(self: Hud, round: string, phase: string, secondsLeft: number?, final: boolean)
+	self.roundText.Text = round
+	self.phaseText.Text = phase
+	if secondsLeft then
+		local s = math.max(0, math.floor(secondsLeft))
+		self.clockText.Text = string.format("%d:%02d", s // 60, s % 60)
+		self.clockText.TextColor3 = if s <= 30 then C.bad:Lerp(Color3.new(1, 1, 1), 0.25) else C.text
+	else
+		self.clockText.Text = ""
+	end
+	self.finalBadge.Visible = final
+end
+
+-- Faction chips: { name, color, count, you, out, winner }
+function Hud.setFactions(self: Hud, rows: { { name: string, color: Color3, count: number, you: boolean, out: boolean, winner: boolean } })
+	Hud.clear(self.strip)
+	for i, r in rows do
+		local label = (if r.winner then "♛ " else "") .. r.name .. "  <b>" .. r.count .. "</b>" .. (if r.you then "  <font color=\"#E2B85C\">you</font>" else "")
+		local chip = Ui.chip(self.strip, label, r.color, { LayoutOrder = i })
+		if r.out then
+			chip.BackgroundTransparency = 0.6
+			local l = chip:FindFirstChild("Label") :: TextLabel?
+			if l then
+				l.TextTransparency = 0.5
+			end
+		end
+		if r.you then
+			local s = chip:FindFirstChildOfClass("UIStroke")
+			if s then
+				s.Color, s.Transparency = r.color, 0.1
+			end
+		end
+	end
+end
+
+return Hud
