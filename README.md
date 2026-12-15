@@ -118,7 +118,7 @@ neighbours, and the safe corner sees one enemy unit.
 
 `simulate.luau` also lists the least used regions: the share of games in which a unit starts
 in, moves into, retreats to, is built in or is ferried through each one. Every region should
-see play in at least 25% of games (a test checks the Fivefold). The Northern Sea used to be a
+see play in at least 25% of games (a test checks the Fivefold). The Cold Sea used to be a
 dead-end bay that saw a unit in 12% of games; it now opens onto the Grey Sea (31%).
 
 ### How far to trust the bots
