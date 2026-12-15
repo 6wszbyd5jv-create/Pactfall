@@ -138,6 +138,11 @@ function Bot.submission(game: any, faction: string, rng: Rng, personality: Perso
 			table.insert(mine, at)
 		end
 	end
+	-- Visit units in a random order, so no part of the board gets attention first.
+	for k = #mine, 2, -1 do
+		local j = rng(k)
+		mine[k], mine[j] = mine[j], mine[k]
+	end
 
 	-- What we want: strongholds we don't own and aren't standing on.
 	local targets: { string } = {}
@@ -176,7 +181,7 @@ function Bot.submission(game: any, faction: string, rng: Rng, personality: Perso
 	end
 
 	-- Score every option for every unit.
-	type Option = { unit: string, to: string, score: number }
+	type Option = { unit: string, to: string, score: number, ferry: string? }
 	local options: { Option } = {}
 	for _, at in mine do
 		local u = units[at]
@@ -206,6 +211,24 @@ function Bot.submission(game: any, faction: string, rng: Rng, personality: Perso
 				table.insert(options, { unit = at, to = to, score = s + rng() * P.noise })
 			end
 		end
+		-- ferries: an army on a coast crossing one of our own fleets to a coast it can't walk to
+		if u.kind == "army" and here.kind == "coast" then
+			for sea in map.fleetAdj[at] or {} do
+				local f = units[sea]
+				if map.provinces[sea].kind == "sea" and f and f.faction == faction and f.kind == "fleet" then
+					for to in map.fleetAdj[sea] do
+						local occupant = units[to]
+						if to ~= at and map.provinces[to].kind == "coast" and not map.armyAdj[at][to] and not (occupant and occupant.faction == faction) then
+							local s = targetValue(to) - 1.5 * nearestTarget("army", to, to) - 1
+							if occupant then
+								s -= 7
+							end
+							table.insert(options, { unit = at, to = to, score = s + rng() * P.noise, ferry = sea })
+						end
+					end
+				end
+			end
+		end
 	end
 
 	-- 1. Supported attacks on occupied strongholds we can gang up on.
@@ -227,7 +250,7 @@ function Bot.submission(game: any, faction: string, rng: Rng, personality: Perso
 			end
 		end
 	end
-	table.sort(attacks, function(a, b)
+	table.sort(attacks, function(a: { value: number }, b: { value: number }): boolean
 		return a.value > b.value
 	end)
 	for _, a in attacks do
@@ -250,7 +273,7 @@ function Bot.submission(game: any, faction: string, rng: Rng, personality: Perso
 	end
 
 	-- 2. Greedy moves and holds for everyone else.
-	table.sort(options, function(a, b)
+	table.sort(options, function(a: Option, b: Option): boolean
 		if a.score ~= b.score then
 			return a.score > b.score
 		end
@@ -260,7 +283,7 @@ function Bot.submission(game: any, faction: string, rng: Rng, personality: Perso
 		return a.to < b.to
 	end)
 	for _, o in options do
-		if orders[o.unit] == nil and not claimed[o.to] then
+		if orders[o.unit] == nil and not claimed[o.to] and (o.ferry == nil or orders[o.ferry] == nil) then
 			local occupant = units[o.to]
 			local hostile = occupant ~= nil and occupant.faction ~= faction and o.to ~= o.unit
 			if hostile and rng() > P.bluff then
@@ -268,6 +291,10 @@ function Bot.submission(game: any, faction: string, rng: Rng, personality: Perso
 			end
 			if o.to == o.unit then
 				orders[o.unit] = { unit = o.unit, type = "hold" }
+			elseif o.ferry then
+				orders[o.unit] = { unit = o.unit, type = "move", to = o.to, viaFerry = true }
+				orders[o.ferry] = { unit = o.ferry, type = "ferry", target = o.unit, to = o.to }
+				claimed[o.ferry] = true -- the fleet stays put
 			else
 				orders[o.unit] = { unit = o.unit, type = "move", to = o.to }
 			end
@@ -342,7 +369,30 @@ function Bot.submission(game: any, faction: string, rng: Rng, personality: Perso
 			table.insert(builds, { at = at, kind = kind })
 		end
 	end
-	return { orders = list, builds = builds, disbands = nil }
+	-- Disbands: the units farthest from home, ties broken at random.
+	local disbands: { string }? = nil
+	if n < 0 then
+		local ranked: { { at: string, score: number } } = {}
+		for _, at in mine do
+			local u = units[at]
+			local d = (if u.kind == "army" then dist.army[at] else dist.fleet[at]) or {}
+			local best = FAR
+			for id, p in map.provinces do
+				if p.home == faction and d[id] and d[id] < best then
+					best = d[id]
+				end
+			end
+			table.insert(ranked, { at = at, score = best + rng() * 0.5 })
+		end
+		table.sort(ranked, function(a: { at: string, score: number }, b: { at: string, score: number }): boolean
+			return a.score > b.score
+		end)
+		disbands = {}
+		for k = 1, math.min(-n, #ranked) do
+			table.insert(disbands :: { string }, ranked[k].at)
+		end
+	end
+	return { orders = list, builds = builds, disbands = disbands }
 end
 
 export type GameResult = {

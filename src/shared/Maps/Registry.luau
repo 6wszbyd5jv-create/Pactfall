@@ -1,6 +1,6 @@
 --!strict
--- Every playable map in this folder. Choose one with the "Map" attribute on Workspace
--- (default Europe1900). A map module returns a map definition; a sibling module named
+-- Every playable map in this folder. Choose one with the "Map" attribute on Workspace.
+-- Without it, blitz plays the Fivefold (5 players) and classic plays Europe1900. A map module returns a map definition; a sibling module named
 -- <Name>Geometry, if present, gives its province shapes. Maps without one (for example those
 -- made by tools/import_map.py) are drawn as round tiles joined by lines.
 local Core = script.Parent.Parent:WaitForChild("Core")
@@ -9,6 +9,15 @@ local Registry = {}
 
 Registry.maps = {} :: { [string]: { def: any, geometry: any? } }
 Registry.default = "Europe1900"
+Registry.defaults = { blitz = "Fivefold", classic = "Europe1900" } :: { [string]: string }
+
+function Registry.defaultFor(mode: string?): string
+	local name = Registry.defaults[mode or "blitz"]
+	if name and Registry.maps[name] then
+		return name
+	end
+	return Registry.default
+end
 
 for _, child in script.Parent:GetChildren() do
 	if child:IsA("ModuleScript") and child ~= script and not string.match(child.Name, "Geometry$") then

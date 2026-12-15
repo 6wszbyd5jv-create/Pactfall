@@ -971,6 +971,120 @@ test("narrate: a dislodge, and dependent fights in order", function()
 	eq(sc[2].focus[1], "HMR")
 end)
 
+
+-- Balance card, bots and the Fivefold blitz map ---------------------------------------------
+local Balance = require("../src/shared/Core/Balance")
+local Bot = require("../src/shared/Core/Bot")
+local fivefoldDef = require("../src/shared/Maps/Fivefold")
+local fivefold = Map.build(fivefoldDef)
+local fivefoldGeo = require("../src/shared/Maps/FivefoldGeometry")
+
+test("balance: the Emberreach card counts its board", function()
+	local card = Balance.card(map)
+	eq(card.provinces, 26)
+	eq(card.strongholds, 17)
+	eq(card.neutrals, 5)
+	eq(card.hinge, nil) -- every faction has 3 homes
+	for _, p in card.powers do
+		eq(#p.homes, 3, p.id)
+		eq(#p.touching, 0, p.id)
+	end
+end)
+
+test("balance: the Fivefold meets every design target but the hinge's home front", function()
+	local card = Balance.card(fivefold)
+	eq(card.hinge, "MER")
+	for _, c in card.checks do
+		-- Meridia's 4 homes border 12 provinces (Russia's 12 on the classic board); its
+		-- 4th unit pays for that, and bot games keep it within the win-rate target.
+		if c.name ~= "MER home front" then
+			assert(c.ok, c.name .. ": " .. c.detail)
+		end
+	end
+	eq(#card.triangles, 2)
+end)
+
+test("fivefold: 5 powers, the hinge with 4 homes and 4 units, units on legal homes", function()
+	eq(#fivefoldDef.factions, 5)
+	local s = Map.initialState(fivefold)
+	local per = {}
+	for at, u in s.units do
+		per[u.faction] = (per[u.faction] or 0) + 1
+		assert(Map.canOccupy(fivefold, u.kind, at), at .. " cannot hold a " .. u.kind)
+		eq(fivefold.provinces[at].home, u.faction, at)
+	end
+	eq(per.MER, 4)
+	for _, f in { "NOR", "AUR", "ZAH", "VOL" } do
+		eq(per[f], 3, f)
+	end
+	local seas = 0
+	for id, p in fivefold.provinces do
+		if p.kind == "sea" then
+			seas += 1
+		end
+		assert(next(fivefold.armyAdj[id]) or next(fivefold.fleetAdj[id]), id .. " isolated")
+		assert(fivefoldGeo[id] and #fivefoldGeo[id].tris >= 6, id .. " has no shape")
+	end
+	assert(seas >= 10 and seas <= 12, "seas " .. seas)
+end)
+
+test("fivefold: armies never touch sea, fleets never touch inland", function()
+	for id, p in fivefold.provinces do
+		for to in fivefold.armyAdj[id] do
+			assert(p.kind ~= "sea" and fivefold.provinces[to].kind ~= "sea", id .. "-" .. to)
+		end
+		for to in fivefold.fleetAdj[id] do
+			assert(p.kind ~= "land" and fivefold.provinces[to].kind ~= "land", id .. "-" .. to)
+		end
+	end
+end)
+
+test("bot: a full 5-bot blitz game on the Fivefold ends with winners", function()
+	local r = Bot.playGame(fivefold, Map.initialState(fivefold), 42)
+	eq(r.rounds, 10)
+	assert(#r.winners >= 1)
+	local total = 0
+	for _, c in r.strongholds do
+		total += c
+	end
+	assert(total <= 26)
+end)
+
+test("bot: the same seed replays the same game", function()
+	local a = Bot.playGame(fivefold, Map.initialState(fivefold), 7)
+	local b = Bot.playGame(fivefold, Map.initialState(fivefold), 7)
+	for f, c in a.strongholds do
+		eq(b.strongholds[f], c, f)
+	end
+end)
+
+test("bot: orders only use the bot's own units and ferries use its own fleets", function()
+	local Blitz = require("../src/shared/Core/Blitz")
+	local game = Blitz.newGame(fivefold, Map.initialState(fivefold))
+	local rng = Bot.rng(3)
+	for _ = 1, 4 do
+		local subs = {}
+		for _, f in Blitz.survivors(game) do
+			subs[f] = Bot.submission(game, f, rng)
+			for _, o in subs[f].orders do
+				eq(game.units[o.unit].faction, f, o.unit)
+				if o.type == "ferry" then
+					eq(game.units[o.unit].kind, "fleet", o.unit)
+				end
+			end
+		end
+		Blitz.resolveRound(game, subs)
+		Blitz.finishRound(game, nil, rng)
+	end
+end)
+
+test("bot: 300 Fivefold games keep every power between 5% and 40% wins", function()
+	local r = Bot.batch(fivefold, Map.initialState(fivefold), 300, 11)
+	for _, f in r.powers do
+		assert(r.wins[f] >= 0.05 and r.wins[f] <= 0.40, f .. " won " .. r.wins[f])
+	end
+end)
+
 print(string.format("%d passed, %d failed", passed, failed))
 if failed > 0 then
 	error("tests failed")

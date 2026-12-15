@@ -257,7 +257,7 @@ function Balance.card(map: MapLike, options: { target: number? }?): Card
 	end
 
 	-- neutrals: who reaches each in 2 moves, and who gets there strictly first
-	local neutralReach = {}
+	local neutralReach: { { id: string, reach: { [string]: number }, nearest: { string } } } = {}
 	local contest: { [string]: { [string]: boolean } } = {}
 	for _, f in order do
 		contest[f] = {}
@@ -283,7 +283,8 @@ function Balance.card(map: MapLike, options: { target: number? }?): Card
 				end
 			end
 		end
-		table.insert(neutralReach, { id = n, reach = reach, nearest = if best <= 2 then nearest else {} })
+		local first: { string } = if best <= 2 then nearest else {}
+		table.insert(neutralReach, { id = n, reach = reach, nearest = first })
 	end
 
 	-- triangles: three powers that each contest a neutral with both of the others
@@ -412,11 +413,11 @@ function Balance.card(map: MapLike, options: { target: number? }?): Card
 	end
 
 	local bc = betweenness(adj)
-	local chokepoints = {}
+	local chokepoints: { { id: string, score: number } } = {}
 	for id, v in bc do
 		table.insert(chokepoints, { id = id, score = v })
 	end
-	table.sort(chokepoints, function(a, b)
+	table.sort(chokepoints, function(a: { id: string, score: number }, b: { id: string, score: number }): boolean
 		if a.score ~= b.score then
 			return a.score > b.score
 		end

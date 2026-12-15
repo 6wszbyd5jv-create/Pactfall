@@ -1,6 +1,6 @@
 # Pactfall (working title)
 
-A 2–4 player Roblox strategy game: secret simultaneous orders, open and private
+A 5-player (blitz) Roblox strategy game: secret simultaneous orders, open and private
 negotiation, one unit per province, and support decides every fight.
 
 Design doc: https://claude.ai/artifact/7dMEfmA6fJVc1w2DxAWf41
@@ -14,6 +14,8 @@ src/shared/Core/Adjudicator.luau  Order resolution (hold/move/support/ferry)
 src/shared/Core/Phases.luau    Retreats, stronghold ownership, builds/disbands, victory
 src/shared/Core/Blitz.luau     Blitz rules: timed rounds, hidden builds, random retreats, peace switch
 src/shared/Core/Narrate.luau   Turns a round's results into captioned playback scenes
+src/shared/Core/Balance.luau   Balance card: per-power structure measured against the design targets
+src/shared/Core/Bot.luau       Greedy no-chat bots and a headless game runner
 src/shared/Core/OrderBuilder.luau  Drag- and click-to-order, builds and disbands (tested)
 src/shared/Maps/               Playable maps (Europe1900 is the default) + Registry
 src/client/BoardView.luau      3D board: province shapes, units, order arrows
@@ -22,6 +24,9 @@ src/server/Negotiation.luau    Council + private parley TextChannels
 src/client/BoardController.client.luau   Camera, input, HUD; sends orders as you make them
 src/client/NegotiationController.client.luau  Pick who you're talking to
 tests/run.luau                 Adjudicator, rules, order-entry and map tests
+tools/mapgen/fivefold.py       Generates the Fivefold blitz map (shapes and adjacency) from one seed list
+tools/card.luau                Prints a map's balance card
+tools/simulate.luau            Plays bot-only blitz games and prints per-power win rates
 tools/mapgen/europe.py         Generates the Europe 1900 map from Natural Earth outlines
 tools/import_map.py            Converts a community .map (DPjudge format) file into a map module
 ```
@@ -50,7 +55,8 @@ Pan with WASD or right-drag, zoom with the mouse wheel. The Output window shows 
 
 ## Blitz mode (default)
 
-Set the Workspace attribute `Mode` to `classic` for Spring/Autumn turns instead.
+Set the Workspace attribute `Mode` to `classic` for Spring/Autumn turns instead. Blitz plays the
+Fivefold unless the Workspace attribute `Map` names another map; classic plays Europe1900.
 
 - 10 rounds, each a year: talks and orders share one 5-minute round. When every surviving
   player is ready, a 5-second countdown ends it early; changing orders clears your ready.
@@ -70,6 +76,15 @@ Set the Workspace attribute `Mode` to `classic` for Spring/Autumn turns instead.
 
 ## Maps
 
+- `Fivefold` (default in blitz): an original 5-power map of 54 provinces (42 land, 12 sea),
+  26 strongholds. Two triangles of rivals share a hinge: Norhaven, Aurelia and Meridia fight
+  over the west pocket (Ostra, Thornwick, Marrowdale); Meridia, Zahrani and Volskaya over the
+  east pocket (Kesra, Ilvar, Varnholt). Meridia, the merchant republic in the middle, starts
+  with 4 homes and 4 units (2 fleets). The four rim powers are mirror images of each other,
+  each with one backyard stronghold. Norhaven and Volskaya meet across the Narrows, Aurelia
+  and Zahrani across the Middle Sea. Rebuild it with `python tools/mapgen/fivefold.py`
+  (needs shapely 2.1+; `--preview out.png` draws it with matplotlib).
+
 - `Europe1900`: an original layout of 81 land and 26 sea provinces over real geography, 7 powers,
   37 strongholds (19 to win). Rebuild it with `tools/mapgen/europe.py`.
 - To play a community map whose author allows reuse:
@@ -78,6 +93,19 @@ Set the Workspace attribute `Mode` to `classic` for Spring/Autumn turns instead.
 
 `src/shared/Core` has no `require`s and no Roblox APIs, so the rules run the same in
 Studio and in the standalone `luau` CLI.
+
+## Check a map's balance
+
+```
+luau tools/card.luau -a Fivefold            # structure vs the design targets
+luau tools/simulate.luau -a Fivefold 5000   # bot games: win, survival, strongholds per power
+```
+
+Both take a map name from `src/shared/Maps`, `Emberreach`, or a path from the repo root.
+On the Fivefold, 5,000 bot games over 10 rounds give Norhaven 21%, Aurelia 23%, Meridia 12%,
+Zahrani 22% and Volskaya 21% (target: every power within 50% of the 20% average). Meridia
+peaks early and fades: it wins more in shorter games and less in longer ones, so re-run the
+simulator if the round count changes.
 
 ## Run the tests
 

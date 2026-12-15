@@ -35,7 +35,7 @@ local CONFIG = {
 	lobbySeconds = if RunService:IsStudio() then 3 else 20,
 }
 
-local mapName = workspace:GetAttribute("Map") or Registry.default
+local mapName = workspace:GetAttribute("Map") or Registry.defaultFor(mode)
 workspace:SetAttribute("Map", mapName)
 local map = Map.build(Registry.get(mapName).def)
 log("map", mapName, "loaded")
