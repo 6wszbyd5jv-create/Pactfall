@@ -40,17 +40,17 @@ POWERS = [
 L, S = "land", "sea"
 SEEDS = [
     # Seas
-    ("WON", "Westerly Deep", 7, 99, S, False, None),
+    ("WON", "The Deep", 7, 99, S, False, None),
     ("GRS", "Grey Sea", 85, 6, S, False, None),
-    ("CHN", "The Channel", 82, 62, S, False, None),
+    ("CHN", "The Sound", 82, 62, S, False, None),
     ("MST", "Mist Strait", 59, 123, S, False, None),
-    ("WOC", "Western Ocean", 2, 176, S, False, None),
-    ("OSG", "Gulf of Ostra", 106, 126, S, False, None),
+    ("WOC", "Far Ocean", 2, 176, S, False, None),
+    ("OSG", "Ostra Bay", 106, 126, S, False, None),
     ("SUS", "Sunset Sea", 63, 200, S, False, None),
-    ("NRW", "Northern Sea", 150, 2, S, False, None),
+    ("NRW", "Cold Sea", 150, 2, S, False, None),
     ("FRS", "Frost Sea", 256, 12, S, False, None),
     ("MDW", "Middle Sea", 145, 190, S, False, None),
-    ("MDE", "Gulf of Ilvar", 210, 203, S, False, None),
+    ("MDE", "Ilvar Bay", 210, 203, S, False, None),
     ("EMB", "Ember Sea", 236, 140, S, False, None),
     # Norhaven: the island
     ("NHV", "Norhaven", 17, 43, L, True, "NOR"),
@@ -365,16 +365,23 @@ def preview(prov, shapes, edges, path, holes):
     for a, b, k in edges:
         if k == "both" or (prov[a]["kind"] == "sea" and prov[b]["kind"] == "sea"):
             continue
+    names = {sd[0]: sd[1] for sd in SEEDS}
     for pid, p in prov.items():
         x, y = p["label"]
-        label = pid + ("*" if p["sc"] else "")
-        ax.text(x, y, label, ha="center", va="center", fontsize=8, weight="bold" if p["sc"] else "normal")
+        sea = p["kind"] == "sea"
+        ax.text(x, y + 4, names[pid].upper() if sea else names[pid], ha="center", va="center",
+                fontsize=8 if sea else 9, style="italic" if sea else "normal",
+                color=(0.15, 0.3, 0.5) if sea else (0.18, 0.13, 0.09), weight="normal" if sea else "bold")
+        if p["sc"]:
+            # Strongholds: a big gold star, ringed in the owner's colour at the start.
+            ring = colours[p["home"]] if p["home"] else (0.25, 0.2, 0.15)
+            ax.plot(x, y - 3, marker="*", ms=24, color=(0.98, 0.8, 0.2), mec=ring, mew=2.2, zorder=5)
         unit = None
         for fid, units in START.items():
             if pid in units:
                 unit = (fid, units[pid])
         if unit:
-            ax.plot(x, y - 5, marker="o" if unit[1] == "army" else "^", ms=9, color=colours[unit[0]], mec="k")
+            ax.plot(x + 8, y - 3, marker="o" if unit[1] == "army" else "^", ms=10, color=colours[unit[0]], mec="k", zorder=6)
     ax.set_xlim(0, W)
     ax.set_ylim(H, 0)
     ax.set_aspect("equal")
