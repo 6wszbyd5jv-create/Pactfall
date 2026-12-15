@@ -72,7 +72,8 @@ local function updateCamera()
 end
 RunService.RenderStepped:Connect(function(dt)
 	if not boardActive() then
-		if camera.CameraType == Enum.CameraType.Scriptable then
+		-- CameraHeld: the war room is tweening the camera itself; leave it alone
+		if camera.CameraType == Enum.CameraType.Scriptable and player:GetAttribute("CameraHeld") ~= true then
 			camera.CameraType = Enum.CameraType.Custom
 		end
 		return
@@ -1002,6 +1003,36 @@ local function applyBoardOpen()
 		hud.sheet.Visible = false
 	end
 end
+-- Frame the whole board (used when the board opens, so the cut matches the table miniature).
+local function frameBoard()
+	local minX: number, maxX: number, minZ: number, maxZ: number = math.huge, -math.huge, math.huge, -math.huge
+	for id in map.provinces do
+		local c = view:centerOf(id)
+		if c then
+			minX, maxX = math.min(minX, c.X), math.max(maxX, c.X)
+			minZ, maxZ = math.min(minZ, c.Z), math.max(maxZ, c.Z)
+		end
+	end
+	if minX == math.huge then
+		return
+	end
+	focus = Vector3.new((minX + maxX) / 2, 0, (minZ + maxZ) / 2)
+	cameraTarget = nil
+	local view2 = camera.ViewportSize
+	local aspect = if view2.Y > 0 then view2.X / view2.Y else 16 / 9
+	local spanZ, spanX = maxZ - minZ + 30, maxX - minX + 30
+	-- visible depth at this tilt is about 1.3 x zoom
+	zoom = math.clamp(math.max(spanZ / 1.3, spanX / (1.3 * aspect)), 25, 400)
+end
+
+local wasOpen = boardActive()
+player:GetAttributeChangedSignal("BoardOpen"):Connect(function()
+	local open = boardActive()
+	if open and not wasOpen then
+		frameBoard()
+	end
+	wasOpen = open
+end)
 player:GetAttributeChangedSignal("BoardOpen"):Connect(applyBoardOpen)
 workspace:GetAttributeChangedSignal("WarRoom"):Connect(applyBoardOpen)
 applyBoardOpen()
