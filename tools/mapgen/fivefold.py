@@ -25,95 +25,94 @@ from shapely.ops import polygonize, polylabel, unary_union
 W, H = 280.0, 210.0  # board size in studs before centring
 
 # Powers ------------------------------------------------------------------------------
-# id, name, colour, adjective
+# id, name, colour. Each power has its own shape on the board:
 POWERS = [
-    ("NOR", "Norhaven", (70, 120, 200)),     # A, north-west: sea kingdom of fjords and fleets
-    ("AUR", "Aurelia", (80, 160, 80)),       # B, south-west: farming kingdom, armies
-    ("MER", "Meridia", (215, 175, 50)),      # H, centre: merchant republic, the hinge
-    ("ZAH", "Zahrani", (205, 95, 55)),       # D, south-east: desert sultanate
-    ("VOL", "Volskaya", (150, 85, 170)),     # E, north-east: steppe empire
+    ("NOR", "Norhaven", (70, 120, 200)),   # island kingdom in the north-west; fleets carry its armies
+    ("AUR", "Aurelia", (80, 160, 80)),     # peninsula in the south-west, joined to the continent by one neck
+    ("MER", "Meridia", (215, 175, 50)),    # long empire down the east, the hinge: 4 homes on two seas, 4 units
+    ("ZAH", "Zahrani", (205, 95, 55)),     # safe corner in the south-east, behind the Ember Sea
+    ("VOL", "Volskaya", (150, 85, 170)),   # landlocked kingdom in the heart of the continent: armies only
 ]
 
 # Provinces ---------------------------------------------------------------------------
-# The board is mirror-symmetric left/right and top/bottom, apart from the two weak links
-# (a sea strait in the north, a mountain pass in the south) and Meridia's capital. The
-# north-west quarter is written out; the other quarters are mirrored from it.
-# id, name, x, y, kind ("land" or "sea"; coasts are found automatically), stronghold, home
+# One seed per province. A Voronoi diagram of all seeds gives the shapes; land next to sea
+# becomes coast. id, name, x, y, kind ("land" or "sea"), stronghold, home
 L, S = "land", "sea"
-
-# north-west quarter: (id, name, x, y, kind, stronghold, home role)
-# home roles: "A" = north-west power; mirrored to B (south-west), E (north-east), D (south-east)
-QUARTER = [
-    ("GRB", "Grey Bight", 64, 5, S, False, None),
-    ("WON", "Hollow Sea", 5, 52, S, False, None),
-    ("FRO", "Frostmark", 12, 12, L, True, None),
-    ("NHV", "Norhaven", 38, 34, L, True, "A"),
-    ("SKA", "Skarnes", 86, 24, L, True, "A"),
-    ("HOL", "Holmvik", 26, 72, L, True, "A"),
-    ("TIN", "Tindal", 68, 57, L, False, None),
-    ("SKR", "Skerra", 120, 33, L, False, None),
-    ("OST", "Ostra", 56, 82, L, True, None),
-    ("RAV", "Ravnsund", 100, 82, L, False, None),
+SEEDS = [
+    # Seas
+    ("WON", "Westerly Deep", 7, 99, S, False, None),
+    ("GRS", "Grey Sea", 67, 9, S, False, None),
+    ("CHN", "The Channel", 82, 62, S, False, None),
+    ("MST", "Mist Strait", 59, 123, S, False, None),
+    ("WOC", "Western Ocean", 2, 176, S, False, None),
+    ("OSG", "Gulf of Ostra", 106, 126, S, False, None),
+    ("SUS", "Sunset Sea", 63, 200, S, False, None),
+    ("NRW", "Northern Sea", 157, 3, S, False, None),
+    ("FRS", "Frost Sea", 256, 12, S, False, None),
+    ("MDW", "Middle Sea", 145, 190, S, False, None),
+    ("MDE", "Gulf of Ilvar", 210, 203, S, False, None),
+    ("EMB", "Ember Sea", 236, 140, S, False, None),
+    # Norhaven: the island
+    ("NHV", "Norhaven", 17, 43, L, True, "NOR"),
+    ("SKA", "Skarnes", 38, 50, L, True, "NOR"),
+    ("HOL", "Holmvik", 25, 75, L, True, "NOR"),
+    ("KRK", "Kirkby", 41, 98, L, True, None),
+    # The west
+    ("WMR", "Westmarch", 111, 32, L, False, None),
+    ("OST", "Ostra", 111, 82, L, True, None),
+    ("MOR", "Moorland", 137, 58, L, False, None),
+    ("MRW", "Marrowdale", 132, 91, L, False, None),
+    ("ESK", "Eskdale", 104, 110, L, False, None),
+    ("THW", "Thornwick", 119, 115, L, True, None),
+    # Aurelia: the peninsula
+    ("BRE", "Brenmoor", 132, 140, L, False, None),
+    ("CAS", "Castelle", 95, 158, L, True, "AUR"),
+    ("VIN", "Vinara", 129, 157, L, True, "AUR"),
+    ("AUR", "Aurel", 108, 182, L, True, "AUR"),
+    ("SOL", "Solenne", 119, 198, L, True, None),
+    # Volskaya: landlocked
+    ("SKR", "Skerra", 143, 36, L, False, None),
+    ("KOR", "Korvet", 174, 25, L, False, None),
+    ("KRA", "Kravets", 155, 55, L, True, "VOL"),
+    ("VOL", "Volsk", 180, 79, L, True, "VOL"),
+    ("ZEM", "Zemlya", 154, 98, L, True, "VOL"),
+    ("DUN", "Dunholm", 151, 121, L, False, None),
+    # The north cape
+    ("TRN", "Tarnholm", 201, 23, L, True, None),
+    ("KSR", "Kesra", 198, 53, L, True, None),
+    # Meridia: the long eastern empire, the hinge
+    ("NPT", "Northport", 240, 30, L, True, "MER"),
+    ("BEL", "Belozem", 269, 64, L, False, None),
+    ("MER", "Meridia", 251, 72, L, True, "MER"),
+    ("EGT", "Eastgate", 216, 97, L, True, "MER"),
+    ("YAR", "Yarvik", 273, 93, L, False, None),
+    ("SPT", "Southport", 231, 107, L, True, "MER"),
+    # The south
+    ("EMK", "Eastmark", 202, 99, L, False, None),
+    ("VRN", "Varnholt", 181, 118, L, True, None),
+    ("TAV", "Tavrin", 168, 149, L, False, None),
+    ("LWL", "Lowmere", 157, 165, L, False, None),
+    ("GLN", "Glenmouth", 177, 189, L, True, None),
+    ("ILV", "Ilvar", 198, 163, L, True, None),
+    # Zahrani: the safe corner
+    ("TAM", "Tamar", 262, 130, L, False, None),
+    ("HAR", "Harim", 270, 157, L, True, None),
+    ("QAS", "Qasr", 220, 185, L, True, "ZAH"),
+    ("SAF", "Safir", 267, 163, L, True, "ZAH"),
+    ("ZAH", "Zahra", 248, 196, L, True, "ZAH"),
 ]
-# mirrored names: id -> (south-west, north-east, south-east)
-MIRROR = {
-    "GRB": (("SUB", "Sunset Bight"), ("ICB", "Ice Bight"), ("EMB", "Ember Bight")),
-    "WON": (("MIS", "Sea of Mists"), ("WHS", "White Sea"), ("SFS", "Saffron Sea")),
-    "FRO": (("SOL", "Solenne"), ("YAR", "Yarvik"), ("IMR", "Imra")),
-    "NHV": (("AUR", "Aurel"), ("VOL", "Volsk"), ("ZAH", "Zahra")),
-    "SKA": (("VIN", "Vinara"), ("KRA", "Kravets"), ("QAS", "Qasr")),
-    "HOL": (("CAS", "Castelle"), ("ZEM", "Zemlya"), ("SAF", "Safir")),
-    "TIN": (("BRE", "Brenmoor"), ("OGR", "Ostrog"), ("HAR", "Harim")),
-    "SKR": (("LYS", "Lysande"), ("KOR", "Korvet"), ("SEB", "Sebha")),
-    "OST": (("THW", "Thornwick"), ("KSR", "Kesra"), ("ILV", "Ilvar")),
-    "RAV": (("COR", "Corvel"), ("RIV", "Rivensk"), ("TAV", "Tavrin")),
-}
-ROLE = {"A": "NOR", "B": "AUR", "E": "VOL", "D": "ZAH"}
-# west half of the middle row (mirrored to the east)
-ROW = [
-    ("WMR", "Westmarch", 8, 105, L, False, None, ("BEL", "Belozem")),
-    ("OSG", "Gulf of Ostra", 72, 105, S, False, None, ("KSG", "Gulf of Kesra")),
-    ("MRW", "Marrowdale", 94, 105, L, True, None, ("VRN", "Varnholt")),
-    ("WMD", "Westmead", 108, 105, L, False, None, ("EMD", "Eastmead")),
-    ("WGT", "Westgate", 122, 105, L, True, "MER", ("EGT", "Eastgate")),
-]
-# the middle column, top to bottom
-COLUMN = [
-    ("NRW", "The Narrows", 140, 6, S, False, None),
-    ("NPT", "Northport", 140, 39, L, True, "MER"),
-    ("MER", "Meridia", 140, 171, L, True, "MER"),
-    ("MID", "Middle Sea", 140, 204, S, False, None),
-]
 
-
-def expand():
-    out = []
-    for (pid, name, x, y, kind, sc, role) in QUARTER:
-        out.append((pid, name, x, y, kind, sc, ROLE[role] if role else None))
-        for (mid, mname), (mx, my), r in zip(MIRROR[pid], [(x, H - y), (W - x, y), (W - x, H - y)], ["B", "E", "D"]):
-            out.append((mid, mname, mx, my, kind, sc, ROLE[r] if role else None))
-    for (pid, name, x, y, kind, sc, home, (mid, mname)) in ROW:
-        out.append((pid, name, x, y, kind, sc, home))
-        out.append((mid, mname, W - x, y, kind, sc, home))
-    out += COLUMN
-    return out
-
-
-SEEDS = expand()
-
-# Impassable mountains on either side of the pass: cells that are not provinces.
 MOUNTAINS = []
 
 # Starting units: province -> "army" | "fleet"
 START = {
-    "NOR": {"NHV": "army", "SKA": "fleet", "HOL": "army"},
-    "AUR": {"AUR": "army", "VIN": "fleet", "CAS": "army"},
-    "MER": {"NPT": "fleet", "MER": "fleet", "WGT": "army", "EGT": "army"},
+    "NOR": {"NHV": "fleet", "SKA": "fleet", "HOL": "army"},
+    "AUR": {"CAS": "army", "VIN": "army", "AUR": "fleet"},
+    "MER": {"NPT": "fleet", "SPT": "fleet", "MER": "army", "EGT": "army"},
     "ZAH": {"ZAH": "army", "QAS": "fleet", "SAF": "army"},
-    "VOL": {"VOL": "army", "KRA": "fleet", "ZEM": "army"},
+    "VOL": {"KRA": "army", "VOL": "army", "ZEM": "army"},
 }
 
-# Edges to remove even though the cells touch (rivers, cliffs). Keep this list short.
 CUTS = []
 
 MIN_BORDER = 3.0  # shared borders shorter than this don't make provinces adjacent
@@ -232,7 +231,7 @@ def rough_cells(prov, holes):
             if g.is_empty or g.length == 0:
                 continue
             kinds = {a[2], b[2]}
-            rough = 0.08 if kinds == {"sea"} else (0.26 if "sea" in kinds or "mtn" in kinds else 0.16)
+            rough = 0.08 if kinds == {"sea"} else (0.34 if "sea" in kinds or "mtn" in kinds else 0.16)
             merged = shapely.line_merge(unary_union([x for x in getattr(g, "geoms", [g]) if x.length > 0]))
             for seg in getattr(merged, "geoms", [merged]):
                 coords = list(seg.coords)

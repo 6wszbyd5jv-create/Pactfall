@@ -991,17 +991,55 @@ test("balance: the Emberreach card counts its board", function()
 	end
 end)
 
-test("balance: the Fivefold meets every design target but the hinge's home front", function()
+test("balance: every Fivefold power keeps its own character", function()
 	local card = Balance.card(fivefold)
 	eq(card.hinge, "MER")
-	for _, c in card.checks do
-		-- Meridia's 4 homes border 12 provinces (Russia's 12 on the classic board); its
-		-- 4th unit pays for that, and bot games keep it within the win-rate target.
-		if c.name ~= "MER home front" then
-			assert(c.ok, c.name .. ": " .. c.detail)
+	assert(#card.triangles >= 2, "triangles " .. #card.triangles)
+	local homes = {}
+	for id, p in fivefold.provinces do
+		if p.home then
+			homes[p.home] = homes[p.home] or {}
+			table.insert(homes[p.home], id)
 		end
 	end
-	eq(#card.triangles, 2)
+	-- Norhaven is an island: no army walks from its homes to the mainland.
+	local seen, stack = { [homes.NOR[1]] = true }, { homes.NOR[1] }
+	while #stack > 0 do
+		local at = table.remove(stack)
+		for to in fivefold.armyAdj[at] do
+			if not seen[to] then
+				seen[to] = true
+				table.insert(stack, to)
+			end
+		end
+	end
+	for id in seen do
+		assert(fivefold.provinces[id].home == "NOR" or id == "KRK", id .. " joins the island to the mainland")
+	end
+	-- Volskaya is landlocked: no home touches the sea.
+	for _, id in homes.VOL do
+		eq(fivefold.provinces[id].kind, "land", id)
+	end
+	-- Meridia spans the east: its homes face two different seas.
+	local seas = {}
+	for _, id in homes.MER do
+		for to in fivefold.fleetAdj[id] do
+			if fivefold.provinces[to].kind == "sea" then
+				seas[to] = true
+			end
+		end
+	end
+	local n = 0
+	for _ in seas do
+		n += 1
+	end
+	assert(n >= 2, "Meridia faces " .. n .. " seas")
+	-- Zahrani is the safe corner: at most one enemy unit reaches a home in 2 moves.
+	for _, row in card.powers do
+		if row.id == "ZAH" then
+			assert(row.exposureYear <= 1, "Zahrani exposure " .. row.exposureYear)
+		end
+	end
 end)
 
 test("fivefold: 5 powers, the hinge with 4 homes and 4 units, units on legal homes", function()

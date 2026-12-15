@@ -76,14 +76,20 @@ Fivefold unless the Workspace attribute `Map` names another map; classic plays E
 
 ## Maps
 
-- `Fivefold` (default in blitz): an original 5-power map of 54 provinces (42 land, 12 sea),
-  26 strongholds. Two triangles of rivals share a hinge: Norhaven, Aurelia and Meridia fight
-  over the west pocket (Ostra, Thornwick, Marrowdale); Meridia, Zahrani and Volskaya over the
-  east pocket (Kesra, Ilvar, Varnholt). Meridia, the merchant republic in the middle, starts
-  with 4 homes and 4 units (2 fleets). The four rim powers are mirror images of each other,
-  each with one backyard stronghold. Norhaven and Volskaya meet across the Narrows, Aurelia
-  and Zahrani across the Middle Sea. Rebuild it with `python tools/mapgen/fivefold.py`
-  (needs shapely 2.1+; `--preview out.png` draws it with matplotlib).
+- `Fivefold` (default in blitz): an original 5-power map of 52 provinces (40 land, 12 sea),
+  26 strongholds. Every power has its own shape:
+  - Norhaven, an island in the north-west: safe, but its armies need fleets to reach the
+    continent. One private stronghold (Kirkby); contests Ostra with Volskaya.
+  - Aurelia, a peninsula in the south-west joined to the continent by one neck (Brenmoor).
+    One backyard (Solenne); contests Thornwick and Glenmouth.
+  - Volskaya, landlocked in the heart of the continent: armies only, borders everyone's
+    sphere and reaches more neutrals than anyone, but has no backyard of its own.
+  - Meridia, the hinge: a long empire down the east with 4 homes and 4 units, ports on the
+    Frost Sea and the Ember Sea, fighting Volskaya for the north cape and Zahrani in the south.
+  - Zahrani, the safe corner in the south-east behind the Ember Sea: two backyards (Harim,
+    Ilvar) and only Meridia close by.
+  Rebuild it with `python tools/mapgen/fivefold.py` (needs shapely 2.1+; `--preview out.png`
+  draws it with matplotlib).
 
 - `Europe1900`: an original layout of 81 land and 26 sea provinces over real geography, 7 powers,
   37 strongholds (19 to win). Rebuild it with `tools/mapgen/europe.py`.
@@ -102,10 +108,10 @@ luau tools/simulate.luau -a Fivefold 5000   # bot games: win, survival, strongho
 ```
 
 Both take a map name from `src/shared/Maps`, `Emberreach`, or a path from the repo root.
-On the Fivefold, 5,000 bot games over 10 rounds give Norhaven 21%, Aurelia 23%, Meridia 12%,
-Zahrani 22% and Volskaya 21% (target: every power within 50% of the 20% average). Meridia
-peaks early and fades: it wins more in shorter games and less in longer ones, so re-run the
-simulator if the round count changes.
+On the Fivefold, 5,000 bot games over 10 rounds give Norhaven 13%, Aurelia 26%, Meridia 17%,
+Zahrani 19% and Volskaya 25% (target: every power within 50% of the 20% average; the classic
+board scores about 100% with the same bots). The card misses some design targets on purpose:
+an island and a peninsula have no strong neighbours, and the safe corner sees one enemy unit.
 
 ## Run the tests
 
