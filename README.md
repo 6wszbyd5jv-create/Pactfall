@@ -20,7 +20,16 @@ src/client/BoardView.luau      3D board: province shapes, units, order arrows
 src/server/GameService.server.luau  Seats, phase loop, timers, remotes
 src/server/Negotiation.luau    Council + private parley TextChannels
 src/client/BoardController.client.luau   Camera, input, HUD; sends orders as you make them
-src/client/NegotiationController.client.luau  Pick who you're talking to
+src/client/NegotiationController.client.luau  Pick who you're talking to (outside the war room)
+src/shared/WarRoom/Layout.luau  War room geometry: hall, map table, rooms, doors (pure, tested)
+src/shared/WarRoom/Rooms.luau   Room rules: membership, doors, moderator, kicks, knocks (pure, tested)
+src/shared/WarRoom/Pacts.luau   One-tap pact cards (pure, tested)
+src/server/WarRoomBuilder.luau  Builds the hall, table and rooms from parts at server start
+src/server/WarRoom.server.luau  Room membership from position, doors, kicks, sealed text and voice
+src/server/Pacts.server.luau    Pact card remotes
+src/client/WarRoomController.client.luau  Map table prompt, room card, notices, clocks, chat target
+src/client/PactController.client.luau     Pacts button, offers with Accept/Decline
+tests/warroom.luau             War room and pact tests
 tests/run.luau                 Adjudicator, rules, order-entry and map tests
 tools/mapgen/europe.py         Generates the Europe 1900 map from Natural Earth outlines
 tools/import_map.py            Converts a community .map (DPjudge format) file into a map module
@@ -68,6 +77,33 @@ Set the Workspace attribute `Mode` to `classic` for Spring/Autumn turns instead.
   strengths and the supports that counted, every support's status (counted, cut, dislodged,
   void, unused) with who cut it, and whether each ferry route held. Playback narrates from it.
 
+## The war room (on by default)
+
+The Workspace attribute `WarRoom` (set in `default.project.json`) turns avatars on and puts
+the match in a council hall. Set it to false for the plain board.
+
+- The board lies on a big map table in the middle of the hall. Walk up to the rim and press
+  **E** (Open orders) to get the order screen; **Leave table** or **Q** to walk again. Playback
+  takes over everyone's camera at the end of a round.
+- Four meeting rooms open off the walls, each within 3 seconds' walk of the table. Entering
+  puts your flag over the door. Inside, voice and text reach only the people in that room;
+  in the hall they reach everyone in the hall. The chat bar always types into the channel
+  for where you stand.
+- The first person in moderates the room (the role passes to whoever has been inside longest,
+  and resets when it empties). Anyone inside can shut the door with the lever; a red
+  IN SESSION lamp lights outside. The moderator can kick: the kicked player is put outside
+  and can't re-enter for 30 seconds. Outside, **Knock** pings everyone inside and the
+  moderator can let you in, even past a shut door or a kick block.
+- The server decides who is in a room from each player's position several times a second.
+  Anyone found inside a room they weren't let into is put back outside; spectators can't
+  enter rooms.
+- **Pacts** (bottom left): pick a power and a template (peace, support me into X, let's both
+  attack X, bounce in X, stay out of X, ally against a power). The other player gets Accept or
+  Decline. Nothing is typed, so it works for players who can't chat. Unanswered cards lapse
+  at the next round. Pacts don't bind orders.
+- Voice routing needs `VoiceChatService.UseAudioApi = Enabled` (set in the project) and
+  voice enabled for the place and the players.
+
 ## Maps
 
 - `Europe1900`: an original layout of 81 land and 26 sea provinces over real geography, 7 powers,
@@ -85,6 +121,7 @@ Install the [Luau CLI](https://github.com/luau-lang/luau/releases), then from th
 
 ```
 luau tests/run.luau
+luau tests/warroom.luau
 ```
 
 ## Open in Studio
@@ -100,3 +137,5 @@ luau tests/run.luau
 - Client blitz controls (drag, builds, disbands, retreats, ready, peace, playback) type-check
   but are not yet confirmed in Studio.
 - Server loop, chat channels and the 3D board: not yet confirmed in Studio.
+- War room: room rules, layout and pacts tested outside Roblox (37 tests); the builder runs
+  under Lune. Doors, voice routing and sealed chat need a multi-client Studio test.

@@ -21,21 +21,21 @@
     },
     "Workspace": {
       "$className": "Workspace",
-      "Baseplate": {
-        "$className": "Part",
+      "SpawnLocation": {
+        "$className": "SpawnLocation",
         "$properties": {
           "Anchored": true,
           "Size": [
-            512,
-            20,
-            512
+            10,
+            1,
+            10
           ],
           "CFrame": {
             "CFrame": {
               "position": [
-                0,
-                -10,
-                0
+                -172,
+                -3.4,
+                168
               ],
               "orientation": [
                 [
@@ -57,49 +57,17 @@
             }
           },
           "Color": [
-            0.25,
-            0.3,
-            0.35
+            0.35,
+            0.33,
+            0.3
           ],
-          "Locked": true
+          "Material": "Slate",
+          "Neutral": true,
+          "Duration": 0
         }
       },
-      "SpawnLocation": {
-        "$className": "SpawnLocation",
-        "$properties": {
-          "Anchored": true,
-          "Size": [
-            12,
-            1,
-            12
-          ],
-          "CFrame": {
-            "CFrame": {
-              "position": [
-                0,
-                0.5,
-                0
-              ],
-              "orientation": [
-                [
-                  1,
-                  0,
-                  0
-                ],
-                [
-                  0,
-                  1,
-                  0
-                ],
-                [
-                  0,
-                  0,
-                  1
-                ]
-              ]
-            }
-          }
-        }
+      "$attributes": {
+        "WarRoom": true
       }
     },
     "Lighting": {
@@ -111,13 +79,21 @@
     "Players": {
       "$className": "Players",
       "$properties": {
-        "CharacterAutoLoads": false
+        "CharacterAutoLoads": true
       }
     },
     "TextChatService": {
       "$className": "TextChatService",
       "$properties": {
-        "ChatVersion": "TextChatService"
+        "ChatVersion": "TextChatService",
+        "CreateDefaultTextChannels": false
+      }
+    },
+    "VoiceChatService": {
+      "$className": "VoiceChatService",
+      "$properties": {
+        "UseAudioApi": "Enabled",
+        "EnableDefaultVoice": true
       }
     }
   }

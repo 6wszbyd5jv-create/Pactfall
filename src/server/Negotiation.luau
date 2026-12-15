@@ -46,7 +46,12 @@ local function addUser(c: TextChannel, userId: number)
 end
 
 -- Called whenever a player takes a seat: join Council and every parley with seated rivals.
+-- In the war room (Workspace attribute WarRoom) talk is by place instead: the hall and each
+-- meeting room have their own channel, managed by WarRoom.server, so this does nothing.
 function Negotiation.onSeated(player: Player, faction: string, seats: { [string]: number })
+	if workspace:GetAttribute("WarRoom") == true then
+		return
+	end
 	addUser(channel("Council"), player.UserId)
 	for other, uid in seats do
 		if other ~= faction then

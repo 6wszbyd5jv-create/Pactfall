@@ -146,6 +146,10 @@ local function publicState()
 end
 
 local function broadcast()
+	-- the round, phase and deadline also go on Workspace for the war room (wall clocks, pacts)
+	workspace:SetAttribute("Round", if match.game then match.game.round else match.year)
+	workspace:SetAttribute("Phase", match.phase)
+	workspace:SetAttribute("Deadline", match.deadline)
 	StateChanged:FireAllClients(publicState())
 end
 
@@ -389,6 +393,7 @@ local function blitzWindow(seconds: number, countdown: number)
 	broadcast()
 	while not Blitz.clockDone(match.clock, workspace:GetServerTimeNow()) do
 		match.deadline = match.clock.endsAt
+		workspace:SetAttribute("Deadline", match.deadline)
 		task.wait(0.25)
 	end
 	match.clock = nil
