@@ -15,7 +15,7 @@ src/shared/Core/Phases.luau    Retreats, stronghold ownership, builds/disbands, 
 src/shared/Core/Blitz.luau     Blitz rules: timed rounds, hidden builds, random retreats, peace switch
 src/shared/Core/Narrate.luau   Turns a round's results into captioned playback scenes
 src/shared/Core/Balance.luau   Balance card: per-power structure measured against the design targets
-src/shared/Core/Bot.luau       Greedy no-chat bots and a headless game runner
+src/shared/Core/Bot.luau       No-chat bots with pacts and chosen enemies, and a headless game runner
 src/shared/Core/OrderBuilder.luau  Drag- and click-to-order, builds and disbands (tested)
 src/shared/Maps/               Playable maps (Europe1900 is the default) + Registry
 src/client/BoardView.luau      3D board: province shapes, units, order arrows
@@ -27,6 +27,7 @@ tests/run.luau                 Adjudicator, rules, order-entry and map tests
 tools/mapgen/fivefold.py       Generates the Fivefold blitz map (shapes and adjacency) from one seed list
 tools/card.luau                Prints a map's balance card
 tools/simulate.luau            Plays bot-only blitz games and prints per-power win rates
+tools/calibrate.luau           Bot results on a map next to human results on the classic board
 tools/mapgen/europe.py         Generates the Europe 1900 map from Natural Earth outlines
 tools/import_map.py            Converts a community .map (DPjudge format) file into a map module
 ```
@@ -79,13 +80,15 @@ Fivefold unless the Workspace attribute `Map` names another map; classic plays E
 - `Fivefold` (default in blitz): an original 5-power map of 52 provinces (40 land, 12 sea),
   26 strongholds. Every power has its own shape:
   - Norhaven, an island in the north-west: safe, but its armies need fleets to reach the
-    continent. One private stronghold (Kirkby); contests Ostra with Volskaya.
+    continent. Two strongholds within its reach (Kirkby, and Eskdale across the Mist
+    Strait); contests Ostra with Volskaya.
   - Aurelia, a peninsula in the south-west joined to the continent by one neck (Brenmoor).
     One backyard (Solenne); contests Thornwick and Glenmouth.
   - Volskaya, landlocked in the heart of the continent: armies only, borders everyone's
     sphere and reaches more neutrals than anyone, but has no backyard of its own.
   - Meridia, the hinge: a long empire down the east with 4 homes and 4 units, ports on the
-    Frost Sea and the Ember Sea, fighting Volskaya for the north cape and Zahrani in the south.
+    Frost Sea and the Ember Sea, fighting Volskaya for the north cape (Tarnholm) and Zahrani
+    in the south.
   - Zahrani, the safe corner in the south-east behind the Ember Sea: two backyards (Harim,
     Ilvar) and only Meridia close by.
   Rebuild it with `python tools/mapgen/fivefold.py` (needs shapely 2.1+; `--preview out.png`
@@ -108,10 +111,31 @@ luau tools/simulate.luau -a Fivefold 5000   # bot games: win, survival, strongho
 ```
 
 Both take a map name from `src/shared/Maps`, `Emberreach`, or a path from the repo root.
-On the Fivefold, 5,000 bot games over 10 rounds give Norhaven 13%, Aurelia 26%, Meridia 17%,
-Zahrani 19% and Volskaya 25% (target: every power within 50% of the 20% average; the classic
-board scores about 100% with the same bots). The card misses some design targets on purpose:
-an island and a peninsula have no strong neighbours, and the safe corner sees one enemy unit.
+On the Fivefold, 5,000 bot games over 10 rounds give Norhaven 18%, Aurelia 24%, Meridia 23%,
+Zahrani 18% and Volskaya 17% (largest gap from the 20% average: 19%; target 50% or less).
+The card misses some design targets on purpose: an island and a peninsula have no strong
+neighbours, and the safe corner sees one enemy unit.
+
+### How far to trust the bots
+
+The bots don't talk, but they keep pacts (no attacks on a partner, shared neutrals, they see
+and support each other's attacks), fight one chosen enemy at a time, pick a new one when
+nothing is left in reach, break pacts now and then, and gang up on a runaway leader. Their
+settings were calibrated on the classic board against human games: with no-press human
+games as the target (France 22% of wins, Turkey and Germany 17%, Italy 9%), the bots land
+within about 2 to 4 points per power on blitz timing (3,000 games: AUS 13, ENG 8, FRA 23,
+GER 14, ITA 12, RUS 13, TUR 18). The older greedy bots, which fought everyone at once,
+gave France and Turkey 27% and 29% and missed by up to 12 points.
+
+```
+luau tools/calibrate.luau -a path/to/Classic 3000 blitz     # or: classic, for spring+autumn moves
+```
+
+The classic board isn't in the repo; convert a `.map` file you have with the importer. Remaining
+known gaps: on classic timing the bots overrate Italy (about 21% against 9 to 11% for humans)
+and underrate Germany (about 8% against 13 to 17%). Human games with negotiation are less
+lopsided than no-press ones (largest gap about 30% against 56%), so treat bot balance as an
+upper bound on how uneven the map is and confirm it with playtests.
 
 ## Run the tests
 

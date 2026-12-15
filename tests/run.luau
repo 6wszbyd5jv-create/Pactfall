@@ -1116,6 +1116,83 @@ test("bot: orders only use the bot's own units and ferries use its own fleets", 
 	end
 end)
 
+test("bot: partners never move on each other's units or strongholds", function()
+	local Blitz = require("../src/shared/Core/Blitz")
+	local game = Blitz.newGame(fivefold, Map.initialState(fivefold))
+	local rng = Bot.rng(5)
+	local rel = Bot.newRelations(fivefold, rng)
+	for f, set in rel.allies do
+		for g in set do
+			rel.allies[f][g], rel.allies[g][f] = nil, nil
+		end
+	end
+	rel.allies.NOR.AUR, rel.allies.AUR.NOR = true, true
+	for _ = 1, 6 do
+		local subs = {}
+		for _, f in Blitz.survivors(game) do
+			subs[f] = Bot.submission(game, f, rng, nil, rel, {})
+		end
+		for _, pair in { { "NOR", "AUR" }, { "AUR", "NOR" } } do
+			for _, o in (subs[pair[1]] and subs[pair[1]].orders) or {} do
+				if o.type == "move" then
+					local occ = game.units[o.to]
+					assert(not (occ and occ.faction == pair[2]), pair[1] .. " moved on a partner unit at " .. o.to)
+					assert(game.owners[o.to] ~= pair[2], pair[1] .. " moved on a partner stronghold " .. o.to)
+				end
+			end
+		end
+		Blitz.resolveRound(game, subs)
+		Blitz.finishRound(game, nil, rng)
+	end
+end)
+
+test("bot: attacking a power makes it an enemy and breaks a pact", function()
+	local Blitz = require("../src/shared/Core/Blitz")
+	local game = Blitz.newGame(fivefold, Map.initialState(fivefold))
+	local rng = Bot.rng(9)
+	local rel = Bot.newRelations(fivefold, rng)
+	rel.allies.VOL.MER, rel.allies.MER.VOL = true, true
+	local before = { units = game.units, owners = game.owners }
+	Blitz.resolveRound(game, { VOL = { orders = { { unit = "VOL", type = "move", to = "EGT" } } } })
+	Blitz.finishRound(game, nil, rng)
+	Bot.updateRelations(rel, game, rng, { VOL = { { unit = "VOL", type = "move", to = "EGT" } } }, before)
+	eq(rel.allies.VOL.MER, nil)
+	eq(rel.enemies.MER.VOL, true)
+end)
+
+test("blitz: two moves per year changes owners and builds only once a year", function()
+	local Blitz = require("../src/shared/Core/Blitz")
+	local game = Blitz.newGame(fivefold, Map.initialState(fivefold), { movesPerYear = 2 })
+	local start = table.clone(game.owners)
+	local rng = Bot.rng(4)
+	local subs = {}
+	for _, f in Blitz.survivors(game) do
+		subs[f] = Bot.submission(game, f, rng)
+	end
+	Blitz.resolveRound(game, subs)
+	Blitz.finishRound(game, nil, rng)
+	for at, f in start do
+		eq(game.owners[at], f, at)
+	end
+	local n = 0
+	for at in game.owners do
+		n += 1
+	end
+	local m = 0
+	for at in start do
+		m += 1
+	end
+	eq(n, m)
+	eq(next(Blitz.allowance(game)), nil)
+end)
+
+test("bot: batches run with diplomacy switched off", function()
+	local off = table.clone(Bot.defaultDiplomacy)
+	off.enabled = false
+	local r = Bot.batch(fivefold, Map.initialState(fivefold), 20, 3, { diplomacy = off })
+	eq(r.games, 20)
+end)
+
 test("bot: 300 Fivefold games keep every power between 5% and 40% wins", function()
 	local r = Bot.batch(fivefold, Map.initialState(fivefold), 300, 11)
 	for _, f in r.powers do

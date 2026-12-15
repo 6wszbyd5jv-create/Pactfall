@@ -62,7 +62,7 @@ SEEDS = [
     ("OST", "Ostra", 111, 82, L, True, None),
     ("MOR", "Moorland", 137, 58, L, False, None),
     ("MRW", "Marrowdale", 132, 91, L, False, None),
-    ("ESK", "Eskdale", 104, 110, L, False, None),
+    ("ESK", "Eskdale", 104, 110, L, True, None),
     ("THW", "Thornwick", 119, 115, L, True, None),
     # Aurelia: the peninsula
     ("BRE", "Brenmoor", 132, 140, L, False, None),
@@ -79,7 +79,7 @@ SEEDS = [
     ("DUN", "Dunholm", 151, 121, L, False, None),
     # The north cape
     ("TRN", "Tarnholm", 201, 23, L, True, None),
-    ("KSR", "Kesra", 198, 53, L, True, None),
+    ("KSR", "Kesra", 198, 53, L, False, None),
     # Meridia: the long eastern empire, the hinge
     ("NPT", "Northport", 240, 30, L, True, "MER"),
     ("BEL", "Belozem", 269, 64, L, False, None),
