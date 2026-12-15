@@ -38,7 +38,7 @@ local function wedge(parent: Instance, color: Color3, province: string): WedgePa
 end
 
 -- Classic two-wedge triangle fill.
-local function triangle(parent: Instance, a: Vector3, b: Vector3, c: Vector3, color: Color3, province: string): { BasePart }
+local function triangle(parent: Instance, a: Vector3, b: Vector3, c: Vector3, color: Color3, province: string, thick: number?): { BasePart }
 	local ab, ac, bc = b - a, c - a, c - b
 	local abd, acd, bcd = ab:Dot(ab), ac:Dot(ac), bc:Dot(bc)
 	if abd > acd and abd > bcd then
@@ -59,12 +59,32 @@ local function triangle(parent: Instance, a: Vector3, b: Vector3, c: Vector3, co
 		return {}
 	end
 	local w1 = wedge(parent, color, province)
-	w1.Size = Vector3.new(THICK, height, math.abs(ab:Dot(back)))
+	w1.Size = Vector3.new(thick or THICK, height, math.abs(ab:Dot(back)))
 	w1.CFrame = CFrame.fromMatrix((a + b) / 2, right, up, back)
 	local w2 = wedge(parent, color, province)
-	w2.Size = Vector3.new(THICK, height, math.abs(ac:Dot(back)))
+	w2.Size = Vector3.new(thick or THICK, height, math.abs(ac:Dot(back)))
 	w2.CFrame = CFrame.fromMatrix((a + c) / 2, -right, up, -back)
 	return { w1, w2 }
+end
+
+-- A flat five-pointed star lying on the board, built from ten thin triangles.
+local function star(parent: Instance, center: Vector3, radius: number, color: Color3, province: string, material: Enum.Material): { BasePart }
+	local out: { BasePart } = {}
+	local inner = radius * 0.45
+	local function point(i: number, r: number): Vector3
+		local a = math.rad(-90 + i * 36)
+		return center + Vector3.new(math.cos(a) * r, 0, math.sin(a) * r)
+	end
+	for i = 0, 9, 2 do
+		local tip, left, right = point(i, radius), point(i - 1, inner), point(i + 1, inner)
+		for _, tri in { { center, left, tip }, { center, tip, right } } do
+			for _, w in triangle(parent, tri[1], tri[2], tri[3], color, province, 0.3) do
+				w.Material = material
+				table.insert(out, w)
+			end
+		end
+	end
+	return out
 end
 
 local function bar(parent: Instance, a: Vector3, b: Vector3, width: number, color: Color3, material: Enum.Material?): Part
@@ -92,7 +112,7 @@ export type View = typeof(setmetatable(
 		pieces: { [string]: Model },
 		arrowFolder: Folder,
 		centers: { [string]: Vector3 },
-		markers: { [string]: TextLabel },
+		markers: { [string]: { BasePart } },
 	},
 	BoardView
 ))
@@ -228,29 +248,13 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		text.TextTransparency = if p.kind == "sea" then 0.15 else 0
 		text.Parent = gui
 		if p.stronghold then
-			local starAnchor = Instance.new("Part")
-			starAnchor.Name = id .. "_Stronghold"
-			starAnchor.Anchored, starAnchor.CanCollide, starAnchor.CanQuery = true, false, false
-			starAnchor.Transparency = 1
-			starAnchor.Size = Vector3.new(1, 1, 1)
-			starAnchor.Position = self.centers[id] + Vector3.new(3, 0.6, -2)
-			starAnchor.Parent = borders
-			local sg = Instance.new("BillboardGui")
-			sg.Size = UDim2.new(3.2, 0, 3.2, 0)
-			sg.MaxDistance = 400
-			sg.LightInfluence = 0
-			sg.Parent = starAnchor
-			local star = Instance.new("TextLabel")
-			star.Size = UDim2.fromScale(1, 1)
-			star.BackgroundTransparency = 1
-			star.Font = Enum.Font.GothamBlack
-			star.TextScaled = true
-			star.Text = "★"
-			star.TextColor3 = Color3.fromRGB(250, 250, 250)
-			star.TextStrokeColor3 = Color3.fromRGB(30, 24, 18)
-			star.TextStrokeTransparency = 0
-			star.Parent = sg
-			self.markers[id] = star
+			-- A big gold star on the board, with a rim in the owner's colour, so strongholds read at a glance.
+			local spot = self.centers[id] + Vector3.new(-5.2, 0, -3.6)
+			local folder = Instance.new("Folder")
+			folder.Name = id .. "_Stronghold"
+			folder.Parent = borders
+			self.markers[id] = star(folder, spot + Vector3.new(0, 0.15, 0), 3.9, Color3.fromRGB(70, 56, 40), id, Enum.Material.SmoothPlastic)
+			star(folder, spot + Vector3.new(0, 0.32, 0), 3.0, Color3.fromRGB(255, 196, 46), id, Enum.Material.Neon)
 		end
 	end
 	print("[Pactfall] board built:", built, "province parts")
@@ -267,9 +271,12 @@ function BoardView.setOwners(self: View, owners: { [string]: string }, factionCo
 			end
 			self.baseColor[id] = color
 		end
-		local marker = self.markers[id]
-		if marker then
-			marker.TextColor3 = if owners[id] and factionColors[owners[id]] then factionColors[owners[id]] else Color3.fromRGB(250, 250, 250)
+		local rim = self.markers[id]
+		if rim then
+			local color = if owners[id] and factionColors[owners[id]] then factionColors[owners[id]] else Color3.fromRGB(70, 56, 40)
+			for _, w in rim do
+				w.Color = color
+			end
 		end
 	end
 end
