@@ -5,6 +5,8 @@
 local BoardView = {}
 BoardView.__index = BoardView
 
+local Figures = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("Figures"))
+
 local LAND_Y, SEA_Y = 1.0, 0.0
 local THICK = 1.0
 
@@ -306,49 +308,49 @@ function BoardView.setUnits(self: View, units: { [string]: { faction: string, ki
 			continue
 		end
 		local color = factionColors[u.faction] or Color3.new(1, 1, 1)
-		local dark = color:Lerp(Color3.new(0, 0, 0), 0.45)
-		local light = color:Lerp(Color3.new(1, 1, 1), 0.25)
-		local piece = Instance.new("Model")
+		local piece = if u.kind == "fleet" then Figures.fleet(u.faction, color, c, math.rad(235)) else Figures.army(u.faction, color, c)
 		piece.Name = at
-		local function part(shape: Enum.PartType?, size: Vector3, cf: CFrame, col: Color3, material: Enum.Material?): BasePart
-			local q = Instance.new("Part")
-			if shape then
-				q.Shape = shape
-			end
-			q.Anchored, q.CanCollide, q.CanQuery = true, false, false
-			q.Size = size
-			q.CFrame = cf
-			q.Color = col
-			q.Material = material or Enum.Material.SmoothPlastic
-			q.TopSurface, q.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
-			q.Parent = piece
-			return q
+		if u.kind == "fleet" then
+			piece:ScaleTo(1.2)
 		end
-		local flat = CFrame.Angles(0, 0, math.rad(90))
-		local base: BasePart
-		if u.kind == "army" then
-			-- a round token with a rim, a pole and a banner
-			part(Enum.PartType.Cylinder, Vector3.new(0.5, 4.4, 4.4), CFrame.new(c + Vector3.new(0, 0.25, 0)) * flat, dark)
-			base = part(Enum.PartType.Cylinder, Vector3.new(0.9, 3.8, 3.8), CFrame.new(c + Vector3.new(0, 0.75, 0)) * flat, color)
-			part(Enum.PartType.Cylinder, Vector3.new(4.2, 0.22, 0.22), CFrame.new(c + Vector3.new(-0.9, 3.2, 0)) * flat, Color3.fromRGB(60, 48, 36), Enum.Material.Wood)
-			part(nil, Vector3.new(1.9, 1.2, 0.12), CFrame.new(c + Vector3.new(0.05, 4.55, 0)), light)
-			part(Enum.PartType.Ball, Vector3.new(0.45, 0.45, 0.45), CFrame.new(c + Vector3.new(-0.9, 5.35, 0)), Color3.fromRGB(226, 184, 92), Enum.Material.Metal)
-		else
-			-- a hull with a pointed bow, a mast and a sail striped in the owner's colour
-			part(nil, Vector3.new(2.4, 0.5, 4.6), CFrame.new(c + Vector3.new(0, 0.25, 0.3)), dark)
-			base = part(nil, Vector3.new(2.2, 0.9, 3.8), CFrame.new(c + Vector3.new(0, 0.9, 0.5)), color)
-			part(nil, Vector3.new(1.56, 0.9, 1.56), CFrame.new(c + Vector3.new(0, 0.9, -1.4)) * CFrame.Angles(0, math.rad(45), 0), color) -- pointed bow
-			part(Enum.PartType.Cylinder, Vector3.new(4.2, 0.2, 0.2), CFrame.new(c + Vector3.new(0, 3.2, 0.2)) * flat, Color3.fromRGB(60, 48, 36), Enum.Material.Wood)
-			part(nil, Vector3.new(0.12, 2.4, 2.4), CFrame.new(c + Vector3.new(0, 3.3, 0.3)), Color3.fromRGB(242, 236, 220), Enum.Material.Fabric)
-			part(nil, Vector3.new(0.14, 0.6, 2.4), CFrame.new(c + Vector3.new(0, 2.4, 0.3)), color, Enum.Material.Fabric)
-		end
-		base.Parent = piece
 		if u.ghost then
-			for _, q in piece:GetChildren() do
+			-- a fresh build: see-through until it lands, with a NEW tag
+			for _, q in piece:GetDescendants() do
 				if q:IsA("BasePart") then
-					q.Transparency = 0.55
+					q.Transparency = 0.45
 				end
 			end
+			local tag = Instance.new("BillboardGui")
+			tag.Name = "NewTag"
+			tag.Size = UDim2.new(4.4, 0, 1.8, 0)
+			tag.StudsOffsetWorldSpace = Vector3.new(0, 8.5, 0)
+			tag.LightInfluence = 0
+			tag.AlwaysOnTop = true
+			tag.Parent = piece.PrimaryPart or piece
+			local pill = Instance.new("TextLabel")
+			pill.Size = UDim2.fromScale(1, 1)
+			pill.BackgroundColor3 = Color3.fromRGB(255, 206, 64)
+			pill.TextColor3 = Color3.fromRGB(60, 36, 10)
+			pill.Font = Enum.Font.FredokaOne
+			pill.TextScaled = true
+			pill.Text = "NEW"
+			pill.Parent = tag
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0.5, 0)
+			corner.Parent = pill
+			local stroke = Instance.new("UIStroke")
+			stroke.Thickness = 2
+			stroke.Color = Color3.fromRGB(255, 255, 255)
+			stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+			stroke.Parent = pill
+			-- bob the tag so it catches the eye
+			task.spawn(function()
+				local t0 = os.clock()
+				while tag.Parent do
+					tag.StudsOffsetWorldSpace = Vector3.new(0, 8.5 + math.sin((os.clock() - t0) * 4) * 0.5, 0)
+					task.wait()
+				end
+			end)
 		end
 		piece.Parent = self.unitFolder
 		self.pieces[at] = piece
@@ -356,6 +358,7 @@ function BoardView.setUnits(self: View, units: { [string]: { faction: string, ki
 end
 
 local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
 
 -- Playback: slide the unit drawn at `from` (as of the last setUnits) to `to`.
 function BoardView.animateMove(self: View, from: string, to: string, seconds: number)
@@ -364,13 +367,72 @@ function BoardView.animateMove(self: View, from: string, to: string, seconds: nu
 	if piece == nil or a == nil or b == nil then
 		return
 	end
+	-- March: the piece bobs along the way, like toy soldiers stepping, and lands with a little hop.
+	local start = piece:GetPivot()
 	local delta = b - a
-	local info = TweenInfo.new(seconds, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
-	for _, part in piece:GetChildren() do
-		if part:IsA("BasePart") then
-			TweenService:Create(part, info, { CFrame = part.CFrame + delta }):Play()
+	local t0 = os.clock()
+	local conn: RBXScriptConnection
+	conn = RunService.RenderStepped:Connect(function()
+		if piece.Parent == nil then
+			conn:Disconnect()
+			return
 		end
+		local t = math.clamp((os.clock() - t0) / seconds, 0, 1)
+		local eased = t * t * (3 - 2 * t)
+		local bob = math.abs(math.sin(t * math.pi * 7)) * 0.7 * (1 - t)
+		piece:PivotTo(start + delta * eased + Vector3.new(0, bob, 0))
+		if t >= 1 then
+			conn:Disconnect()
+		end
+	end)
+end
+
+-- Playback: a new unit drops onto the board with a bounce and a burst of gold.
+function BoardView.popIn(self: View, at: string, seconds: number)
+	local piece = self.pieces[at]
+	local c = self.centers[at]
+	if piece == nil or c == nil then
+		return
 	end
+	local rest = piece:GetPivot()
+	local t0 = os.clock()
+	local conn: RBXScriptConnection
+	conn = RunService.RenderStepped:Connect(function()
+		if piece.Parent == nil then
+			conn:Disconnect()
+			return
+		end
+		local t = math.clamp((os.clock() - t0) / seconds, 0, 1)
+		-- fall from 14 studs, then two shrinking bounces
+		local h: number
+		if t < 0.5 then
+			local u = t / 0.5
+			h = 14 * (1 - u * u)
+		else
+			local u = (t - 0.5) / 0.5
+			h = math.abs(math.sin(u * math.pi * 2)) * 2.2 * (1 - u)
+		end
+		piece:PivotTo(rest + Vector3.new(0, h, 0))
+		if t >= 1 then
+			conn:Disconnect()
+		end
+	end)
+	task.delay(seconds * 0.5, function()
+		local burst = Instance.new("Part")
+		burst.Shape = Enum.PartType.Cylinder
+		burst.Anchored, burst.CanCollide, burst.CanQuery = true, false, false
+		burst.Material = Enum.Material.Neon
+		burst.Color = Color3.fromRGB(255, 206, 64)
+		burst.Transparency = 0.2
+		burst.Size = Vector3.new(0.2, 4, 4)
+		burst.CFrame = CFrame.new(c + Vector3.new(0, 0.3, 0)) * CFrame.Angles(0, 0, math.rad(90))
+		burst.Parent = self.unitFolder
+		local info = TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		TweenService:Create(burst, info, { Size = Vector3.new(0.2, 16, 16), Transparency = 1 }):Play()
+		task.delay(0.7, function()
+			burst:Destroy()
+		end)
+	end)
 end
 
 -- Playback: fade out and remove the unit drawn at `at` (dislodged or disbanded).
@@ -381,7 +443,7 @@ function BoardView.removeUnit(self: View, at: string, seconds: number)
 	end
 	self.pieces[at] = nil
 	local info = TweenInfo.new(seconds)
-	for _, part in piece:GetChildren() do
+	for _, part in piece:GetDescendants() do
 		if part:IsA("BasePart") then
 			TweenService:Create(part, info, { Transparency = 1 }):Play()
 		end

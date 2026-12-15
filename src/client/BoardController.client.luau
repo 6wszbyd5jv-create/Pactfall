@@ -706,9 +706,16 @@ playReport = function(report: any, force: boolean?)
 				task.wait(0.9 / speed)
 				if sc.kind == "build" then
 					for _, b in report.builds do
-						board[b.at] = { faction = b.faction, kind = b.kind }
+						if table.find(sc.focus, b.at) then
+							board[b.at] = { faction = b.faction, kind = b.kind }
+						end
 					end
 					redraw()
+					for _, at in sc.focus do
+						if board[at] then
+							view:popIn(at, 0.9 / speed)
+						end
+					end
 				elseif sc.kind == "disband" then
 					view:removeUnit(sc.focus[1], 0.5 / speed)
 					board[sc.focus[1]] = nil

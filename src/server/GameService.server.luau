@@ -267,6 +267,10 @@ end)
 local function seat(player: Player)
 	local existing = factionOf(player)
 	if existing then -- rejoining: restore their seat and channels
+		local def = map.factions[existing]
+		if def then
+			player:SetAttribute("FactionColor", Color3.fromRGB(def.color.r, def.color.g, def.color.b))
+		end
 		player:SetAttribute("Faction", existing)
 		task.spawn(Negotiation.onSeated, player, existing, match.seats)
 		return
@@ -274,6 +278,7 @@ local function seat(player: Player)
 	for _, f in map.def.factions do
 		if match.seats[f.id] == nil then
 			match.seats[f.id] = player.UserId
+			player:SetAttribute("FactionColor", Color3.fromRGB(f.color.r, f.color.g, f.color.b))
 			player:SetAttribute("Faction", f.id)
 			log("seated", player.Name, "as", f.id)
 			task.spawn(Negotiation.onSeated, player, f.id, match.seats)
