@@ -30,6 +30,7 @@ src/server/WarRoom.server.luau  Room membership from position, doors, kicks, sea
 src/server/Pacts.server.luau    Pact card remotes
 src/client/WarRoomController.client.luau  Map table prompt, room card, notices, clocks, chat target
 src/client/PactController.client.luau     Pacts button, offers with Accept/Decline
+src/client/Miniature.luau      The live miniature of the board on the conference table
 tests/warroom.luau             War room and pact tests
 tests/run.luau                 Adjudicator, rules, order-entry and map tests
 tools/mapgen/europe.py         Generates the Europe 1900 map from Natural Earth outlines

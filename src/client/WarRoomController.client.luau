@@ -150,60 +150,49 @@ local leaveButton = Ui.button(gui, "Leave table  (Q)", "primary", function() end
 	Visible = false,
 })
 
--- The miniature: a scaled-down copy of the live board (workspace.PactfallBoard, drawn by
--- BoardView at the origin) set on the conference table. Rebuilt after each state change.
+-- The miniature: a small live copy of the board on the conference table (client/Miniature),
+-- drawn from the map's geometry and updated from every state broadcast.
+local Map = require(ReplicatedStorage.Shared:WaitForChild("Core"):WaitForChild("Map"))
+local Miniature = require(script.Parent:WaitForChild("Miniature"))
 local mapTable = root:WaitForChild("MapTable")
-local miniature: Model? = nil
-local function rebuildMiniature()
-	local board = workspace:FindFirstChild("PactfallBoard")
-	if board == nil or not board:IsA("Model") then
-		return
+local gameRemotes = ReplicatedStorage:WaitForChild("Remotes")
+local stateChanged = gameRemotes:WaitForChild("StateChanged") :: RemoteEvent
+local getState = gameRemotes:WaitForChild("GetState") :: RemoteFunction
+local mini: any = nil
+local lastState: any = nil
+
+local function showState(s: any)
+	lastState = s
+	if mini and s then
+		mini:setOwners(s.owners)
+		mini:setUnits(s.units)
 	end
-	local clone = board:Clone()
-	for _, d in clone:GetDescendants() do
-		if d:IsA("LayerCollector") or d:IsA("Light") or d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") then
-			d:Destroy()
-		elseif d:IsA("BasePart") then
-			d.Anchored = true
-			d.CanCollide = false
-			d.CanQuery = false
-			d.CanTouch = false
-			d.CastShadow = false
-		end
-	end
-	clone.Name = "PactfallMiniature"
-	clone:ScaleTo(Layout.MINIATURE_SCALE)
-	local cf, size = clone:GetBoundingBox()
-	local target = Vector3.new(Layout.ORIGIN.x, Layout.TABLE_TOP_Y + 0.08 + size.Y / 2, Layout.ORIGIN.z)
-	clone:PivotTo(clone:GetPivot() + (target - cf.Position))
-	clone.Parent = mapTable
-	if miniature then
-		miniature:Destroy()
-	end
-	miniature = clone
 end
-local miniPending = false
-local function queueMiniature(delaySeconds: number?)
-	if miniPending then
-		return
-	end
-	miniPending = true
-	task.delay(delaySeconds or 1.5, function()
-		miniPending = false
-		-- don't rebuild while the board view is open; it's rebuilt on the way out
-		if player:GetAttribute("BoardOpen") ~= true then
-			rebuildMiniature()
-		end
-	end)
-end
-local stateChanged = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("StateChanged") :: RemoteEvent
-stateChanged.OnClientEvent:Connect(function()
-	queueMiniature(1.5)
-end)
+
 task.spawn(function()
-	workspace:WaitForChild("PactfallBoard")
-	queueMiniature(1)
+	local name = workspace:GetAttribute("Map")
+	while typeof(name) ~= "string" do
+		workspace:GetAttributeChangedSignal("Map"):Wait()
+		name = workspace:GetAttribute("Map")
+	end
+	local entry = Registry.get(name :: string)
+	local built = Map.build(entry.def)
+	local colors: { [string]: Color3 } = {}
+	for _, f in entry.def.factions do
+		colors[f.id] = Color3.fromRGB(f.color.r, f.color.g, f.color.b)
+	end
+	local ok, err = pcall(function()
+		mini = Miniature.new(built, entry.geometry, colors,
+			Vector3.new(Layout.ORIGIN.x, Layout.TABLE_TOP_Y + 0.05, Layout.ORIGIN.z), Layout.MINIATURE_SCALE, mapTable)
+	end)
+	if not ok then
+		warn("[Pactfall war room] miniature failed:", err)
+		return
+	end
+	print("[Pactfall war room] miniature on the table:", #mini.root:GetDescendants(), "parts")
+	showState(lastState or getState:InvokeServer())
 end)
+stateChanged.OnClientEvent:Connect(showState)
 
 -- Zooming in and out. While the camera is ours (CameraHeld), BoardController leaves it alone;
 -- once BoardOpen is set it frames the whole board, which matches the miniature we zoomed onto.
@@ -243,7 +232,6 @@ local function setBoard(open: boolean)
 	else
 		leaveButton.Visible = false
 		player:SetAttribute("BoardOpen", false)
-		rebuildMiniature()
 		camera.CFrame = miniatureView()
 		local character = player.Character
 		local rp = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
