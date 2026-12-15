@@ -847,6 +847,7 @@ export type GameResult = {
 	strongholds: { [string]: number },
 	survivors: { string },
 	eliminatedRound: { [string]: number },
+	entered: { [string]: number }, -- times a unit started in, moved, retreated, was built in or was ferried through each province
 }
 
 -- Plays one full blitz game with a bot in every seat. Returns the final standings.
@@ -858,6 +859,10 @@ function Bot.playGame(map: any, initial: any, seed: number, config: { [string]: 
 	local game = Blitz.newGame(map, initial, rules)
 	local rel = Bot.newRelations(map, rng, diplomacy)
 	local eliminated: { [string]: number } = {}
+	local entered: { [string]: number } = {}
+	for at in initial.units do
+		entered[at] = 1 -- starting positions count as used
+	end
 	while not game.over do
 		local subs = {}
 		-- Bots choose one after another in a random order; each sees its partners' orders.
@@ -876,8 +881,26 @@ function Bot.playGame(map: any, initial: any, seed: number, config: { [string]: 
 			subs[f] = Bot.submission(game, f, rng, personalities and personalities[f], rel, seen)
 		end
 		local before = { units = game.units, owners = game.owners }
-		Blitz.resolveRound(game, subs)
+		local report = Blitz.resolveRound(game, subs)
 		Blitz.finishRound(game, nil, rng)
+		for _, b in report.builds do
+			entered[b.at] = (entered[b.at] or 0) + 1
+		end
+		for from, to in report.resolution.moved do
+			entered[to] = (entered[to] or 0) + 1
+		end
+		for _, sub in subs do
+			for _, o in sub.orders or {} do
+				if o.type == "ferry" and report.resolution.moved[o.target] == o.to then
+					entered[o.unit] = (entered[o.unit] or 0) + 1
+				end
+			end
+		end
+		for _, e in report.retreats or {} do
+			if e.to then
+				entered[e.to] = (entered[e.to] or 0) + 1
+			end
+		end
 		local orders = {}
 		for f, sub in subs do
 			orders[f] = sub.orders
@@ -897,6 +920,7 @@ function Bot.playGame(map: any, initial: any, seed: number, config: { [string]: 
 		strongholds = Blitz.strongholdCounts(game),
 		survivors = Blitz.survivors(game),
 		eliminatedRound = eliminated,
+		entered = entered,
 	}
 end
 
@@ -908,6 +932,8 @@ export type BatchReport = {
 	survival: { [string]: number },
 	avgStrongholds: { [string]: number },
 	avgRounds: number,
+	usage: { [string]: number }, -- share of games in which a unit entered or crossed each province
+	entries: { [string]: number }, -- average entries per game
 }
 
 function Bot.batch(map: any, initial: any, games: number, seed: number, config: { [string]: any }?): BatchReport
@@ -918,6 +944,10 @@ function Bot.batch(map: any, initial: any, games: number, seed: number, config: 
 		wins[f.id], sole[f.id], alive[f.id], sc[f.id] = 0, 0, 0, 0
 	end
 	local rounds = 0
+	local usage, entries = {}, {}
+	for id in map.provinces do
+		usage[id], entries[id] = 0, 0
+	end
 	for g = 1, games do
 		local r = Bot.playGame(map, initial, seed + g * 7919, config)
 		rounds += r.rounds
@@ -933,6 +963,14 @@ function Bot.batch(map: any, initial: any, games: number, seed: number, config: 
 		for f, c in r.strongholds do
 			sc[f] += c
 		end
+		for id, n in r.entered do
+			usage[id] += 1
+			entries[id] += n
+		end
+	end
+	for id in usage do
+		usage[id] /= games
+		entries[id] /= games
 	end
 	for _, f in powers do
 		wins[f] /= games
@@ -948,6 +986,8 @@ function Bot.batch(map: any, initial: any, games: number, seed: number, config: 
 		survival = alive,
 		avgStrongholds = sc,
 		avgRounds = rounds / games,
+		usage = usage,
+		entries = entries,
 	}
 end
 
@@ -964,7 +1004,46 @@ function Bot.formatBatch(r: BatchReport): string
 		)
 	end
 	table.insert(lines, string.format("Largest gap from the average win rate (%.1f%%): %d%% (target 50%% or less)", avg * 100, math.floor(worst * 100 + 0.5)))
+	table.insert(lines, Bot.formatUsage(r))
 	return table.concat(lines, "\n")
+end
+
+-- Every province should see play: a unit moving in, retreating, being built or being ferried
+-- through it. Lists the least used ones and flags any below `Bot.usageTarget` of games.
+Bot.usageTarget = 0.25
+
+function Bot.unusedRegions(r: BatchReport): { string }
+	local out = {}
+	for id, u in r.usage do
+		if u < Bot.usageTarget then
+			table.insert(out, id)
+		end
+	end
+	table.sort(out)
+	return out
+end
+
+function Bot.formatUsage(r: BatchReport, count: number?): string
+	local ids = {}
+	for id in r.usage do
+		table.insert(ids, id)
+	end
+	table.sort(ids, function(a: string, b: string): boolean
+		if r.usage[a] ~= r.usage[b] then
+			return r.usage[a] < r.usage[b]
+		end
+		return a < b
+	end)
+	local parts = {}
+	for k = 1, math.min(count or 8, #ids) do
+		local id = ids[k]
+		table.insert(parts, string.format("%s %d%% (%.1f/game)", id, math.floor(r.usage[id] * 100 + 0.5), r.entries[id]))
+	end
+	local unused = Bot.unusedRegions(r)
+	local verdict = if #unused == 0
+		then string.format("every region used in at least %d%% of games", math.floor(Bot.usageTarget * 100))
+		else string.format("RARELY USED (under %d%% of games): %s", math.floor(Bot.usageTarget * 100), table.concat(unused, ", "))
+	return "Least used regions: " .. table.concat(parts, ", ") .. "\n" .. verdict
 end
 
 return Bot

@@ -111,10 +111,15 @@ luau tools/simulate.luau -a Fivefold 5000   # bot games: win, survival, strongho
 ```
 
 Both take a map name from `src/shared/Maps`, `Emberreach`, or a path from the repo root.
-On the Fivefold, 5,000 bot games over 10 rounds give Norhaven 18%, Aurelia 24%, Meridia 23%,
-Zahrani 18% and Volskaya 17% (largest gap from the 20% average: 19%; target 50% or less).
+On the Fivefold, 5,000 bot games over 10 rounds give Norhaven 18%, Aurelia 25%, Meridia 23%,
+Zahrani 17% and Volskaya 17% (largest gap from the 20% average: 23%; target 50% or less).
 The card misses some design targets on purpose: an island and a peninsula have no strong
 neighbours, and the safe corner sees one enemy unit.
+
+`simulate.luau` also lists the least used regions: the share of games in which a unit starts
+in, moves into, retreats to, is built in or is ferried through each one. Every region should
+see play in at least 25% of games (a test checks the Fivefold). The Northern Sea used to be a
+dead-end bay that saw a unit in 12% of games; it now opens onto the Grey Sea (31%).
 
 ### How far to trust the bots
 

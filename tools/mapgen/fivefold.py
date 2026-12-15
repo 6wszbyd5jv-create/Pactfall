@@ -41,13 +41,13 @@ L, S = "land", "sea"
 SEEDS = [
     # Seas
     ("WON", "Westerly Deep", 7, 99, S, False, None),
-    ("GRS", "Grey Sea", 67, 9, S, False, None),
+    ("GRS", "Grey Sea", 85, 6, S, False, None),
     ("CHN", "The Channel", 82, 62, S, False, None),
     ("MST", "Mist Strait", 59, 123, S, False, None),
     ("WOC", "Western Ocean", 2, 176, S, False, None),
     ("OSG", "Gulf of Ostra", 106, 126, S, False, None),
     ("SUS", "Sunset Sea", 63, 200, S, False, None),
-    ("NRW", "Northern Sea", 157, 3, S, False, None),
+    ("NRW", "Northern Sea", 150, 2, S, False, None),
     ("FRS", "Frost Sea", 256, 12, S, False, None),
     ("MDW", "Middle Sea", 145, 190, S, False, None),
     ("MDE", "Gulf of Ilvar", 210, 203, S, False, None),
@@ -58,7 +58,7 @@ SEEDS = [
     ("HOL", "Holmvik", 25, 75, L, True, "NOR"),
     ("KRK", "Kirkby", 41, 98, L, True, None),
     # The west
-    ("WMR", "Westmarch", 111, 32, L, False, None),
+    ("WMR", "Westmarch", 111, 42, L, False, None),
     ("OST", "Ostra", 111, 82, L, True, None),
     ("MOR", "Moorland", 137, 58, L, False, None),
     ("MRW", "Marrowdale", 132, 91, L, False, None),

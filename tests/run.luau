@@ -1200,6 +1200,15 @@ test("bot: 300 Fivefold games keep every power between 5% and 40% wins", functio
 	end
 end)
 
+test("bot: every Fivefold region sees units in at least a quarter of games", function()
+	local r = Bot.batch(fivefold, Map.initialState(fivefold), 300, 11)
+	local unused = Bot.unusedRegions(r)
+	eq(#unused, 0, "rarely used: " .. table.concat(unused, ", "))
+	for id in fivefold.provinces do
+		assert(r.usage[id] ~= nil, id)
+	end
+end)
+
 print(string.format("%d passed, %d failed", passed, failed))
 if failed > 0 then
 	error("tests failed")
