@@ -8,9 +8,20 @@ BoardView.__index = BoardView
 local LAND_Y, SEA_Y = 1.0, 0.0
 local THICK = 1.0
 
-local SEA_COLOR = Color3.fromRGB(46, 84, 128)
-local LAND_COLOR = Color3.fromRGB(196, 182, 148)
-local BORDER_COLOR = Color3.fromRGB(40, 34, 28)
+local SEA_COLOR = Color3.fromRGB(38, 78, 116)
+local LAND_COLOR = Color3.fromRGB(214, 198, 160)
+local BORDER_COLOR = Color3.fromRGB(46, 36, 26)
+local SEA_BORDER_COLOR = Color3.fromRGB(92, 140, 182)
+
+-- A gentle per-province shade so neighbouring provinces read apart.
+local function shade(base: Color3, id: string, amount: number): Color3
+	local h = 0
+	for i = 1, #id do
+		h = (h * 31 + string.byte(id, i)) % 1000
+	end
+	local t = (h / 1000 - 0.5) * amount
+	return if t > 0 then base:Lerp(Color3.new(1, 1, 1), t) else base:Lerp(Color3.new(0, 0, 0), -t)
+end
 
 local function wedge(parent: Instance, color: Color3, province: string): WedgePart
 	local w = Instance.new("WedgePart")
@@ -81,7 +92,7 @@ export type View = typeof(setmetatable(
 		pieces: { [string]: Model },
 		arrowFolder: Folder,
 		centers: { [string]: Vector3 },
-		markers: { [string]: BasePart },
+		markers: { [string]: TextLabel },
 	},
 	BoardView
 ))
@@ -125,7 +136,7 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 	local built = 0
 	for id, p in map.provinces do
 		local y = if p.kind == "sea" then SEA_Y else LAND_Y
-		local color = if p.kind == "sea" then SEA_COLOR else LAND_COLOR
+		local color = shade(if p.kind == "sea" then SEA_COLOR else LAND_COLOR, id, 0.12)
 		local folder = Instance.new("Model")
 		folder.Name = id
 		folder.Parent = shapes
@@ -140,7 +151,11 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 			end
 			for _, ring in g.rings do
 				for i = 1, #ring - 3, 2 do
-					bar(borders, Vector3.new(ring[i], y + THICK / 2, ring[i + 1]), Vector3.new(ring[i + 2], y + THICK / 2, ring[i + 3]), 0.35, BORDER_COLOR)
+					local edge = bar(borders, Vector3.new(ring[i], y + THICK / 2, ring[i + 1]), Vector3.new(ring[i + 2], y + THICK / 2, ring[i + 3]),
+						if p.kind == "sea" then 0.25 else 0.4, if p.kind == "sea" then SEA_BORDER_COLOR else BORDER_COLOR)
+					if p.kind == "sea" then
+						edge.Transparency = 0.5
+					end
 				end
 			end
 			self.centers[id] = Vector3.new(p.pos.x, y + THICK / 2, p.pos.y)
@@ -185,7 +200,7 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		end
 	end
 
-	-- Labels and stronghold markers.
+	-- Labels (sized in studs, so they scale with zoom) and stronghold stars.
 	for id, p in map.provinces do
 		local anchor = Instance.new("Part")
 		anchor.Name = id .. "_Label"
@@ -194,33 +209,47 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		anchor.CanQuery = false
 		anchor.Transparency = 1
 		anchor.Size = Vector3.new(1, 1, 1)
-		anchor.Position = self.centers[id] + Vector3.new(0, 0.5, 2.6)
+		anchor.Position = self.centers[id] + Vector3.new(0, 0.6, 3.4)
 		anchor.Parent = borders
 		local gui = Instance.new("BillboardGui")
-		gui.Size = UDim2.fromOffset(60, 18)
-		gui.MaxDistance = 260
+		gui.Size = UDim2.new(14, 0, 2.2, 0)
+		gui.MaxDistance = 400
 		gui.LightInfluence = 0
 		gui.Parent = anchor
 		local text = Instance.new("TextLabel")
 		text.Size = UDim2.fromScale(1, 1)
 		text.BackgroundTransparency = 1
-		text.Font = Enum.Font.GothamBold
+		text.Font = if p.kind == "sea" then Enum.Font.GothamMedium else Enum.Font.GothamBold
 		text.TextScaled = true
-		text.Text = id
-		text.TextColor3 = if p.kind == "sea" then Color3.fromRGB(200, 220, 255) else Color3.fromRGB(40, 30, 20)
+		text.Text = if p.kind == "sea" then string.upper(p.name or id) else (p.name or id)
+		text.TextColor3 = if p.kind == "sea" then Color3.fromRGB(190, 215, 240) else Color3.fromRGB(44, 34, 24)
+		text.TextStrokeColor3 = if p.kind == "sea" then Color3.fromRGB(20, 40, 64) else Color3.fromRGB(240, 230, 205)
+		text.TextStrokeTransparency = 0.4
+		text.TextTransparency = if p.kind == "sea" then 0.15 else 0
 		text.Parent = gui
 		if p.stronghold then
-			local star = Instance.new("Part")
-			star.Name = id .. "_Stronghold"
-			star.Shape = Enum.PartType.Cylinder
-			star.Anchored = true
-			star.CanCollide = false
-			star.CanQuery = false
-			star.Size = Vector3.new(0.3, 2.2, 2.2)
-			star.CFrame = CFrame.new(self.centers[id] + Vector3.new(2.6, 0.2, -1.6)) * CFrame.Angles(0, 0, math.rad(90))
-			star.Color = Color3.fromRGB(250, 250, 250)
-			star.Material = Enum.Material.Neon
-			star.Parent = borders
+			local starAnchor = Instance.new("Part")
+			starAnchor.Name = id .. "_Stronghold"
+			starAnchor.Anchored, starAnchor.CanCollide, starAnchor.CanQuery = true, false, false
+			starAnchor.Transparency = 1
+			starAnchor.Size = Vector3.new(1, 1, 1)
+			starAnchor.Position = self.centers[id] + Vector3.new(3, 0.6, -2)
+			starAnchor.Parent = borders
+			local sg = Instance.new("BillboardGui")
+			sg.Size = UDim2.new(3.2, 0, 3.2, 0)
+			sg.MaxDistance = 400
+			sg.LightInfluence = 0
+			sg.Parent = starAnchor
+			local star = Instance.new("TextLabel")
+			star.Size = UDim2.fromScale(1, 1)
+			star.BackgroundTransparency = 1
+			star.Font = Enum.Font.GothamBlack
+			star.TextScaled = true
+			star.Text = "★"
+			star.TextColor3 = Color3.fromRGB(250, 250, 250)
+			star.TextStrokeColor3 = Color3.fromRGB(30, 24, 18)
+			star.TextStrokeTransparency = 0
+			star.Parent = sg
 			self.markers[id] = star
 		end
 	end
@@ -240,7 +269,7 @@ function BoardView.setOwners(self: View, owners: { [string]: string }, factionCo
 		end
 		local marker = self.markers[id]
 		if marker then
-			marker.Color = if owners[id] and factionColors[owners[id]] then factionColors[owners[id]] else Color3.fromRGB(250, 250, 250)
+			marker.TextColor3 = if owners[id] and factionColors[owners[id]] then factionColors[owners[id]] else Color3.fromRGB(250, 250, 250)
 		end
 	end
 end
@@ -270,44 +299,47 @@ function BoardView.setUnits(self: View, units: { [string]: { faction: string, ki
 			continue
 		end
 		local color = factionColors[u.faction] or Color3.new(1, 1, 1)
+		local dark = color:Lerp(Color3.new(0, 0, 0), 0.45)
+		local light = color:Lerp(Color3.new(1, 1, 1), 0.25)
 		local piece = Instance.new("Model")
 		piece.Name = at
-		local base = Instance.new("Part")
-		base.Anchored = true
-		base.CanCollide = false
-		base.CanQuery = false
-		base.Color = color
-		base.Material = Enum.Material.SmoothPlastic
+		local function part(shape: Enum.PartType?, size: Vector3, cf: CFrame, col: Color3, material: Enum.Material?): BasePart
+			local q = Instance.new("Part")
+			if shape then
+				q.Shape = shape
+			end
+			q.Anchored, q.CanCollide, q.CanQuery = true, false, false
+			q.Size = size
+			q.CFrame = cf
+			q.Color = col
+			q.Material = material or Enum.Material.SmoothPlastic
+			q.TopSurface, q.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
+			q.Parent = piece
+			return q
+		end
+		local flat = CFrame.Angles(0, 0, math.rad(90))
+		local base: BasePart
 		if u.kind == "army" then
-			base.Shape = Enum.PartType.Cylinder
-			base.Size = Vector3.new(1.4, 3.6, 3.6)
-			base.CFrame = CFrame.new(c + Vector3.new(0, 0.7, 0)) * CFrame.Angles(0, 0, math.rad(90))
-			local head = Instance.new("Part")
-			head.Shape = Enum.PartType.Ball
-			head.Anchored = true
-			head.CanCollide = false
-			head.CanQuery = false
-			head.Color = color
-			head.Size = Vector3.new(2, 2, 2)
-			head.Position = c + Vector3.new(0, 2.2, 0)
-			head.Parent = piece
+			-- a round token with a rim, a pole and a banner
+			part(Enum.PartType.Cylinder, Vector3.new(0.5, 4.4, 4.4), CFrame.new(c + Vector3.new(0, 0.25, 0)) * flat, dark)
+			base = part(Enum.PartType.Cylinder, Vector3.new(0.9, 3.8, 3.8), CFrame.new(c + Vector3.new(0, 0.75, 0)) * flat, color)
+			part(Enum.PartType.Cylinder, Vector3.new(4.2, 0.22, 0.22), CFrame.new(c + Vector3.new(-0.9, 3.2, 0)) * flat, Color3.fromRGB(60, 48, 36), Enum.Material.Wood)
+			part(nil, Vector3.new(1.9, 1.2, 0.12), CFrame.new(c + Vector3.new(0.05, 4.55, 0)), light)
+			part(Enum.PartType.Ball, Vector3.new(0.45, 0.45, 0.45), CFrame.new(c + Vector3.new(-0.9, 5.35, 0)), Color3.fromRGB(226, 184, 92), Enum.Material.Metal)
 		else
-			base.Size = Vector3.new(2.2, 1.2, 4.6)
-			base.CFrame = CFrame.new(c + Vector3.new(0, 0.6, 0))
-			local sail = Instance.new("WedgePart")
-			sail.Anchored = true
-			sail.CanCollide = false
-			sail.CanQuery = false
-			sail.Color = Color3.fromRGB(240, 240, 240)
-			sail.Size = Vector3.new(0.3, 2.6, 2.4)
-			sail.CFrame = CFrame.new(c + Vector3.new(0, 2.5, 0))
-			sail.Parent = piece
+			-- a hull with a pointed bow, a mast and a sail striped in the owner's colour
+			part(nil, Vector3.new(2.4, 0.5, 4.6), CFrame.new(c + Vector3.new(0, 0.25, 0.3)), dark)
+			base = part(nil, Vector3.new(2.2, 0.9, 3.8), CFrame.new(c + Vector3.new(0, 0.9, 0.5)), color)
+			part(nil, Vector3.new(1.56, 0.9, 1.56), CFrame.new(c + Vector3.new(0, 0.9, -1.4)) * CFrame.Angles(0, math.rad(45), 0), color) -- pointed bow
+			part(Enum.PartType.Cylinder, Vector3.new(4.2, 0.2, 0.2), CFrame.new(c + Vector3.new(0, 3.2, 0.2)) * flat, Color3.fromRGB(60, 48, 36), Enum.Material.Wood)
+			part(nil, Vector3.new(0.12, 2.4, 2.4), CFrame.new(c + Vector3.new(0, 3.3, 0.3)), Color3.fromRGB(242, 236, 220), Enum.Material.Fabric)
+			part(nil, Vector3.new(0.14, 0.6, 2.4), CFrame.new(c + Vector3.new(0, 2.4, 0.3)), color, Enum.Material.Fabric)
 		end
 		base.Parent = piece
 		if u.ghost then
-			for _, part in piece:GetChildren() do
-				if part:IsA("BasePart") then
-					part.Transparency = 0.55
+			for _, q in piece:GetChildren() do
+				if q:IsA("BasePart") then
+					q.Transparency = 0.55
 				end
 			end
 		end

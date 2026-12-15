@@ -122,6 +122,23 @@ local refresh: () -> ()
 local playReport: (any, boolean?) -> ()
 local reportStart: { [number]: any } = {} -- round -> units at the start of that round
 local lastToast = ""
+local lastHighlights: { [string]: boolean } = {}
+local hoverId: string? = nil
+
+-- A little post-processing so the neon arrows glow and the board colours pop.
+do
+	local Lighting = game:GetService("Lighting")
+	if not Lighting:FindFirstChild("PactfallBloom") then
+		local bloom = Instance.new("BloomEffect")
+		bloom.Name = "PactfallBloom"
+		bloom.Intensity, bloom.Size, bloom.Threshold = 0.6, 18, 1.6
+		bloom.Parent = Lighting
+		local grade = Instance.new("ColorCorrectionEffect")
+		grade.Name = "PactfallGrade"
+		grade.Saturation, grade.Contrast, grade.Brightness = 0.12, 0.08, 0.02
+		grade.Parent = Lighting
+	end
+end
 
 local function toast(text: string?)
 	if text and text ~= lastToast then
@@ -477,19 +494,6 @@ refresh = function()
 		end, { LayoutOrder = 1 })
 	end
 
-	do
-		local c = card("How to order")
-		for i, line in {
-			"Drag a unit onto a glowing province to move or attack.",
-			"Drag onto a province your unit is attacking to support it.",
-			"Drag onto your own unit to support it holding.",
-			"Drag an army to a far coast to ferry it across your fleets.",
-			"Drop it back on itself to hold.",
-		} do
-			Ui.text(c, "• " .. line, { TextSize = 13, TextColor3 = C.muted, LayoutOrder = i })
-		end
-	end
-
 	renderFooter()
 	renderFactions()
 
@@ -523,7 +527,8 @@ refresh = function()
 	if revealing then
 		return -- playback owns the board until it ends
 	end
-	view:highlight(highlights, builder.selected)
+	lastHighlights = highlights
+	view:highlight(highlights, builder.selected or hoverId)
 	view:setOrders(builder:list())
 	view:setUnits(boardUnits(), factionColors)
 end
@@ -624,6 +629,9 @@ local function endReveal()
 	caption.Visible = false
 	cameraTarget = nil
 	refresh()
+	if state.phase == "orders" and blitz and state.round then
+		Hud.splash(hud, if state.finalRound then "FINAL ROUND" else "ROUND " .. state.round, "Talk, then give your orders")
+	end
 end
 
 playReport = function(report: any, force: boolean?)
@@ -651,6 +659,7 @@ playReport = function(report: any, force: boolean?)
 		if board then
 			view:highlight({}, nil)
 			redraw()
+			Hud.splash(hud, "ORDERS REVEALED", "Round " .. report.round)
 			hud.captionStep.Text = string.format("ROUND %d  ·  ORDERS REVEALED", report.round)
 			captionText.Text = "Every player's orders, as they were given."
 			chipLabel.Visible = false
@@ -757,8 +766,13 @@ local function clickProvince(id: string)
 		toast(pname(id) .. " (orders open during the round)")
 		return
 	end
-	if buildKind then
+	-- Build mode only handles build sites and placed builds; anything else (such as one of
+	-- your units) leaves build mode and is treated as a normal order click.
+	if buildKind and (builder.builds[id] or table.find(buildSites(), id)) then
 		if builder:toggleBuild(id, buildKind, buildSites(), myAllowance()) then
+			if countOf(builder.builds) >= myAllowance() then
+				buildKind = nil -- all builds placed: back to orders
+			end
 			sendOrders()
 		else
 			refresh()
@@ -766,14 +780,22 @@ local function clickProvince(id: string)
 		end
 		return
 	end
+	buildKind = nil
 	if disbandMode then
-		if builder:toggleDisband(id, -myAllowance()) then
-			sendOrders()
-		else
-			refresh()
-			toast(builder.message)
+		local u = state.units[id]
+		if u and u.faction == state.you then
+			if builder:toggleDisband(id, -myAllowance()) then
+				if countOf(builder.disbands) >= -myAllowance() then
+					disbandMode = false
+				end
+				sendOrders()
+			else
+				refresh()
+				toast(builder.message)
+			end
+			return
 		end
-		return
+		disbandMode = false
 	end
 	if builder.choices then
 		builder:cancel()
@@ -832,7 +854,9 @@ UserInputService.InputBegan:Connect(function(input, processed)
 		local pos = Vector2.new(input.Position.X, input.Position.Y)
 		local id = provinceUnderMouse(if input.UserInputType == Enum.UserInputType.Touch then pos else nil)
 		dragFrom, dragStart = nil, nil
-		if id and state.phase == "orders" and not buildKind and not disbandMode then
+		local isBuildClick = buildKind ~= nil and id ~= nil and (builder.builds[id] ~= nil or table.find(buildSites(), id) ~= nil)
+		if id and state.phase == "orders" and not isBuildClick and not disbandMode then
+			buildKind = nil -- dragging a unit leaves build mode
 			local u = state.units[id]
 			if u and u.faction == state.you then
 				dragFrom = id
@@ -904,6 +928,14 @@ UserInputService.InputChanged:Connect(function(input, processed)
 		cameraTarget = nil
 		focus -= Vector3.new(input.Delta.X, 0, input.Delta.Y) * zoom * 0.003
 	end
+	-- idle hover: brighten the province under the mouse
+	if not dragFrom and not revealing and input.UserInputType == Enum.UserInputType.MouseMovement then
+		local over = provinceUnderMouse(nil)
+		if over ~= hoverId then
+			hoverId = over
+			view:highlight(lastHighlights, builder.selected or hoverId)
+		end
+	end
 	-- while dragging: light up legal targets, the one under the cursor brightest, with a live arrow
 	if dragFrom and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 		local from = dragFrom :: string
@@ -941,6 +973,11 @@ local function applyState(s: any)
 		builder:reset(s.units, state.you)
 		buildKind, disbandMode = nil, false
 		retreatPicks = {}
+		if s.phase == "orders" and blitz and s.round then
+			Hud.splash(hud, if s.finalRound then "FINAL ROUND" else "ROUND " .. s.round, "Talk, then give your orders")
+		elseif s.phase == "retreats" and next(myRetreats()) then
+			Hud.splash(hud, "RETREAT", "Pick where your dislodged units go")
+		end
 		log("phase", s.phase, s.season, s.year, "you =", state.you)
 	else
 		builder.units = s.units

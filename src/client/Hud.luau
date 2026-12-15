@@ -29,6 +29,10 @@ export type Hud = {
 	overlay: Frame,
 	overlayTitle: TextLabel,
 	overlayBody: TextLabel,
+	helpButton: TextButton,
+	help: Frame,
+	splashTitle: TextLabel,
+	splashSub: TextLabel,
 }
 
 local Hud = {}
@@ -99,7 +103,7 @@ function Hud.new(parent: Instance): Hud
 	local strip = Instance.new("Frame")
 	strip.AnchorPoint = Vector2.new(0.5, 0)
 	strip.Position = UDim2.new(0.5, 0, 0, 96)
-	strip.Size = UDim2.new(1, -660, 0, 28)
+	strip.Size = UDim2.new(1, -660, 0, 32)
 	strip.BackgroundTransparency = 1
 	local stripLayout = Ui.list(strip, 6, true)
 	stripLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
@@ -247,8 +251,73 @@ function Hud.new(parent: Instance): Hud
 		overlay.Visible = false
 	end, { Size = UDim2.fromOffset(140, 34), LayoutOrder = 3 })
 
+	-- "?" help button beside the top bar, and the help card it toggles
+	local helpButton = Ui.button(gui, "?", "ghost", function() end, {
+		AnchorPoint = Vector2.new(0, 0),
+		Position = UDim2.new(0.5, 290, 0, 14),
+		Size = UDim2.fromOffset(44, 44),
+		Font = Ui.fonts.title,
+		TextSize = 20,
+	})
+	Ui.corner(helpButton, 22)
+	local help = Ui.card(gui, {
+		AnchorPoint = Vector2.new(0.5, 0),
+		Position = UDim2.new(0.5, -160, 0, 132),
+		Size = UDim2.fromOffset(440, 0),
+		BackgroundColor3 = C.bg,
+		Visible = false,
+	})
+	Ui.padding(help, 18)
+	Ui.list(help, 6)
+	Ui.heading(help, "How to play", 0)
+	for i, line in {
+		"<b>Drag</b> a unit onto a glowing province to move or attack.",
+		"Drag onto a province your unit is attacking to <b>support</b> it.",
+		"Drag onto your own unit to support it <b>holding</b>.",
+		"Drag an army to a far coast to <b>ferry</b> it across your fleets.",
+		"Drop it back on itself to <b>hold</b>. Tap an order in the panel to cancel it.",
+		"Own more strongholds than units? Place <b>builds</b> from the panel.",
+		"Press <b>Ready</b> when you're done. Your <b>War/Peace</b> switch is secret.",
+		"Pan: WASD or right-drag. Zoom: mouse wheel. Esc cancels.",
+	} do
+		Ui.text(help, line, { TextSize = 15, LayoutOrder = i })
+	end
+	helpButton.Activated:Connect(function()
+		help.Visible = not help.Visible
+	end)
+
+	-- Big centred splash ("ROUND 4", "ORDERS REVEALED")
+	local splashTitle = Ui.text(gui, "", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, -160, 0.4, 0),
+		Size = UDim2.fromOffset(700, 80),
+		AutomaticSize = Enum.AutomaticSize.None,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Font = Ui.fonts.title,
+		TextSize = 64,
+		TextColor3 = C.brass,
+		TextStrokeColor3 = C.bg,
+		TextTransparency = 1,
+		TextStrokeTransparency = 1,
+	})
+	local splashSub = Ui.text(gui, "", {
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, -160, 0.4, 56),
+		Size = UDim2.fromOffset(700, 30),
+		AutomaticSize = Enum.AutomaticSize.None,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		Font = Ui.fonts.medium,
+		TextSize = 22,
+		TextColor3 = C.text,
+		TextTransparency = 1,
+	})
+
 	gui.Parent = parent
 	return {
+		helpButton = helpButton,
+		help = help,
+		splashTitle = splashTitle,
+		splashSub = splashSub,
 		gui = gui,
 		roundText = roundText,
 		phaseText = phaseText,
@@ -311,6 +380,23 @@ function Hud.toast(self: Hud, text: string?)
 	end)
 end
 
+-- Big centred title that swells in, holds and fades.
+function Hud.splash(self: Hud, title: string, sub: string?)
+	local t, st = self.splashTitle, self.splashSub
+	t.Text, st.Text = title, sub or ""
+	t.TextSize = 40
+	local inInfo = TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out)
+	TweenService:Create(t, inInfo, { TextSize = 64, TextTransparency = 0, TextStrokeTransparency = 0.3 }):Play()
+	TweenService:Create(st, inInfo, { TextTransparency = 0 }):Play()
+	task.delay(1.6, function()
+		if t.Text == title then
+			local out = TweenInfo.new(0.5)
+			TweenService:Create(t, out, { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
+			TweenService:Create(st, out, { TextTransparency = 1 }):Play()
+		end
+	end)
+end
+
 -- Top bar: round, phase and clock (red in the last 30 seconds).
 function Hud.setTop(self: Hud, round: string, phase: string, secondsLeft: number?, final: boolean)
 	self.roundText.Text = round
@@ -330,7 +416,26 @@ function Hud.setFactions(self: Hud, rows: { { name: string, color: Color3, count
 	Hud.clear(self.strip)
 	for i, r in rows do
 		local label = (if r.winner then "♛ " else "") .. r.name .. "  <b>" .. r.count .. "</b>" .. (if r.you then "  <font color=\"#E2B85C\">you</font>" else "")
-		local chip = Ui.chip(self.strip, label, r.color, { LayoutOrder = i })
+		-- chip plus a thin bar under it: strongholds as a share of the leader's
+		local holder = Instance.new("Frame")
+		holder.BackgroundTransparency = 1
+		holder.Size = UDim2.fromOffset(0, 32)
+		holder.AutomaticSize = Enum.AutomaticSize.X
+		holder.LayoutOrder = i
+		holder.Parent = self.strip
+		local chip = Ui.chip(holder, label, r.color)
+		local best = 1
+		for _, o in rows do
+			best = math.max(best, o.count)
+		end
+		local bar = Instance.new("Frame")
+		bar.AnchorPoint = Vector2.new(0, 1)
+		bar.Position = UDim2.new(0, 10, 1, 0)
+		bar.Size = UDim2.new(r.count / best, -20, 0, 3)
+		bar.BackgroundColor3 = r.color
+		bar.BorderSizePixel = 0
+		Ui.corner(bar, 2)
+		bar.Parent = holder
 		if r.out then
 			chip.BackgroundTransparency = 0.6
 			local l = chip:FindFirstChild("Label") :: TextLabel?
