@@ -1,7 +1,8 @@
 --!strict
 -- The player's side of the war room (only when the Workspace attribute WarRoom is true):
---   * the map table: a rim prompt opens the order screen by setting the BoardOpen attribute,
---     which BoardController watches; walking is paused until "Leave table" (or Q)
+--   * the conference table: a live miniature of the board sits on it; a prompt zooms the camera
+--     onto the miniature and sets BoardOpen, which BoardController watches to show the full
+--     board; walking is paused until "Leave table" (or Q), which zooms back out
 --   * the room card: who's in your room, who moderates it, kick and admit buttons
 --   * notices from the server (refused at a door, kicked, knocks), wall clocks and the bell
 --   * chat target: the chat bar always types into the channel for the space you stand in
@@ -10,9 +11,9 @@
 local Players = game:GetService("Players")
 local ProximityPromptService = game:GetService("ProximityPromptService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
 local SoundService = game:GetService("SoundService")
 local TextChatService = game:GetService("TextChatService")
+local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 if workspace:GetAttribute("WarRoom") ~= true then
@@ -21,6 +22,7 @@ end
 
 local Ui = require(script.Parent:WaitForChild("Ui"))
 local Registry = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Maps"):WaitForChild("Registry"))
+local Layout = require(ReplicatedStorage.Shared:WaitForChild("WarRoom"):WaitForChild("Layout"))
 
 local player = Players.LocalPlayer
 local camera = workspace.CurrentCamera
@@ -148,24 +150,114 @@ local leaveButton = Ui.button(gui, "Leave table  (Q)", "primary", function() end
 	Visible = false,
 })
 
-local function setBoard(open: boolean)
-	if (player:GetAttribute("BoardOpen") == true) == open then
+-- The miniature: a scaled-down copy of the live board (workspace.PactfallBoard, drawn by
+-- BoardView at the origin) set on the conference table. Rebuilt after each state change.
+local mapTable = root:WaitForChild("MapTable")
+local miniature: Model? = nil
+local function rebuildMiniature()
+	local board = workspace:FindFirstChild("PactfallBoard")
+	if board == nil or not board:IsA("Model") then
 		return
 	end
-	player:SetAttribute("BoardOpen", open)
-	leaveButton.Visible = open
-	local c = getControls()
-	if c then
-		if open then
-			c:Disable()
-		else
-			c:Enable()
+	local clone = board:Clone()
+	for _, d in clone:GetDescendants() do
+		if d:IsA("LayerCollector") or d:IsA("Light") or d:IsA("ParticleEmitter") or d:IsA("Beam") or d:IsA("Trail") then
+			d:Destroy()
+		elseif d:IsA("BasePart") then
+			d.Anchored = true
+			d.CanCollide = false
+			d.CanQuery = false
+			d.CanTouch = false
+			d.CastShadow = false
 		end
 	end
+	clone.Name = "PactfallMiniature"
+	clone:ScaleTo(Layout.MINIATURE_SCALE)
+	local cf, size = clone:GetBoundingBox()
+	local target = Vector3.new(Layout.ORIGIN.x, Layout.TABLE_TOP_Y + 0.08 + size.Y / 2, Layout.ORIGIN.z)
+	clone:PivotTo(clone:GetPivot() + (target - cf.Position))
+	clone.Parent = mapTable
+	if miniature then
+		miniature:Destroy()
+	end
+	miniature = clone
+end
+local miniPending = false
+local function queueMiniature(delaySeconds: number?)
+	if miniPending then
+		return
+	end
+	miniPending = true
+	task.delay(delaySeconds or 1.5, function()
+		miniPending = false
+		-- don't rebuild while the board view is open; it's rebuilt on the way out
+		if player:GetAttribute("BoardOpen") ~= true then
+			rebuildMiniature()
+		end
+	end)
+end
+local stateChanged = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("StateChanged") :: RemoteEvent
+stateChanged.OnClientEvent:Connect(function()
+	queueMiniature(1.5)
+end)
+task.spawn(function()
+	workspace:WaitForChild("PactfallBoard")
+	queueMiniature(1)
+end)
+
+-- Zooming in and out. While the camera is ours (CameraHeld), BoardController leaves it alone;
+-- once BoardOpen is set it frames the whole board, which matches the miniature we zoomed onto.
+local zooming = false
+local function miniatureView(): CFrame
+	local c = Vector3.new(Layout.ORIGIN.x, Layout.TABLE_TOP_Y, Layout.ORIGIN.z)
+	local h = 300 * Layout.MINIATURE_SCALE * 0.75
+	return CFrame.lookAt(c + Vector3.new(0, h, h * 0.45), c)
+end
+
+local function tweenCamera(to: CFrame, seconds: number)
+	local t = TweenService:Create(camera, TweenInfo.new(seconds, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), { CFrame = to })
+	t:Play()
+	t.Completed:Wait()
+end
+
+local function setBoard(open: boolean)
+	if zooming or (player:GetAttribute("BoardOpen") == true) == open then
+		return
+	end
+	zooming = true
+	local c = getControls()
 	-- prompts would float over the board view
 	pcall(function()
 		ProximityPromptService.Enabled = not open
 	end)
+	player:SetAttribute("CameraHeld", true)
+	camera.CameraType = Enum.CameraType.Scriptable
+	if open then
+		if c then
+			c:Disable()
+		end
+		tweenCamera(miniatureView(), 0.7)
+		player:SetAttribute("BoardOpen", true)
+		player:SetAttribute("CameraHeld", false)
+		leaveButton.Visible = true
+	else
+		leaveButton.Visible = false
+		player:SetAttribute("BoardOpen", false)
+		rebuildMiniature()
+		camera.CFrame = miniatureView()
+		local character = player.Character
+		local rp = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if rp then
+			local behind = rp.CFrame * CFrame.new(0, 5, 13)
+			tweenCamera(CFrame.lookAt(behind.Position, rp.Position + Vector3.new(0, 2, 0)), 0.6)
+		end
+		camera.CameraType = Enum.CameraType.Custom
+		player:SetAttribute("CameraHeld", false)
+		if c then
+			c:Enable()
+		end
+	end
+	zooming = false
 end
 leaveButton.Activated:Connect(function()
 	setBoard(false)
@@ -173,45 +265,26 @@ end)
 
 ProximityPromptService.PromptTriggered:Connect(function(prompt: ProximityPrompt, who: Player)
 	if who == player and prompt:GetAttribute("MapTable") == true then
-		setBoard(true)
+		task.spawn(setBoard, true)
 	end
 end)
 
 UserInputService.InputBegan:Connect(function(input, processed)
 	if not processed and input.KeyCode == Enum.KeyCode.Q and player:GetAttribute("BoardOpen") == true then
-		setBoard(false)
+		task.spawn(setBoard, false)
 	end
 end)
 
 -- If the server moves us away from the table (a kick, a respawn), close the board.
 player:GetAttributeChangedSignal("AtTable"):Connect(function()
 	if player:GetAttribute("AtTable") ~= true and player:GetAttribute("BoardOpen") == true then
-		setBoard(false)
+		task.spawn(setBoard, false)
 	end
 end)
 player.CharacterAdded:Connect(function()
 	controls = nil
 	if player:GetAttribute("BoardOpen") == true then
-		player:SetAttribute("BoardOpen", false)
-		setBoard(false)
-	end
-end)
-
--- Ceiling and lamps vanish while the board camera looks down through them -------------------------------
-local hideParts: { BasePart } = {}
-for _, d in root:GetDescendants() do
-	if d:IsA("BasePart") and d:GetAttribute("HideOnBoard") == true then
-		table.insert(hideParts, d)
-	end
-end
-local hidden = false
-RunService.RenderStepped:Connect(function()
-	local want = camera.CameraType == Enum.CameraType.Scriptable
-	if want ~= hidden then
-		hidden = want
-		for _, p in hideParts do
-			p.LocalTransparencyModifier = if want then 1 else 0
-		end
+		task.spawn(setBoard, false)
 	end
 end)
 
@@ -303,7 +376,7 @@ local function renderRoom()
 		Ui.text(roomCard, "Everyone in the hall can hear and read you. Step into a meeting room to talk in private.",
 			{ TextSize = 14, TextColor3 = Ui.colors.muted, LayoutOrder = 2 })
 		if player:GetAttribute("AtTable") == true and player:GetAttribute("BoardOpen") ~= true then
-			Ui.text(roomCard, "<b>At the map table.</b> Use the prompt on the rim to open your orders.", { TextSize = 14, LayoutOrder = 3 })
+			Ui.text(roomCard, "<b>At the conference table.</b> Press the prompt to use the map and give orders.", { TextSize = 14, LayoutOrder = 3 })
 		end
 		return
 	end

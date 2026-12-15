@@ -13,7 +13,7 @@
 --     .SessionLamp                             lit while the door is shut
 --   any TextLabel with attribute Clock = true  the client writes the round timer into it
 --   any ProximityPrompt with attribute MapTable = true opens the order screen (client)
---   any BasePart with attribute HideOnBoard = true is hidden while the board camera is in use
+--   Workspace.WarRoom.MapTable.Top (attribute MiniatureTop) the client puts the miniature here
 
 local Layout = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("WarRoom"):WaitForChild("Layout"))
 
@@ -45,11 +45,6 @@ end
 local function box(parent: Instance, name: string, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, color: Color3, material: Enum.Material?): Part
 	local size = Vector3.new(math.abs(x1 - x0), math.abs(y1 - y0), math.abs(z1 - z0))
 	return part(parent, name, size, CFrame.new((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), color, material)
-end
-
-local function hideOnBoard(p: BasePart)
-	p:SetAttribute("HideOnBoard", true)
-	p.CastShadow = false
 end
 
 -- A SurfaceGui with a single centred label, for clocks and signs.
@@ -86,6 +81,8 @@ local function faceToward(dx: number, dz: number): Enum.NormalId
 	return Enum.NormalId.Front
 end
 
+local OX, OZ = Layout.ORIGIN.x, Layout.ORIGIN.z
+
 local function buildHall(root: Instance)
 	local hall = Instance.new("Folder")
 	hall.Name = "Hall"
@@ -95,136 +92,134 @@ local function buildHall(root: Instance)
 	local half = Layout.DOOR_WIDTH / 2
 	local dh = Layout.DOOR_HEIGHT
 
-	-- floor: dark stone in the hall, a lighter ring around the table
-	box(hall, "Floor", -hx - w, FLOOR - 1, -hz - w, hx + w, FLOOR, hz + w, Color3.fromRGB(40, 42, 48), Enum.Material.Slate)
-	box(hall, "TableRing", -Layout.TABLE_HALF.x - 14, FLOOR, -Layout.TABLE_HALF.z - 14, Layout.TABLE_HALF.x + 14, FLOOR + 0.05,
-		Layout.TABLE_HALF.z + 14, Color3.fromRGB(70, 66, 58), Enum.Material.Marble)
+	-- floor: dark stone, with a carpet under the table
+	box(hall, "Floor", OX - hx - w, FLOOR - 1, OZ - hz - w, OX + hx + w, FLOOR, OZ + hz + w, Color3.fromRGB(40, 42, 48), Enum.Material.Slate)
+	box(hall, "TableCarpet", OX - Layout.TABLE_HALF.x - 8, FLOOR, OZ - Layout.TABLE_HALF.z - 8, OX + Layout.TABLE_HALF.x + 8, FLOOR + 0.05,
+		OZ + Layout.TABLE_HALF.z + 8, CARPET, Enum.Material.Fabric)
 
 	-- each wall in three pieces around its doorway (all four rooms sit mid-wall)
+	-- along: the axis the wall runs along; at: its position on the other axis
 	local function wall(name: string, alongX: boolean, at: number)
 		local len = if alongX then hx + w else hz + w
-		local function seg(a0: number, a1: number, y0: number, y1: number, suffix: string)
+		local c = if alongX then OX else OZ
+		local function seg(a0: number, a1: number, y0: number, y1: number, suffix: string, color: Color3?, thick: number?)
+			local t = (thick or w) / 2
 			if alongX then
-				box(hall, name .. suffix, a0, y0, at - w / 2, a1, y1, at + w / 2, WALL_COLOR, Enum.Material.Concrete)
+				box(hall, name .. suffix, c + a0, y0, at - t, c + a1, y1, at + t, color or WALL_COLOR, Enum.Material.Concrete)
 			else
-				box(hall, name .. suffix, at - w / 2, y0, a0, at + w / 2, y1, a1, WALL_COLOR, Enum.Material.Concrete)
+				box(hall, name .. suffix, at - t, y0, c + a0, at + t, y1, c + a1, color or WALL_COLOR, Enum.Material.Concrete)
 			end
 		end
 		seg(-len, -half, FLOOR, top, "A")
 		seg(half, len, FLOOR, top, "B")
 		seg(-half, half, FLOOR + dh, top, "Lintel")
 		-- a dark skirting band, broken at the doorway
-		for _, span in { { -len, -half }, { half, len } } do
-			if alongX then
-				box(hall, name .. "Skirt", span[1], FLOOR, at - w / 2 - 0.2, span[2], FLOOR + 1.2, at + w / 2 + 0.2, TRIM_COLOR)
-			else
-				box(hall, name .. "Skirt", at - w / 2 - 0.2, FLOOR, span[1], at + w / 2 + 0.2, FLOOR + 1.2, span[2], TRIM_COLOR)
-			end
-		end
+		seg(-len, -half, FLOOR, FLOOR + 1.2, "SkirtA", TRIM_COLOR, w + 0.4)
+		seg(half, len, FLOOR, FLOOR + 1.2, "SkirtB", TRIM_COLOR, w + 0.4)
 	end
-	wall("NorthWall", true, -hz - w / 2)
-	wall("SouthWall", true, hz + w / 2)
-	wall("WestWall", false, -hx - w / 2)
-	wall("EastWall", false, hx + w / 2)
+	wall("NorthWall", true, OZ - hz - w / 2)
+	wall("SouthWall", true, OZ + hz + w / 2)
+	wall("WestWall", false, OX - hx - w / 2)
+	wall("EastWall", false, OX + hx + w / 2)
 
-	-- ceiling, hidden while the board camera looks down through it
-	local ceiling = box(hall, "Ceiling", -hx - w, top, -hz - w, hx + w, top + 1.5, hz + w, Color3.fromRGB(26, 27, 31), Enum.Material.Concrete)
-	hideOnBoard(ceiling)
+	box(hall, "Ceiling", OX - hx - w, top, OZ - hz - w, OX + hx + w, top + 1.5, OZ + hz + w, Color3.fromRGB(26, 27, 31), Enum.Material.Concrete)
 
-	-- the big lamp frame over the table edge, a nod to the films' ring light
-	local lampY = FLOOR + 24
-	local lx, lz = Layout.TABLE_HALF.x - 6, Layout.TABLE_HALF.z - 6
+	-- a big ring light hung over the table, a nod to the films' war room
+	local ringY = FLOOR + 13
+	local radius = Layout.TABLE_HALF.x + 2
+	local segments = 24
 	local lamps = Instance.new("Folder")
-	lamps.Name = "LampFrame"
+	lamps.Name = "RingLight"
 	lamps.Parent = hall
-	local function lampBar(x0: number, z0: number, x1: number, z1: number)
-		local b = box(lamps, "Lamp", x0 - 1, lampY, z0 - 1, x1 + 1, lampY + 1, z1 + 1, Color3.fromRGB(255, 236, 190), Enum.Material.Neon)
-		b.CanCollide = false
-		hideOnBoard(b)
-		local len = math.max(math.abs(x1 - x0), math.abs(z1 - z0))
-		for i = 0, math.floor(len / 60) do
-			local t = if len > 0 then i * 60 / len else 0
-			local a = Instance.new("Attachment")
-			a.Position = b.CFrame:PointToObjectSpace(Vector3.new(x0 + (x1 - x0) * t, lampY - 0.5, z0 + (z1 - z0) * t))
-			a.Parent = b
+	for i = 0, segments - 1 do
+		local a0 = i / segments * math.pi * 2
+		local a1 = (i + 1) / segments * math.pi * 2
+		local p0 = Vector3.new(OX + math.cos(a0) * radius, ringY, OZ + math.sin(a0) * radius)
+		local p1 = Vector3.new(OX + math.cos(a1) * radius, ringY, OZ + math.sin(a1) * radius)
+		local len = (p1 - p0).Magnitude
+		local seg = part(lamps, "Ring", Vector3.new(0.8, 0.6, len + 0.3), CFrame.lookAt((p0 + p1) / 2, p1), Color3.fromRGB(255, 236, 190), Enum.Material.Neon)
+		seg.CanCollide = false
+		seg.CastShadow = false
+		if i % 4 == 0 then
 			local light = Instance.new("SpotLight")
 			light.Face = Enum.NormalId.Bottom
-			light.Angle = 120
-			light.Range = 40
-			light.Brightness = 2.5
+			light.Angle = 110
+			light.Range = 24
+			light.Brightness = 2
 			light.Color = Color3.fromRGB(255, 232, 190)
-			light.Parent = a
+			light.Parent = seg
 		end
 	end
-	lampBar(-lx, -lz, lx, -lz)
-	lampBar(-lx, lz, lx, lz)
-	lampBar(-lx, -lz, -lx, lz)
-	lampBar(lx, -lz, lx, lz)
-	-- wall sconces so the walkway isn't dark
+	-- the ring hangs from four thin cables
+	for i = 0, 3 do
+		local a = i / 4 * math.pi * 2 + math.pi / 4
+		local x, z = OX + math.cos(a) * radius, OZ + math.sin(a) * radius
+		local cable = box(lamps, "Cable", x - 0.1, ringY, z - 0.1, x + 0.1, top, z + 0.1, TRIM_COLOR, Enum.Material.Metal)
+		cable.CanCollide = false
+	end
+	-- wall sconces either side of each door
 	for _, r in Layout.rooms do
 		for _, side in { -1, 1 } do
 			local tx, tz = -r.out.z, r.out.x -- along the wall
-			local px = r.door.x + r.out.x * (w / 2 + 0.6) + tx * side * 40
-			local pz = r.door.z + r.out.z * (w / 2 + 0.6) + tz * side * 40
-			local s = part(hall, "Sconce", Vector3.new(1.5, 2.5, 1.5), CFrame.new(px, FLOOR + 14, pz), Color3.fromRGB(255, 214, 150), Enum.Material.Neon)
+			local px = r.door.x + r.out.x * (w / 2 + 0.6) + tx * side * 14
+			local pz = r.door.z + r.out.z * (w / 2 + 0.6) + tz * side * 14
+			local s = part(hall, "Sconce", Vector3.new(1.2, 2, 1.2), CFrame.new(px, FLOOR + 11, pz), Color3.fromRGB(255, 214, 150), Enum.Material.Neon)
 			s.CanCollide = false
 			local light = Instance.new("PointLight")
-			light.Range = 36
-			light.Brightness = 1.4
+			light.Range = 20
+			light.Brightness = 1.2
 			light.Color = Color3.fromRGB(255, 220, 170)
 			light.Parent = s
 		end
 	end
 end
 
+-- A conference table. The client sets a live miniature of the board on its top ("Top"), and
+-- prompts round it zoom into the full board.
 local function buildTable(root: Instance)
 	local t = Instance.new("Folder")
 	t.Name = "MapTable"
 	t.Parent = root
 	local hx, hz = Layout.TABLE_HALF.x, Layout.TABLE_HALF.z
 	local topY = Layout.TABLE_TOP_Y
-	-- the plinth, set in a little at the bottom so it reads as a table
-	box(t, "Top", -hx, topY - 1, -hz, hx, topY, hz, Color3.fromRGB(30, 46, 66), Enum.Material.SmoothPlastic)
-	box(t, "Body", -hx + 2, FLOOR, -hz + 2, hx - 2, topY - 1, hz - 2, WOOD, Enum.Material.Wood)
-	-- a raised wooden rim with a brass edge
-	local rim, rimTop = 3, topY + 1.1
-	box(t, "RimN", -hx - rim, topY - 1, -hz - rim, hx + rim, rimTop, -hz, WOOD, Enum.Material.Wood)
-	box(t, "RimS", -hx - rim, topY - 1, hz, hx + rim, rimTop, hz + rim, WOOD, Enum.Material.Wood)
-	box(t, "RimW", -hx - rim, topY - 1, -hz, -hx, rimTop, hz, WOOD, Enum.Material.Wood)
-	box(t, "RimE", hx, topY - 1, -hz, hx + rim, rimTop, hz, WOOD, Enum.Material.Wood)
-	for _, name in { "RimN", "RimS", "RimW", "RimE" } do
-		local r = t:FindFirstChild(name) :: BasePart
-		local edge = r:Clone()
-		edge.Name = name .. "Brass"
-		edge.Size = Vector3.new(r.Size.X, 0.2, r.Size.Z)
-		edge.CFrame = r.CFrame + Vector3.new(0, r.Size.Y / 2 + 0.1, 0)
-		edge.Color = Color3.fromRGB(176, 140, 70)
-		edge.Material = Enum.Material.Metal
-		edge.Parent = t
-	end
-	-- an invisible fence so nobody climbs onto the board
-	local fence = box(t, "Fence", -hx - rim, rimTop, -hz - rim, hx + rim, rimTop + 10, hz + rim, Color3.new(), Enum.Material.SmoothPlastic)
-	fence.Transparency = 1
-	fence.CanQuery = false
-	fence.CanTouch = false
-	fence.CastShadow = false
-
-	-- "Open orders" prompts all round the rim
-	for i, c in Layout.tableConsoles(36) do
+	local top = box(t, "Top", OX - hx, topY - 0.6, OZ - hz, OX + hx, topY, OZ + hz, WOOD, Enum.Material.Wood)
+	top:SetAttribute("MiniatureTop", true)
+	-- a dark inlay where the miniature sits
+	local inlay = Layout.MINIATURE_SCALE * 160
+	box(t, "Inlay", OX - inlay, topY, OZ - inlay, OX + inlay, topY + 0.05, OZ + inlay, Color3.fromRGB(24, 38, 56), Enum.Material.SmoothPlastic)
+	-- brass edging
+	box(t, "EdgeN", OX - hx - 0.3, topY - 0.6, OZ - hz - 0.3, OX + hx + 0.3, topY + 0.1, OZ - hz, Color3.fromRGB(176, 140, 70), Enum.Material.Metal)
+	box(t, "EdgeS", OX - hx - 0.3, topY - 0.6, OZ + hz, OX + hx + 0.3, topY + 0.1, OZ + hz + 0.3, Color3.fromRGB(176, 140, 70), Enum.Material.Metal)
+	box(t, "EdgeW", OX - hx - 0.3, topY - 0.6, OZ - hz, OX - hx, topY + 0.1, OZ + hz, Color3.fromRGB(176, 140, 70), Enum.Material.Metal)
+	box(t, "EdgeE", OX + hx, topY - 0.6, OZ - hz, OX + hx + 0.3, topY + 0.1, OZ + hz, Color3.fromRGB(176, 140, 70), Enum.Material.Metal)
+	-- a solid base set in from the edge, so legs can tuck under
+	box(t, "Base", OX - hx + 4, FLOOR, OZ - hz + 4, OX + hx - 4, topY - 0.6, OZ + hz - 4, Color3.fromRGB(60, 40, 26), Enum.Material.Wood)
+	-- chairs round the table, facing it
+	local chairs = Instance.new("Folder")
+	chairs.Name = "Chairs"
+	chairs.Parent = t
+	for _, c in Layout.tableConsoles() do
+		local dx = if math.abs(c.x - OX) >= hx - 0.01 then math.sign(c.x - OX) else 0
+		local dz = if dx == 0 then math.sign(c.z - OZ) else 0
+		local at = Vector3.new(c.x + dx * 3, FLOOR, c.z + dz * 3)
+		local look = CFrame.lookAt(at, at - Vector3.new(dx, 0, dz))
+		local seat = part(chairs, "Chair", Vector3.new(2.6, 0.5, 2.6), look * CFrame.new(0, 2, 0), Color3.fromRGB(40, 30, 26), Enum.Material.Leather)
+		local back = part(chairs, "ChairBack", Vector3.new(2.6, 3, 0.4), look * CFrame.new(0, 3.7, 1.2), Color3.fromRGB(40, 30, 26), Enum.Material.Leather)
+		local leg = part(chairs, "ChairLeg", Vector3.new(0.4, 2, 0.4), look * CFrame.new(0, 1, 0), TRIM_COLOR, Enum.Material.Metal)
+		-- decorative: walk through them
+		seat.CanCollide, back.CanCollide, leg.CanCollide = false, false, false
+		-- the prompt that zooms into the board
 		local a = Instance.new("Attachment")
-		a.Name = "Console" .. i
-		local dx = if math.abs(c.x) >= hx then math.sign(c.x) else 0
-		local dz = if math.abs(c.z) >= hz then math.sign(c.z) else 0
-		local holder = t:FindFirstChild("RimN") :: BasePart
-		a.Position = holder.CFrame:PointToObjectSpace(Vector3.new(c.x + dx * (rim + 0.5), rimTop, c.z + dz * (rim + 0.5)))
-		a.Parent = holder
+		a.Name = "Console"
+		a.Position = top.CFrame:PointToObjectSpace(Vector3.new(c.x + dx * 1, topY + 1, c.z + dz * 1))
+		a.Parent = top
 		local p = Instance.new("ProximityPrompt")
 		p.Name = "OrdersPrompt"
-		p.ActionText = "Open orders"
-		p.ObjectText = "Map table"
+		p.ActionText = "Use the map"
+		p.ObjectText = "Conference table"
 		p.KeyboardKeyCode = Enum.KeyCode.E
 		p.HoldDuration = 0
-		p.MaxActivationDistance = 12
+		p.MaxActivationDistance = 8
 		p.RequiresLineOfSight = false
 		p:SetAttribute("MapTable", true)
 		p.Parent = a

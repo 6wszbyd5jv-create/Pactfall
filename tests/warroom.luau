@@ -249,6 +249,8 @@ test("rejoining doesn't clear a kick block", function()
 	eq(Rooms.observe(s, B, "R1", 5, true).reason, "blocked")
 end)
 
+local OX, OZ = Layout.ORIGIN.x, Layout.ORIGIN.z
+
 -- Layout --------------------------------------------------------------------------------
 test("each room's inside point is in that room and its outside point is in the hall", function()
 	for _, r in Layout.rooms do
@@ -256,7 +258,7 @@ test("each room's inside point is in that room and its outside point is in the h
 		assert(inside and inside.id == r.id, r.id .. " inside")
 		eq(Layout.roomAt(r.outside.x, Layout.FLOOR_Y + 3, r.outside.z), nil, r.id .. " outside")
 		eq(Layout.roomAt(r.door.x, Layout.FLOOR_Y + 3, r.door.z), nil, r.id .. " doorway is not inside")
-		assert(math.abs(r.outside.x) < Layout.HALL_HALF.x and math.abs(r.outside.z) < Layout.HALL_HALF.z, r.id .. " outside is in the hall")
+		assert(math.abs(r.outside.x - OX) < Layout.HALL_HALF.x and math.abs(r.outside.z - OZ) < Layout.HALL_HALF.z, r.id .. " outside is in the hall")
 		local lever = Layout.roomAt(r.lever.x, Layout.FLOOR_Y + 3, r.lever.z)
 		assert(lever and lever.id == r.id, r.id .. " lever inside")
 		eq(Layout.roomAt(r.knock.x, Layout.FLOOR_Y + 3, r.knock.z), nil, r.id .. " knock outside")
@@ -265,8 +267,8 @@ end)
 
 test("rooms don't overlap the hall or each other", function()
 	for _, r in Layout.rooms do
-		local inHallX = r.maxX <= Layout.HALL_HALF.x + Layout.WALL and r.minX >= -Layout.HALL_HALF.x - Layout.WALL
-		local inHallZ = r.maxZ <= Layout.HALL_HALF.z + Layout.WALL and r.minZ >= -Layout.HALL_HALF.z - Layout.WALL
+		local inHallX = r.maxX <= OX + Layout.HALL_HALF.x + Layout.WALL and r.minX >= OX - Layout.HALL_HALF.x - Layout.WALL
+		local inHallZ = r.maxZ <= OZ + Layout.HALL_HALF.z + Layout.WALL and r.minZ >= OZ - Layout.HALL_HALF.z - Layout.WALL
 		assert(not (inHallX and inHallZ), r.id .. " is outside the hall")
 		for _, q in Layout.rooms do
 			if q ~= r then
@@ -283,23 +285,32 @@ test("every room is within 5 seconds' walk of the table", function()
 	end
 end)
 
-test("the table covers the board", function()
-	-- BoardView draws the Europe 1900 geometry within about 147 x 144 studs of the origin
-	assert(Layout.TABLE_HALF.x >= 147 and Layout.TABLE_HALF.z >= 144)
-	assert(Layout.TABLE_HALF.x < Layout.HALL_HALF.x - 20 and Layout.TABLE_HALF.z < Layout.HALL_HALF.z - 20)
+test("the hall is far enough from the board that the board camera never sees it", function()
+	-- BoardView draws the board within about 150 studs of the origin; the camera zooms out to 400
+	local reach = math.max(Layout.HALL_HALF.x, Layout.HALL_HALF.z) + Layout.ROOM_DEPTH + 2 * Layout.WALL
+	assert(math.sqrt(OX * OX + OZ * OZ) - reach > 900, "hall too close to the board")
+end)
+
+test("the miniature fits on the table", function()
+	local board = 300 * Layout.MINIATURE_SCALE
+	assert(board <= 2 * Layout.TABLE_HALF.z, "miniature " .. board .. " studs")
+	assert(Layout.TABLE_HALF.x <= 20, "a conference table, not a map-sized one")
 end)
 
 test("at-table zone", function()
-	assert(Layout.atTable(Layout.TABLE_HALF.x + 4, Layout.FLOOR_Y + 3, 0))
-	assert(not Layout.atTable(Layout.TABLE_HALF.x + 20, Layout.FLOOR_Y + 3, 0))
-	eq(Layout.roomAt(0, Layout.FLOOR_Y + 3, 0), nil)
-	assert(#Layout.tableConsoles(36) >= 20)
+	assert(Layout.atTable(OX + Layout.TABLE_HALF.x + 4, Layout.FLOOR_Y + 3, OZ))
+	assert(not Layout.atTable(OX + Layout.TABLE_HALF.x + 20, Layout.FLOOR_Y + 3, OZ))
+	assert(not Layout.atTable(0, Layout.FLOOR_Y + 3, 0))
+	eq(Layout.roomAt(OX, Layout.FLOOR_Y + 3, OZ), nil)
+	for _, c in Layout.tableConsoles() do
+		assert(Layout.atTable(c.x, Layout.FLOOR_Y + 3, c.z))
+	end
 end)
 
 test("spawn is in the hall, off the table, outside every room", function()
 	local x, z = Layout.SPAWN.x, Layout.SPAWN.z
-	assert(math.abs(x) < Layout.HALL_HALF.x and math.abs(z) < Layout.HALL_HALF.z)
-	assert(math.abs(x) > Layout.TABLE_HALF.x or math.abs(z) > Layout.TABLE_HALF.z)
+	assert(math.abs(x - OX) < Layout.HALL_HALF.x and math.abs(z - OZ) < Layout.HALL_HALF.z)
+	assert(not Layout.atTable(x, Layout.FLOOR_Y + 3, z))
 	eq(Layout.roomAt(x, Layout.FLOOR_Y + 3, z), nil)
 end)
 

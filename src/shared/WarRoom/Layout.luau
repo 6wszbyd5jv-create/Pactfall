@@ -3,35 +3,40 @@
 -- builder, the server's room checks and the tests all agree. No requires and no Roblox types
 -- (functions take plain x, y, z numbers), so it also runs in the luau CLI.
 --
--- The board is drawn by the client at the world origin (BoardView), about 300 studs across with
--- its top near y = 1.5. The hall is built around it: the board lies on a big map table, the hall
--- floor is a table-height below, and four sealed meeting rooms open off the middle of each wall.
+-- The board is drawn by the client at the world origin (BoardView), about 300 studs across.
+-- The hall is a normal-sized council room far away from it (centred on ORIGIN), with a
+-- conference table in the middle. A live miniature of the board sits on the table; using the
+-- table zooms the camera onto the miniature and then cuts to the full board at the origin.
+-- Four sealed meeting rooms open off the middle of each wall.
 --
 --            north (-z)
 --          +---[R1]---+
---          |  +----+  |
---   west [R4] | map| [R2] east (+x)
---          |  +----+  |
+--          |   +--+   |
+--   west [R4]  |  |  [R2] east (+x)
+--          |   +--+   |
 --          +---[R3]---+
 --            south (+z)
 
 local Layout = {}
 
-Layout.FLOOR_Y = -3.5 -- top of the hall floor
-Layout.TABLE_TOP_Y = -0.5 -- the board's sea tiles sit on this
-Layout.TABLE_HALF = { x = 156, z = 153 } -- the table's top, a little larger than the board
-Layout.TABLE_REACH = 9 -- how far from the table edge a player counts as "at the table"
-Layout.HALL_HALF = { x = 196, z = 193 } -- inside faces of the hall walls
-Layout.HALL_HEIGHT = 34
+Layout.ORIGIN = { x = 1500, z = 0 } -- hall centre, far from the board at the world origin
+Layout.FLOOR_Y = 0 -- top of the hall floor
+Layout.TABLE_TOP_Y = 3.4
+Layout.TABLE_HALF = { x = 15, z = 13 } -- the conference table's top
+Layout.MINIATURE_SCALE = 0.075 -- board (~300 studs) to the table (~22 studs)
+Layout.TABLE_REACH = 6 -- how far from the table edge a player counts as "at the table"
+Layout.HALL_HALF = { x = 46, z = 40 } -- inside faces of the hall walls
+Layout.HALL_HEIGHT = 18
 Layout.WALL = 2 -- wall thickness
 
-Layout.ROOM_DEPTH = 28 -- from the hall wall outwards
-Layout.ROOM_WIDTH = 28 -- along the hall wall
+Layout.ROOM_DEPTH = 22 -- from the hall wall outwards
+Layout.ROOM_WIDTH = 22 -- along the hall wall
 Layout.ROOM_HEIGHT = 12
 Layout.DOOR_WIDTH = 7
 Layout.DOOR_HEIGHT = 10
 
-Layout.SPAWN = { x = -172, z = 168 } -- a corner of the hall, off the table
+local OX, OZ = Layout.ORIGIN.x, Layout.ORIGIN.z
+Layout.SPAWN = { x = OX - 36, z = OZ + 30 } -- a corner of the hall
 
 export type Room = {
 	id: string, -- "R1".."R4"
@@ -68,10 +73,10 @@ local function room(id: string, name: string, side: "north" | "east" | "south" |
 		nx, nz, tx, tz, edge = -1, 0, 0, -1, hx
 	end
 	-- doorway centre is in the middle of the hall wall
-	local doorX, doorZ = nx * (edge + wall / 2), nz * (edge + wall / 2)
+	local doorX, doorZ = OX + nx * (edge + wall / 2), OZ + nz * (edge + wall / 2)
 	-- room inside runs from the outer face of the hall wall, d studs further out
-	local nearX, nearZ = nx * (edge + wall), nz * (edge + wall)
-	local farX, farZ = nx * (edge + wall + d), nz * (edge + wall + d)
+	local nearX, nearZ = OX + nx * (edge + wall), OZ + nz * (edge + wall)
+	local farX, farZ = OX + nx * (edge + wall + d), OZ + nz * (edge + wall + d)
 	local minX = math.min(nearX, farX) + (if nx == 0 then -w / 2 else 0)
 	local maxX = math.max(nearX, farX) + (if nx == 0 then w / 2 else 0)
 	local minZ = math.min(nearZ, farZ) + (if nz == 0 then -w / 2 else 0)
@@ -128,32 +133,25 @@ function Layout.atTable(x: number, y: number, z: number): boolean
 	end
 	local reach = Layout.TABLE_REACH
 	local hx, hz = Layout.TABLE_HALF.x, Layout.TABLE_HALF.z
-	return math.abs(x) <= hx + reach and math.abs(z) <= hz + reach
+	return math.abs(x - OX) <= hx + reach and math.abs(z - OZ) <= hz + reach
 end
 
--- Points along the table rim, facing outwards, for the "open orders" prompts.
-function Layout.tableConsoles(spacing: number): { { x: number, z: number } }
-	local out = {}
+-- Points just off the table edge, facing outwards, for the "use table" prompts: one in the
+-- middle of each side and one near each corner of the long sides.
+function Layout.tableConsoles(): { { x: number, z: number } }
 	local hx, hz = Layout.TABLE_HALF.x, Layout.TABLE_HALF.z
-	local nx = math.max(1, math.floor(2 * hx / spacing))
-	local nz = math.max(1, math.floor(2 * hz / spacing))
-	for i = 0, nx do
-		local x = -hx + 2 * hx * i / nx
-		table.insert(out, { x = x, z = -hz })
-		table.insert(out, { x = x, z = hz })
-	end
-	for i = 1, nz - 1 do
-		local z = -hz + 2 * hz * i / nz
-		table.insert(out, { x = -hx, z = z })
-		table.insert(out, { x = hx, z = z })
-	end
-	return out
+	return {
+		{ x = OX, z = OZ - hz }, { x = OX, z = OZ + hz },
+		{ x = OX - hx, z = OZ }, { x = OX + hx, z = OZ },
+		{ x = OX - hx * 0.6, z = OZ - hz }, { x = OX + hx * 0.6, z = OZ - hz },
+		{ x = OX - hx * 0.6, z = OZ + hz }, { x = OX + hx * 0.6, z = OZ + hz },
+	}
 end
 
 -- Seconds to walk from a room's door to the nearest table edge at the default walk speed.
 function Layout.walkSecondsToTable(r: Room, walkSpeed: number?): number
-	local dx = math.max(0, math.abs(r.door.x) - Layout.TABLE_HALF.x)
-	local dz = math.max(0, math.abs(r.door.z) - Layout.TABLE_HALF.z)
+	local dx = math.max(0, math.abs(r.door.x - OX) - Layout.TABLE_HALF.x)
+	local dz = math.max(0, math.abs(r.door.z - OZ) - Layout.TABLE_HALF.z)
 	return math.sqrt(dx * dx + dz * dz) / (walkSpeed or 16)
 end
 

@@ -22,7 +22,7 @@ src/server/GameService.server.luau  Seats, phase loop, timers, remotes
 src/server/Negotiation.luau    Council + private parley TextChannels
 src/client/BoardController.client.luau   Camera, input, HUD; sends orders as you make them
 src/client/NegotiationController.client.luau  Pick who you're talking to (outside the war room)
-src/shared/WarRoom/Layout.luau  War room geometry: hall, map table, rooms, doors (pure, tested)
+src/shared/WarRoom/Layout.luau  War room geometry: hall, conference table, rooms, doors (pure, tested)
 src/shared/WarRoom/Rooms.luau   Room rules: membership, doors, moderator, kicks, knocks (pure, tested)
 src/shared/WarRoom/Pacts.luau   One-tap pact cards (pure, tested)
 src/server/WarRoomBuilder.luau  Builds the hall, table and rooms from parts at server start
@@ -84,10 +84,12 @@ Set the Workspace attribute `Mode` to `classic` for Spring/Autumn turns instead.
 The Workspace attribute `WarRoom` (set in `default.project.json`) turns avatars on and puts
 the match in a council hall. Set it to false for the plain board.
 
-- The board lies on a big map table in the middle of the hall. Walk up to the rim and press
-  **E** (Open orders) to get the order screen; **Leave table** or **Q** to walk again. Playback
-  takes over everyone's camera at the end of a round.
-- Four meeting rooms open off the walls, each within 3 seconds' walk of the table. Entering
+- The hall is a normal-sized room (built far from the board, at x = 1500) with a conference
+  table in the middle. A live miniature of the board sits on the table. Press **E** (Use the
+  map) at the table: the camera zooms onto the miniature and cuts to the full board.
+  **Leave table** or **Q** zooms back out. Playback takes over everyone's camera at the end of
+  a round.
+- Four meeting rooms open off the walls, each about 2 seconds' walk from the table. Entering
   puts your flag over the door. Inside, voice and text reach only the people in that room;
   in the hall they reach everyone in the hall. The chat bar always types into the channel
   for where you stand.
