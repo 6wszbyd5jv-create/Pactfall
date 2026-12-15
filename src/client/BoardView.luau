@@ -359,14 +359,75 @@ local ORDER_COLORS = {
 	hold = Color3.fromRGB(255, 255, 255),
 }
 
+local LIFT = Vector3.new(0, 3.5, 0)
+
 -- Centre of a province on the board (for the camera).
 function BoardView.centerOf(self: View, id: string): Vector3?
 	return self.centers[id]
 end
 
+local function neon(parts: { BasePart }, transparency: number?)
+	for _, p in parts do
+		p.Material = Enum.Material.Neon
+		p.CanQuery = false
+		p.CastShadow = false
+		p.Transparency = transparency or 0
+	end
+end
+
+-- A flat arrowhead whose tip sits at `tip`, pointing along `dir`.
+local function arrowhead(parent: Instance, tip: Vector3, dir: Vector3, size: number, color: Color3)
+	local flat = Vector3.new(dir.X, 0, dir.Z)
+	if flat.Magnitude < 1e-3 then
+		return
+	end
+	flat = flat.Unit
+	local side = Vector3.new(-flat.Z, 0, flat.X)
+	local base = tip - flat * size * 1.6
+	neon(triangle(parent, tip, base + side * size, base - side * size, color, ""))
+end
+
+-- A dashed line (promises: supports and ferries).
+local function dashed(parent: Instance, a: Vector3, b: Vector3, width: number, color: Color3)
+	local len = (b - a).Magnitude
+	if len < 0.1 then
+		return
+	end
+	local dir = (b - a).Unit
+	local dash, gap = 1.6, 1.0
+	local t = 0
+	while t < len do
+		local e = math.min(t + dash, len)
+		bar(parent, a + dir * t, a + dir * e, width, color, Enum.Material.Neon)
+		t = e + gap
+	end
+end
+
+local function ring(parent: Instance, at: Vector3, radius: number, color: Color3, transparency: number?)
+	local r = Instance.new("Part")
+	r.Shape = Enum.PartType.Cylinder
+	r.Anchored, r.CanCollide, r.CanQuery, r.CastShadow = true, false, false, false
+	r.Material = Enum.Material.Neon
+	r.Color = color
+	r.Transparency = transparency or 0.45
+	r.Size = Vector3.new(0.25, radius * 2, radius * 2)
+	r.CFrame = CFrame.new(at) * CFrame.Angles(0, 0, math.rad(90))
+	r.Parent = parent
+end
+
+-- Draws orders as arrows. A move is a solid arrow (thicker for each support it has); a support
+-- is a dashed gold line into the middle of the arrow it backs, or to a shield ring for a hold;
+-- a ferry is a dashed blue line with a ring on the fleet; a hold is a ring.
+-- An order may carry `color` (e.g. the owner's colour during the reveal).
 function BoardView.setOrders(self: View, orders: { any })
 	self.arrowFolder:ClearAllChildren()
-	local lift = Vector3.new(0, 3.5, 0)
+	local supportsFor: { [string]: number } = {}
+	for _, o in orders do
+		if o.type == "support" and o.to then
+			local key = o.target .. ">" .. o.to
+			supportsFor[key] = (supportsFor[key] or 0) + 1
+		end
+	end
 	for _, o in orders do
 		local from = self.centers[o.unit]
 		if from == nil then
@@ -375,30 +436,31 @@ function BoardView.setOrders(self: View, orders: { any })
 		local color = o.color or ORDER_COLORS[o.type] or Color3.new(1, 1, 1)
 		if o.type == "move" and self.centers[o.to] then
 			local to = self.centers[o.to]
-			bar(self.arrowFolder, from + lift, to + lift - (to - from).Unit * 2, 0.6, color, Enum.Material.Neon)
-			local tip = Instance.new("Part")
-			tip.Shape = Enum.PartType.Ball
-			tip.Anchored, tip.CanCollide, tip.CanQuery = true, false, false
-			tip.Material = Enum.Material.Neon
-			tip.Color = color
-			tip.Size = Vector3.new(1.6, 1.6, 1.6)
-			tip.Position = to + lift - (to - from).Unit * 2
-			tip.Parent = self.arrowFolder
-		elseif (o.type == "support" or o.type == "ferry") and self.centers[o.target] then
+			local dir = (to - from).Unit
+			local width = 0.6 + 0.3 * (supportsFor[o.unit .. ">" .. o.to] or 0)
+			local tip = to + LIFT - dir * 1.2
+			local size = 1.2 + width * 0.6
+			if o.viaFerry then
+				dashed(self.arrowFolder, from + LIFT, tip - dir * size * 1.4, width, color)
+			else
+				bar(self.arrowFolder, from + LIFT, tip - dir * size * 1.4, width, color, Enum.Material.Neon)
+			end
+			arrowhead(self.arrowFolder, tip, dir, size, color)
+		elseif o.type == "support" and self.centers[o.target] then
 			local target = self.centers[o.target]
-			local dest = if o.to and self.centers[o.to] then self.centers[o.to] else target
-			local mid = if dest == target then target else (target + dest) / 2
-			bar(self.arrowFolder, from + lift, mid + lift, 0.35, color, Enum.Material.Neon)
+			if o.to and self.centers[o.to] then
+				local mid = (target + self.centers[o.to]) / 2
+				dashed(self.arrowFolder, from + LIFT, mid + LIFT, 0.35, color)
+				ring(self.arrowFolder, mid + LIFT, 0.8, color, 0.2)
+			else
+				dashed(self.arrowFolder, from + LIFT, target + LIFT, 0.35, color)
+				ring(self.arrowFolder, target + Vector3.new(0, 0.4, 0), 3.4, color)
+			end
+		elseif o.type == "ferry" and self.centers[o.target] then
+			dashed(self.arrowFolder, from + LIFT, self.centers[o.target] + LIFT, 0.35, color)
+			ring(self.arrowFolder, from + Vector3.new(0, 0.4, 0), 3, color)
 		elseif o.type == "hold" then
-			local ring = Instance.new("Part")
-			ring.Shape = Enum.PartType.Cylinder
-			ring.Anchored, ring.CanCollide, ring.CanQuery = true, false, false
-			ring.Material = Enum.Material.Neon
-			ring.Color = color
-			ring.Transparency = 0.4
-			ring.Size = Vector3.new(0.2, 6, 6)
-			ring.CFrame = CFrame.new(from + Vector3.new(0, 0.3, 0)) * CFrame.Angles(0, 0, math.rad(90))
-			ring.Parent = self.arrowFolder
+			ring(self.arrowFolder, from + Vector3.new(0, 0.3, 0), 3, color, 0.4)
 		end
 	end
 end

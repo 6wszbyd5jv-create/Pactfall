@@ -789,6 +789,36 @@ local function clickProvince(id: string)
 	end
 end
 
+-- Where a drag would land. On touch the point is lifted above the finger so the finger
+-- doesn't hide the province, and any drop snaps to the nearest legal target on screen.
+local TOUCH_LIFT = 70
+local SNAP_PIXELS = 70
+local function landing(from: string, pos: Vector2?, touch: boolean): string?
+	local point = pos or UserInputService:GetMouseLocation()
+	if touch then
+		point -= Vector2.new(0, TOUCH_LIFT)
+	end
+	local targets = builder:dropTargets(from)
+	local over = provinceUnderMouse(point)
+	if over and targets[over] then
+		return over
+	end
+	local best, bestDist = nil, SNAP_PIXELS
+	for id in targets do
+		local c = view:centerOf(id)
+		if c and id ~= from then
+			local v, onScreen = camera:WorldToViewportPoint(c)
+			if onScreen then
+				local d = (Vector2.new(v.X, v.Y) - point).Magnitude
+				if d < bestDist then
+					best, bestDist = id, d
+				end
+			end
+		end
+	end
+	return best
+end
+
 local panning = false
 local dragFrom: string? = nil
 local dragStart: Vector2? = nil
@@ -850,7 +880,8 @@ UserInputService.InputEnded:Connect(function(input)
 			else UserInputService:GetMouseLocation()
 		local moved = dragStart ~= nil and (pos - (dragStart :: Vector2)).Magnitude > DRAG_PIXELS
 		dragFrom, dragStart = nil, nil
-		local to = provinceUnderMouse(if input.UserInputType == Enum.UserInputType.Touch then pos else nil)
+		local touch = input.UserInputType == Enum.UserInputType.Touch
+		local to = landing(from, if touch then pos else nil, touch)
 		if moved and to then
 			if builder:drop(from, to) then
 				sendOrders()
@@ -877,7 +908,7 @@ UserInputService.InputChanged:Connect(function(input, processed)
 	if dragFrom and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
 		local from = dragFrom :: string
 		local pos = if input.UserInputType == Enum.UserInputType.Touch then Vector2.new(input.Position.X, input.Position.Y) else nil
-		local over = provinceUnderMouse(pos)
+		local over = landing(from, pos, pos ~= nil)
 		local targets = builder:dropTargets(from)
 		local preview = builder:list()
 		if over and targets[over] and over ~= from then
