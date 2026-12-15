@@ -757,8 +757,13 @@ local function clickProvince(id: string)
 		toast(pname(id) .. " (orders open during the round)")
 		return
 	end
-	if buildKind then
+	-- Build mode only handles build sites and placed builds; anything else (such as one of
+	-- your units) leaves build mode and is treated as a normal order click.
+	if buildKind and (builder.builds[id] or table.find(buildSites(), id)) then
 		if builder:toggleBuild(id, buildKind, buildSites(), myAllowance()) then
+			if countOf(builder.builds) >= myAllowance() then
+				buildKind = nil -- all builds placed: back to orders
+			end
 			sendOrders()
 		else
 			refresh()
@@ -766,14 +771,22 @@ local function clickProvince(id: string)
 		end
 		return
 	end
+	buildKind = nil
 	if disbandMode then
-		if builder:toggleDisband(id, -myAllowance()) then
-			sendOrders()
-		else
-			refresh()
-			toast(builder.message)
+		local u = state.units[id]
+		if u and u.faction == state.you then
+			if builder:toggleDisband(id, -myAllowance()) then
+				if countOf(builder.disbands) >= -myAllowance() then
+					disbandMode = false
+				end
+				sendOrders()
+			else
+				refresh()
+				toast(builder.message)
+			end
+			return
 		end
-		return
+		disbandMode = false
 	end
 	if builder.choices then
 		builder:cancel()
@@ -832,7 +845,9 @@ UserInputService.InputBegan:Connect(function(input, processed)
 		local pos = Vector2.new(input.Position.X, input.Position.Y)
 		local id = provinceUnderMouse(if input.UserInputType == Enum.UserInputType.Touch then pos else nil)
 		dragFrom, dragStart = nil, nil
-		if id and state.phase == "orders" and not buildKind and not disbandMode then
+		local isBuildClick = buildKind ~= nil and id ~= nil and (builder.builds[id] ~= nil or table.find(buildSites(), id) ~= nil)
+		if id and state.phase == "orders" and not isBuildClick and not disbandMode then
+			buildKind = nil -- dragging a unit leaves build mode
 			local u = state.units[id]
 			if u and u.faction == state.you then
 				dragFrom = id
