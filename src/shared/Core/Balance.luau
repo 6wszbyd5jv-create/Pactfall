@@ -54,6 +54,8 @@ export type Card = {
 	chokepoints: { { id: string, score: number } },
 	armyCuts: { string }, -- provinces whose loss splits the army graph
 	checks: { { name: string, ok: boolean, detail: string } },
+	powerNames: { [string]: string }, -- id -> name, for printing
+	placeNames: { [string]: string },
 }
 
 local Balance = {}
@@ -445,7 +447,15 @@ function Balance.card(map: MapLike, options: { target: number? }?): Card
 		chokepoints = chokepoints,
 		armyCuts = articulation(map),
 		checks = {},
+		powerNames = {},
+		placeNames = {},
 	}
+	for _, f in factions do
+		card.powerNames[f.id] = f.name or f.id
+	end
+	for id, p in map.provinces do
+		card.placeNames[id] = (p :: any).name or id
+	end
 	card.checks = Balance.checks(card)
 	return card
 end
@@ -456,30 +466,38 @@ function Balance.checks(card: Card): { { name: string, ok: boolean, detail: stri
 	local function check(name: string, ok: boolean, detail: string)
 		table.insert(out, { name = name, ok = ok, detail = detail })
 	end
+	local function names(list: { string }, from: { [string]: string }): { string }
+		local out = {}
+		for _, id in list do
+			table.insert(out, from[id] or id)
+		end
+		return out
+	end
 	for _, p in card.powers do
 		local isHinge = p.id == card.hinge
+		local P = card.powerNames[p.id] or p.id
 		local tri = if isHinge then 2 else 1
-		check(p.id .. " triangles", p.triangles == tri, string.format("%d (want %d)", p.triangles, tri))
+		check(P .. " triangles", p.triangles == tri, string.format("%d (want %d)", p.triangles, tri))
 		local sn = #p.strongNeighbours
 		check(
-			p.id .. " strong neighbours",
+			P .. " strong neighbours",
 			if isHinge then sn <= 4 else sn >= 2 and sn <= 3,
 			string.format("%d (want %s)", sn, if isHinge then "4 or fewer" else "2 to 3")
 		)
-		check(p.id .. " homes touch nobody", #p.touching == 0, if #p.touching == 0 then "ok" else table.concat(p.touching, ","))
+		check(P .. " homes touch nobody", #p.touching == 0, if #p.touching == 0 then "ok" else table.concat(names(p.touching, card.powerNames), ", "))
 		if not isHinge then
 			check(
-				p.id .. " exposure",
+				P .. " exposure",
 				p.exposureYear >= 2 and p.exposureYear <= 4,
 				string.format("%d enemy units reach a home in 2 moves (want 2 to 4)", p.exposureYear)
 			)
 		end
-		check(p.id .. " home front", p.front >= 6 and p.front <= 10, string.format("%d (want 6 to 10)", p.front))
+		check(P .. " home front", p.front >= 6 and p.front <= 10, string.format("%d (want 6 to 10)", p.front))
 		if not isHinge then
-			check(p.id .. " backyard", #p.backyards >= 1, string.format("%d (want 1 or more)", #p.backyards))
+			check(P .. " backyard", #p.backyards >= 1, string.format("%d (want 1 or more)", #p.backyards))
 		end
 		check(
-			p.id .. " distance to win",
+			P .. " distance to win",
 			p.distanceOver <= 0.4 + 1e-9,
 			string.format("+%d%% over the closest (want 40%% or less)", math.floor(p.distanceOver * 100 + 0.5))
 		)
@@ -502,6 +520,19 @@ function Balance.format(card: Card): string
 	local function add(s: string)
 		table.insert(lines, s)
 	end
+	local function pw(id: string): string
+		return card.powerNames[id] or id
+	end
+	local function pl(id: string): string
+		return card.placeNames[id] or id
+	end
+	local function each(list: { string }, f: (string) -> string): { string }
+		local out = {}
+		for _, id in list do
+			table.insert(out, f(id))
+		end
+		return out
+	end
 	add(string.format("Balance card: %s", card.name))
 	add(
 		string.format(
@@ -514,26 +545,29 @@ function Balance.format(card: Card): string
 			math.floor(card.neutralShare * 100 + 0.5),
 			card.spacesPerUnit,
 			card.target,
-			if card.hinge then ", hinge " .. card.hinge else ""
+			if card.hinge then ", hinge " .. pw(card.hinge) else ""
 		)
 	)
 	add("")
-	add("power  homes units  strong-neighbours      hit-by(1/2 moves) front(land/sea) reach  backyards  tri  dist(+%)")
 	for _, p in card.powers do
 		add(
 			string.format(
-				"%-6s %5d %-5s  %-22s %2d / %-2d            %2d (%d/%d)         %-6d %-10s %-4d %d (+%d%%)",
-				p.id,
+				"%s: %d homes, %s, strong neighbours %s, hit by %d / %d enemy units (1 / 2 moves), front %d (%d land, %d sea), reaches %d neutrals, backyards %s, %d triangles, distance to win %d (+%d%%)",
+				pw(p.id),
 				#p.homes,
-				p.units,
-				table.concat(p.strongNeighbours, ","),
+				(function(): string
+					local _, a = string.gsub(p.units, "A", "")
+					local _, f = string.gsub(p.units, "F", "")
+					return string.format("%d %s, %d %s", a, if a == 1 then "army" else "armies", f, if f == 1 then "fleet" else "fleets")
+				end)(),
+				if #p.strongNeighbours > 0 then table.concat(each(p.strongNeighbours, pw), ", ") else "none",
 				p.exposureSpring,
 				p.exposureYear,
 				p.front,
 				p.frontLand,
 				p.frontSea,
 				#p.reach,
-				if #p.backyards > 0 then table.concat(p.backyards, ",") else "-",
+				if #p.backyards > 0 then table.concat(each(p.backyards, pl), ", ") else "none",
 				p.triangles,
 				p.distanceToWin,
 				math.floor(p.distanceOver * 100 + 0.5)
@@ -546,22 +580,22 @@ function Balance.format(card: Card): string
 		local parts = {}
 		for _, f in card.order do
 			if nr.reach[f] then
-				table.insert(parts, f .. " " .. nr.reach[f])
+				table.insert(parts, pw(f) .. " " .. nr.reach[f])
 			end
 		end
-		add(string.format("  %-4s %-28s first: %s", nr.id, table.concat(parts, ", "), if #nr.nearest > 0 then table.concat(nr.nearest, ",") else "-"))
+		add(string.format("  %-12s %-40s first: %s", pl(nr.id), table.concat(parts, ", "), if #nr.nearest > 0 then table.concat(each(nr.nearest, pw), ", ") else "-"))
 	end
 	local tris = {}
 	for _, t in card.triangles do
-		table.insert(tris, table.concat(t, "-"))
+		table.insert(tris, table.concat(each(t, pw), "-"))
 	end
 	add("Triangles: " .. (if #tris > 0 then table.concat(tris, "  ") else "none"))
 	local cps = {}
 	for _, c in card.chokepoints do
-		table.insert(cps, string.format("%s %.3f", c.id, c.score))
+		table.insert(cps, string.format("%s %.3f", pl(c.id), c.score))
 	end
 	add("Chokepoints (betweenness): " .. table.concat(cps, ", "))
-	add("Army cut points: " .. (if #card.armyCuts > 0 then table.concat(card.armyCuts, ", ") else "none"))
+	add("Army cut points: " .. (if #card.armyCuts > 0 then table.concat(each(card.armyCuts, pl), ", ") else "none"))
 	add("")
 	local failed = 0
 	for _, c in card.checks do

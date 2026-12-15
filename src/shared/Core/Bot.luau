@@ -934,6 +934,8 @@ export type BatchReport = {
 	avgRounds: number,
 	usage: { [string]: number }, -- share of games in which a unit entered or crossed each province
 	entries: { [string]: number }, -- average entries per game
+	names: { [string]: string }, -- power and province ids -> names, for printing
+	powerNames: { [string]: string },
 }
 
 function Bot.batch(map: any, initial: any, games: number, seed: number, config: { [string]: any }?): BatchReport
@@ -945,8 +947,13 @@ function Bot.batch(map: any, initial: any, games: number, seed: number, config: 
 	end
 	local rounds = 0
 	local usage, entries = {}, {}
-	for id in map.provinces do
+	local placeNames, powerNames = {}, {}
+	for id, p in map.provinces do
 		usage[id], entries[id] = 0, 0
+		placeNames[id] = (p :: any).name or id
+	end
+	for _, f in map.def.factions do
+		powerNames[f.id] = (f :: any).name or f.id
 	end
 	for g = 1, games do
 		local r = Bot.playGame(map, initial, seed + g * 7919, config)
@@ -988,19 +995,21 @@ function Bot.batch(map: any, initial: any, games: number, seed: number, config: 
 		avgRounds = rounds / games,
 		usage = usage,
 		entries = entries,
+		names = placeNames,
+		powerNames = powerNames,
 	}
 end
 
 function Bot.formatBatch(r: BatchReport): string
 	local lines = { string.format("%d bot games, %.1f rounds on average", r.games, r.avgRounds) }
-	table.insert(lines, "power   win%   sole%  survive%  avg strongholds")
+	table.insert(lines, "power         win%   sole%  survive%  avg strongholds")
 	local avg = 1 / #r.powers
 	local worst = 0
 	for _, f in r.powers do
 		worst = math.max(worst, math.abs(r.wins[f] / avg - 1))
 		table.insert(
 			lines,
-			string.format("%-6s %5.1f   %5.1f   %6.1f    %5.2f", f, r.wins[f] * 100, r.soleWins[f] * 100, r.survival[f] * 100, r.avgStrongholds[f])
+			string.format("%-12s %5.1f   %5.1f   %6.1f    %5.2f", (r.powerNames and r.powerNames[f]) or f, r.wins[f] * 100, r.soleWins[f] * 100, r.survival[f] * 100, r.avgStrongholds[f])
 		)
 	end
 	table.insert(lines, string.format("Largest gap from the average win rate (%.1f%%): %d%% (target 50%% or less)", avg * 100, math.floor(worst * 100 + 0.5)))
@@ -1037,9 +1046,12 @@ function Bot.formatUsage(r: BatchReport, count: number?): string
 	local parts = {}
 	for k = 1, math.min(count or 8, #ids) do
 		local id = ids[k]
-		table.insert(parts, string.format("%s %d%% (%.1f/game)", id, math.floor(r.usage[id] * 100 + 0.5), r.entries[id]))
+		table.insert(parts, string.format("%s %d%% (%.1f/game)", r.names[id] or id, math.floor(r.usage[id] * 100 + 0.5), r.entries[id]))
 	end
 	local unused = Bot.unusedRegions(r)
+	for k, id in unused do
+		unused[k] = r.names[id] or id
+	end
 	local verdict = if #unused == 0
 		then string.format("every region used in at least %d%% of games", math.floor(Bot.usageTarget * 100))
 		else string.format("RARELY USED (under %d%% of games): %s", math.floor(Bot.usageTarget * 100), table.concat(unused, ", "))
