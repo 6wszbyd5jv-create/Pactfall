@@ -269,16 +269,14 @@ end)
 -- PactfallAcceptedPacts BindableFunction in ServerStorage, its accepted cards are checked
 -- for betrayals after each round, so the replay can call them out.
 local function acceptedPacts(): { any }
-	local fn = game:GetService("ServerStorage"):FindFirstChild("PactfallAcceptedPacts")
-	if fn and fn:IsA("BindableFunction") then
-		local ok, list = pcall(function()
+	local ok, list = pcall(function()
+		local fn = game:GetService("ServerStorage"):FindFirstChild("PactfallAcceptedPacts")
+		if fn and fn:IsA("BindableFunction") then
 			return fn:Invoke()
-		end)
-		if ok and type(list) == "table" then
-			return list
 		end
-	end
-	return {}
+		return {}
+	end)
+	return if ok and type(list) == "table" then list else {}
 end
 
 -- Seating ---------------------------------------------------------------------------
