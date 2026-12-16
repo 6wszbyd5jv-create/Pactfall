@@ -189,20 +189,50 @@ local function root(m: Model, cf: CFrame): Part
 	return r
 end
 
--- An army: one big soldier of the power, on a small base in its colour, with a flag on his
--- back so the owner reads from far away. Built to walk (see Swing/Hinge above).
+-- An army: one chunky toy soldier in the power's colour (big head, big hat, short legs, so
+-- the silhouette and colour read from across the board), on a thick base with a white rim
+-- like a board-game pawn, and a banner on his back. Built to walk (see Swing/Hinge above).
 function Figures.army(faction: string, color: Color3, at: Vector3, yaw: number?): Model
 	local ch = Characters.get(faction)
 	local trim = rgb(ch.trim)
 	local m = Instance.new("Model")
 	local cf = CFrame.new(at) * CFrame.Angles(0, yaw or math.pi, 0)
 	root(m, cf)
-	cylinder(m, 0.4, 5.4, cf * CFrame.new(0, 0.2, 0), color:Lerp(Color3.new(0, 0, 0), 0.4))
-	cylinder(m, 0.2, 4.8, cf * CFrame.new(0, 0.48, 0), color:Lerp(Color3.new(1, 1, 1), 0.15))
-	local top = cf * CFrame.new(0, 0.58, 0)
-	soldier(m, ch, color, 3.2, top)
-	-- a banner on a pole strapped to his back
-	flag(m, color, trim, 10.5, top * CFrame.new(-0.75, 0, 1.0), 1.9)
+	cylinder(m, 0.9, 7.2, cf * CFrame.new(0, 0.45, 0), Color3.new(1, 1, 1))
+	cylinder(m, 0.95, 6.4, cf * CFrame.new(0, 0.5, 0), color)
+	local s = 3.0
+	local top = cf * CFrame.new(0, 0.95, 0)
+	local function at2(x: number, y: number, z: number): CFrame
+		return top * CFrame.new(x * s, y * s, z * s)
+	end
+	local function limb(size: Vector3, c: CFrame, col: Color3, swing: number, hinge: number)
+		local q = part(m, nil, size, c, col)
+		q:SetAttribute("Swing", swing)
+		q:SetAttribute("Hinge", Vector3.new(0, hinge, 0))
+	end
+	local dark = color:Lerp(Color3.new(0, 0, 0), 0.55)
+	limb(Vector3.new(0.38 * s, 0.6 * s, 0.42 * s), at2(-0.24, 0.3, 0), dark, 1, 0.3 * s)
+	limb(Vector3.new(0.38 * s, 0.6 * s, 0.42 * s), at2(0.24, 0.3, 0), dark, -1, 0.3 * s)
+	part(m, nil, Vector3.new(1.05 * s, 0.95 * s, 0.6 * s), at2(0, 1.05, 0), color)
+	part(m, nil, Vector3.new(1.07 * s, 0.16 * s, 0.62 * s), at2(0, 0.7, 0), trim)
+	part(m, nil, Vector3.new(0.18 * s, 0.95 * s, 0.63 * s), at2(0, 1.05, 0), trim) -- cross strap
+	limb(Vector3.new(0.28 * s, 0.85 * s, 0.32 * s), at2(-0.68, 1.1, 0), color, -1, 0.35 * s)
+	part(m, nil, Vector3.new(0.28 * s, 0.85 * s, 0.32 * s), at2(0.68, 1.1, -0.1), color)
+	ball(m, 1.0 * s, at2(0, 1.95, 0), SKIN)
+	ball(m, 0.13 * s, at2(-0.17, 2.0, -0.45), DARK)
+	ball(m, 0.13 * s, at2(0.17, 2.0, -0.45), DARK)
+	Figures.hat(m, ch.hat, color, trim, 1.05 * s, at2(0, 2.3, 0))
+	-- weapon in the right hand, chunky so it reads
+	if ch.weapon == "spear" then
+		part(m, nil, Vector3.new(0.14 * s, 2.6 * s, 0.14 * s), at2(0.78, 1.5, -0.15), WOOD)
+		part(m, nil, Vector3.new(0.3 * s, 0.5 * s, 0.1 * s), at2(0.78, 2.9, -0.15), STEEL, Enum.Material.Metal)
+	elseif ch.weapon == "sabre" then
+		part(m, nil, Vector3.new(0.12 * s, 1.2 * s, 0.22 * s), at2(0.8, 1.6, -0.35) * CFrame.Angles(math.rad(-25), 0, 0), STEEL, Enum.Material.Metal)
+	else
+		part(m, nil, Vector3.new(0.16 * s, 2.0 * s, 0.16 * s), at2(0.8, 1.55, -0.15) * CFrame.Angles(math.rad(8), 0, 0), WOOD)
+	end
+	-- banner on his back
+	flag(m, color, trim, 11.5, top * CFrame.new(-1.1, 0, 1.2), 2.2)
 	return m
 end
 
@@ -213,11 +243,11 @@ function Figures.fleet(faction: string, color: Color3, at: Vector3, yaw: number?
 	local m = Instance.new("Model")
 	local cf = CFrame.new(at) * CFrame.Angles(0, yaw or math.pi, 0)
 	root(m, cf)
-	part(m, nil, Vector3.new(2.8, 1.1, 5.6), cf * CFrame.new(0, 0.75, 0.3), WOOD, Enum.Material.Wood)
+	part(m, nil, Vector3.new(2.8, 1.1, 5.6), cf * CFrame.new(0, 0.75, 0.3), color:Lerp(Color3.new(0, 0, 0), 0.15))
 	part(m, nil, Vector3.new(2.6, 0.12, 5.4), cf * CFrame.new(0, 1.32, 0.3), Color3.fromRGB(196, 150, 96), Enum.Material.WoodPlanks)
-	part(m, nil, Vector3.new(0.3, 0.55, 5.7), cf * CFrame.new(1.35, 1.3, 0.3), color)
-	part(m, nil, Vector3.new(0.3, 0.55, 5.7), cf * CFrame.new(-1.35, 1.3, 0.3), color)
-	part(m, nil, Vector3.new(2.95, 0.3, 0.3), cf * CFrame.new(0, 1.3, 3.05), color)
+	part(m, nil, Vector3.new(0.3, 0.55, 5.7), cf * CFrame.new(1.35, 1.3, 0.3), trim)
+	part(m, nil, Vector3.new(0.3, 0.55, 5.7), cf * CFrame.new(-1.35, 1.3, 0.3), trim)
+	part(m, nil, Vector3.new(2.95, 0.3, 0.3), cf * CFrame.new(0, 1.3, 3.05), trim)
 	part(m, nil, Vector3.new(2.0, 0.9, 2.0), cf * CFrame.new(0, 0.75, -2.45) * CFrame.Angles(0, math.rad(45), 0), WOOD, Enum.Material.Wood)
 	part(m, nil, Vector3.new(2.4, 0.5, 1.4), cf * CFrame.new(0, 1.55, 2.4), WOOD:Lerp(Color3.new(0, 0, 0), 0.2), Enum.Material.Wood)
 	soldier(m, ch, color, 0.75, cf * CFrame.new(0, 1.8, 2.3))
@@ -230,8 +260,8 @@ function Figures.fleet(faction: string, color: Color3, at: Vector3, yaw: number?
 		else
 			-- billowing back so the sail reads from the camera above
 			local sail = cf * CFrame.new(0, 1.6 + height * 0.5, z + 0.3) * CFrame.Angles(math.rad(-35), 0, 0)
-			part(m, nil, Vector3.new(3.2, height * 0.6, 0.12), sail, color:Lerp(Color3.new(1, 1, 1), 0.2))
-			part(m, nil, Vector3.new(3.22, height * 0.13, 0.13), sail, trim)
+			part(m, nil, Vector3.new(3.4, height * 0.62, 0.12), sail, IVORY)
+			part(m, nil, Vector3.new(3.42, height * 0.2, 0.13), sail, color)
 		end
 		part(m, nil, Vector3.new(1.0, 0.6, 0.06), cf * CFrame.new(0.5, 1.15 + height, z), trim)
 	end

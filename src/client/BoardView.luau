@@ -16,6 +16,7 @@ local SEA_COLOR = Color3.fromRGB(56, 132, 196)
 local LAND_COLOR = Color3.fromRGB(236, 220, 172)
 local BORDER_COLOR = Color3.fromRGB(46, 36, 26)
 local SEA_BORDER_COLOR = Color3.fromRGB(130, 186, 232)
+local NEUTRAL_PLINTH = Color3.fromRGB(250, 244, 228)
 
 -- A gentle per-province shade so neighbouring provinces read apart.
 local function shade(base: Color3, id: string, amount: number): Color3
@@ -86,24 +87,31 @@ local function bar(parent: Instance, a: Vector3, b: Vector3, width: number, colo
 	return p
 end
 
-local ROCK = Color3.fromRGB(128, 118, 106)
-local ROCK_DARK = Color3.fromRGB(98, 90, 82)
+local ROCK = Color3.fromRGB(150, 136, 118)
+local ROCK_DARK = Color3.fromRGB(116, 106, 96)
 local SNOW = Color3.fromRGB(246, 246, 250)
 
--- A small mountain knot of radius r on a province corner (y is the ground level).
+-- A small mountain range of radius r on a province corner (y is the ground level): a cluster
+-- of eight-sided peaks with lit and shaded faces, snow caps and a scree base.
 function BoardView.peak(parent: Instance, at: Vector3, r: number, islet: boolean)
 	local m = Instance.new("Model")
 	m.Name = "Peak"
-	local function cone(base: Vector3, radius: number, height: number, color: Color3)
-		-- a square pyramid turned 45 degrees reads as a rocky peak
+	local SIDES = 8
+	local function cone(base: Vector3, radius: number, height: number, color: Color3, twist: number)
 		local apex = base + Vector3.new(0, height, 0)
 		local pts = {}
-		for i = 0, 3 do
-			local a = math.rad(45 + i * 90)
-			table.insert(pts, base + Vector3.new(math.cos(a) * radius, 0, math.sin(a) * radius))
+		for i = 0, SIDES - 1 do
+			local a = twist + i / SIDES * math.pi * 2
+			-- a little irregular, like real rock
+			local k = 1 + 0.12 * math.sin(i * 2.7 + twist * 5)
+			table.insert(pts, base + Vector3.new(math.cos(a) * radius * k, 0, math.sin(a) * radius * k))
 		end
-		for i = 1, 4 do
-			for _, w in triangle(m, pts[i], pts[i % 4 + 1], apex, if i % 2 == 0 then color else color:Lerp(Color3.new(0, 0, 0), 0.12), "", 0.15) do
+		for i = 1, SIDES do
+			-- faces toward the camera side (+Z) and the sun are lighter
+			local mid = (pts[i] + pts[i % SIDES + 1]) / 2 - base
+			local light = 0.5 + 0.5 * (mid.Unit:Dot(Vector3.new(0.5, 0, 0.85)))
+			local c = color:Lerp(Color3.new(0, 0, 0), 0.28 * (1 - light))
+			for _, w in triangle(m, pts[i], pts[i % SIDES + 1], apex, c, "", 0.15) do
 				w:SetAttribute("Province", nil)
 				w.CanQuery = false
 			end
@@ -111,22 +119,23 @@ function BoardView.peak(parent: Instance, at: Vector3, r: number, islet: boolean
 		return apex
 	end
 	local top = at.Y + THICK / 2
-	-- fill the hole in the provinces with a rock (or sand-ringed islet) disc
+	-- fill the hole in the provinces: scree (or a sandy islet at sea)
 	local disc = Instance.new("Part")
 	disc.Shape = Enum.PartType.Cylinder
 	disc.Anchored, disc.CanCollide, disc.CanQuery, disc.CastShadow = true, false, false, false
 	disc.Material = Enum.Material.SmoothPlastic
-	disc.Color = if islet then Color3.fromRGB(222, 200, 150) else ROCK_DARK
-	disc.Size = Vector3.new(THICK + 0.1, r * 2 + 0.6, r * 2 + 0.6)
+	disc.Color = if islet then Color3.fromRGB(222, 200, 150) else Color3.fromRGB(150, 140, 120)
+	disc.Size = Vector3.new(THICK + 0.1, r * 2 + 0.8, r * 2 + 0.8)
 	disc.CFrame = CFrame.new(at.X, at.Y + 0.05, at.Z) * CFrame.Angles(0, 0, math.rad(90))
 	disc.Parent = m
 	local base = Vector3.new(at.X, top, at.Z)
-	local h = r * 1.5
-	cone(base + Vector3.new(r * 0.35, 0, r * 0.25), r * 0.75, h * 0.7, ROCK)
-	cone(base + Vector3.new(-r * 0.4, 0, r * 0.2), r * 0.65, h * 0.55, ROCK)
-	local apex = cone(base + Vector3.new(0, 0, -r * 0.15), r * 0.9, h, ROCK)
-	-- snow cap
-	cone(apex - Vector3.new(0, h * 0.3, 0), r * 0.9 * 0.3, h * 0.3, SNOW)
+	local h = r * 1.9
+	local seed = at.X * 0.37 + at.Z * 0.11
+	-- two foothills, then the main peak with a snow cap
+	cone(base + Vector3.new(r * 0.45, 0, r * 0.3), r * 0.62, h * 0.55, ROCK, seed)
+	cone(base + Vector3.new(-r * 0.5, 0, r * 0.15), r * 0.58, h * 0.65, ROCK_DARK, seed + 1)
+	local apex = cone(base + Vector3.new(r * 0.05, 0, -r * 0.2), r * 0.85, h, ROCK, seed + 2)
+	cone(apex - Vector3.new(0, h * 0.32, 0), r * 0.85 * 0.34, h * 0.32 + 0.05, SNOW, seed + 2)
 	m.Parent = parent
 end
 
@@ -141,6 +150,8 @@ export type View = typeof(setmetatable(
 		arrowFolder: Folder,
 		centers: { [string]: Vector3 },
 		markers: { [string]: BasePart },
+		plinths: { [string]: BasePart },
+		pieceScale: number,
 	},
 	BoardView
 ))
@@ -158,6 +169,8 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		arrowFolder = Instance.new("Folder"),
 		centers = {},
 		markers = {},
+		plinths = {} :: { [string]: BasePart },
+		pieceScale = 1,
 	}, BoardView)
 	self.unitFolder.Name = "Units"
 	self.unitFolder.Parent = root
@@ -225,6 +238,17 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		self.parts[id] = list
 		self.baseColor[id] = color
 		built += #list
+	end
+
+	-- Surf along every coast, so land and sea meet with a soft white edge
+	if geometry and geometry._coasts then
+		local surf = Color3.fromRGB(226, 244, 252)
+		for _, line in geometry._coasts do
+			for i = 1, #line - 3, 2 do
+				local e = bar(borders, Vector3.new(line[i], SEA_Y + THICK / 2 + 0.03, line[i + 1]), Vector3.new(line[i + 2], SEA_Y + THICK / 2 + 0.03, line[i + 3]), 2.6, surf)
+				e.Transparency = 0.35
+			end
+		end
 	end
 
 	-- Corner peaks: where two provinces that aren't neighbours meet at a point, a little
@@ -309,12 +333,96 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 			local fort, cloth = Figures.fort(style, self.centers[id] + Vector3.new(-7.4, 0, -5.2))
 			fort:ScaleTo(1.5)
 			fort.Name = id .. "_Stronghold"
+			-- a round plinth in the owner's colour under the fort: ownership reads from afar
+			local plinth = Instance.new("Part")
+			plinth.Name = "Plinth"
+			plinth.Shape = Enum.PartType.Cylinder
+			plinth.Anchored, plinth.CanCollide, plinth.CanQuery, plinth.CastShadow = true, false, false, false
+			plinth.Material = Enum.Material.SmoothPlastic
+			plinth.Color = NEUTRAL_PLINTH
+			plinth.Size = Vector3.new(0.5, 11.5, 11.5)
+			plinth.CFrame = CFrame.new(self.centers[id] + Vector3.new(-7.4, 0.2, -5.2)) * CFrame.Angles(0, 0, math.rad(90))
+			plinth.Parent = fort
+			self.plinths[id] = plinth
 			fort.Parent = borders
 			self.markers[id] = cloth
 		end
 	end
+	BoardView.buildRoom(self)
 	print("[Pactfall] board built:", built, "province parts")
 	return self
+end
+
+-- The board sits on a big war table in a dark-panelled room, so it never floats in the sky.
+-- Client-only scenery; nothing in it casts shadows (the sun still lights the board).
+function BoardView.buildRoom(self: View)
+	local minX, maxX, minZ, maxZ = math.huge, -math.huge, math.huge, -math.huge
+	for _, list in self.parts do
+		for _, q in list do
+			local p = q.Position
+			minX, maxX = math.min(minX, p.X), math.max(maxX, p.X)
+			minZ, maxZ = math.min(minZ, p.Z), math.max(maxZ, p.Z)
+		end
+	end
+	if minX == math.huge then
+		return
+	end
+	local cx, cz = (minX + maxX) / 2, (minZ + maxZ) / 2
+	local w, d = maxX - minX + 36, maxZ - minZ + 36
+	local room = Instance.new("Model")
+	room.Name = "MapRoom"
+	local function block(size: Vector3, pos: Vector3, color: Color3, material: Enum.Material?): Part
+		local q = Instance.new("Part")
+		q.Anchored, q.CanCollide, q.CanQuery, q.CastShadow = true, false, false, false
+		q.Size = size
+		q.Position = pos
+		q.Color = color
+		q.Material = material or Enum.Material.SmoothPlastic
+		q.TopSurface, q.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
+		q.Parent = room
+		return q
+	end
+	local WOOD_TOP = Color3.fromRGB(120, 78, 46)
+	local WOOD_DARK = Color3.fromRGB(70, 44, 28)
+	local BRASS = Color3.fromRGB(214, 170, 82)
+	local topY = SEA_Y - THICK / 2 -- table surface, just under the seas
+	block(Vector3.new(w, 4, d), Vector3.new(cx, topY - 2, cz), WOOD_TOP, Enum.Material.Wood)
+	-- raised rim with a brass strip
+	for _, e in { { 0, -1, w + 6, 6 }, { 0, 1, w + 6, 6 }, { -1, 0, 6, d + 6 }, { 1, 0, 6, d + 6 } } do
+		local pos = Vector3.new(cx + e[1] * (w / 2 + 3), topY + 0.5, cz + e[2] * (d / 2 + 3))
+		block(Vector3.new(e[3], 6, e[4]), pos - Vector3.new(0, 2.5, 0), WOOD_DARK, Enum.Material.Wood)
+		block(Vector3.new(e[3] + 0.2, 0.6, e[4] + 0.2), pos + Vector3.new(0, 0.3, 0), BRASS, Enum.Material.Metal)
+	end
+	-- legs and floor
+	local floorY = topY - 70
+	for _, c in { { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } } do
+		block(Vector3.new(14, 66, 14), Vector3.new(cx + c[1] * (w / 2 - 10), topY - 37, cz + c[2] * (d / 2 - 10)), WOOD_DARK, Enum.Material.Wood)
+	end
+	local R = 760
+	block(Vector3.new(R * 2, 2, R * 2), Vector3.new(cx, floorY - 1, cz), Color3.fromRGB(110, 28, 34), Enum.Material.Fabric)
+	-- panelled walls and a dark ceiling, so the horizon is a room, not the sky
+	local H = 520
+	for _, e in { { 0, -1, R * 2, 4 }, { 0, 1, R * 2, 4 }, { -1, 0, 4, R * 2 }, { 1, 0, 4, R * 2 } } do
+		local pos = Vector3.new(cx + e[1] * R, floorY + H / 2, cz + e[2] * R)
+		block(Vector3.new(e[3], H, e[4]), pos, Color3.fromRGB(58, 40, 30), Enum.Material.WoodPlanks)
+		-- a brass picture rail and a dado rail
+		block(Vector3.new(e[3] + 1, 4, e[4] + 1), Vector3.new(pos.X, floorY + 60, pos.Z), BRASS, Enum.Material.Metal)
+		block(Vector3.new(e[3] + 1, 3, e[4] + 1), Vector3.new(pos.X, floorY + 220, pos.Z), BRASS, Enum.Material.Metal)
+	end
+	block(Vector3.new(R * 2, 4, R * 2), Vector3.new(cx, floorY + H, cz), Color3.fromRGB(34, 28, 26), Enum.Material.WoodPlanks)
+	room.Parent = self.root
+end
+
+-- Units grow a little as the camera pulls back, so they stay readable over the whole board.
+function BoardView.setPieceScale(self: View, k: number)
+	if math.abs(k - self.pieceScale) < 0.04 then
+		return
+	end
+	self.pieceScale = k
+	for _, piece in self.pieces do
+		local base = piece:GetAttribute("BaseScale")
+		piece:ScaleTo((if type(base) == "number" then base else 1) * k)
+	end
 end
 
 function BoardView.setOwners(self: View, owners: { [string]: string }, factionColors: { [string]: Color3 })
@@ -328,8 +436,13 @@ function BoardView.setOwners(self: View, owners: { [string]: string }, factionCo
 			self.baseColor[id] = color
 		end
 		local cloth = self.markers[id]
+		local ownerColor = if owners[id] then factionColors[owners[id]] else nil
 		if cloth then
-			cloth.Color = if owners[id] and factionColors[owners[id]] then factionColors[owners[id]] else Color3.fromRGB(236, 232, 222)
+			cloth.Color = ownerColor or Color3.fromRGB(236, 232, 222)
+		end
+		local plinth = self.plinths[id]
+		if plinth then
+			plinth.Color = ownerColor or NEUTRAL_PLINTH
 		end
 	end
 end
@@ -361,9 +474,8 @@ function BoardView.setUnits(self: View, units: { [string]: { faction: string, ki
 		local color = factionColors[u.faction] or Color3.new(1, 1, 1)
 		local piece = if u.kind == "fleet" then Figures.fleet(u.faction, color, c, math.rad(235)) else Figures.army(u.faction, color, c)
 		piece.Name = at
-		if u.kind == "fleet" then
-			piece:ScaleTo(1.5)
-		end
+		piece:SetAttribute("BaseScale", if u.kind == "fleet" then 1.5 else 1)
+		piece:ScaleTo((if u.kind == "fleet" then 1.5 else 1) * self.pieceScale)
 		if u.ghost then
 			-- a fresh build: see-through until it lands, with a NEW tag
 			for _, q in piece:GetDescendants() do
@@ -412,7 +524,8 @@ local TweenService = game:GetService("TweenService")
 local RunService = game:GetService("RunService")
 
 -- Playback: slide the unit drawn at `from` (as of the last setUnits) to `to`.
-function BoardView.animateMove(self: View, from: string, to: string, seconds: number)
+-- With `bounce`, the unit only gets partway, staggers and walks back home (a failed move).
+function BoardView.animateMove(self: View, from: string, to: string, seconds: number, bounce: boolean?)
 	local piece = self.pieces[from]
 	local a, b = self.centers[from], self.centers[to]
 	if piece == nil or a == nil or b == nil then
@@ -461,7 +574,20 @@ function BoardView.animateMove(self: View, from: string, to: string, seconds: nu
 		local phase = walk * steps * math.pi
 		local striding = walk > 0 and walk < 1
 		local bob = if striding then math.abs(math.sin(phase)) * 0.45 else 0
-		local pos = start.Position + delta * walk + Vector3.new(0, bob, 0)
+		local along = walk
+		local shake = Vector3.zero
+		if bounce then
+			-- out to the border, a jolt, and back
+			along = if walk < 0.5 then walk / 0.5 * 0.42 else (1 - walk) / 0.5 * 0.42
+			if walk > 0.42 and walk < 0.58 then
+				local k = math.sin((walk - 0.42) / 0.16 * math.pi)
+				shake = Vector3.new(math.sin(os.clock() * 60), 0.6, math.cos(os.clock() * 55)) * 0.5 * k
+			end
+			if walk >= 0.5 and t <= 0.85 then
+				yaw = face -- backs off still facing the fight
+			end
+		end
+		local pos = start.Position + delta * along + Vector3.new(0, bob, 0) + shake
 		local cf = CFrame.new(pos) * CFrame.Angles(0, yaw, 0)
 		piece:PivotTo(cf)
 		local angle = if striding then math.sin(phase) * math.rad(35) else 0

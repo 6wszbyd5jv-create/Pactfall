@@ -239,19 +239,20 @@ function Narrate.scenes(map: MapLike, report: any): { Scene }
 		})
 	end
 
-	-- Quiet moves in one montage.
+	-- Quiet moves, one territory at a time, so the camera can follow each unit in.
 	local quiet: { string } = {}
-	local n = 0
-	for from, to in explain.uncontested do
-		n += 1
+	for from in explain.uncontested do
 		table.insert(quiet, from)
-		table.insert(quiet, to)
 	end
-	if n > 0 then
+	table.sort(quiet, function(a: string, b: string)
+		return pname(map, explain.uncontested[a]) < pname(map, explain.uncontested[b])
+	end)
+	for _, from in quiet do
+		local to = explain.uncontested[from]
 		table.insert(scenes, {
 			kind = "moves",
-			focus = quiet,
-			text = if n == 1 then "One other unit moves unopposed." else "Everyone else moves: " .. n .. " units move unopposed.",
+			focus = { to, from },
+			text = "A unit from " .. pname(map, from) .. " moves into " .. pname(map, to) .. " unopposed.",
 		})
 	end
 

@@ -2,7 +2,7 @@
 -- The player's view: a 3D board, a top-down camera, orders, builds, the HUD and playback.
 --   Drag one of your units onto a province to order it (see OrderBuilder.drop), or click a
 --   unit and then a province. H hold, M move, S support, F ferry, Esc cancel.
---   WASD or arrow keys pan, mouse wheel zooms, right-drag pans.
+--   WASD or arrow keys pan, mouse wheel zooms, drag pans, right-drag turns and tilts.
 -- Orders are sent to the server after every change; press Ready to end the round early.
 
 local Players = game:GetService("Players")
@@ -63,6 +63,8 @@ local zoom = 170
 local cameraTarget: Vector3? = nil -- playback pans here
 local zoomTarget: number? = nil -- playback zooms here
 local savedZoom: number? = nil -- the player's zoom before playback, restored after
+local yaw = 0 -- camera turn around the focus (right-drag)
+local tilt = 0 -- extra pitch on top of the zoom-based tilt (right-drag up/down)
 local revealing = false -- playback is drawing the board
 
 -- In the war room the board is only "open" while the player is at the map table
@@ -77,9 +79,9 @@ local function updateCamera()
 	camera.CameraType = Enum.CameraType.Scriptable
 	-- Tilt with zoom: a near-overhead map when zoomed out, a low side view of the little
 	-- soldiers and forts when zoomed in (like most board-war games).
-	local pitch = math.rad(40 + 22 * math.clamp((zoom - 50) / 200, 0, 1))
+	local pitch = math.rad(math.clamp(40 + 22 * math.clamp((zoom - 50) / 200, 0, 1) + tilt, 22, 85))
 	local dist = zoom * 1.1
-	local eye = focus + Vector3.new(0, math.sin(pitch) * dist, math.cos(pitch) * dist)
+	local eye = focus + CFrame.Angles(0, yaw, 0) * Vector3.new(0, math.sin(pitch) * dist, math.cos(pitch) * dist)
 	camera.CFrame = CFrame.lookAt(eye, focus)
 end
 RunService.RenderStepped:Connect(function(dt)
@@ -112,7 +114,7 @@ RunService.RenderStepped:Connect(function(dt)
 	if move.Magnitude > 0 then
 		cameraTarget = nil
 	end
-	focus += move * speed
+	focus += CFrame.Angles(0, yaw, 0) * move * speed
 	if cameraTarget then
 		focus = focus:Lerp(cameraTarget, math.min(1, dt * 3))
 	end
@@ -127,6 +129,10 @@ RunService.RenderStepped:Connect(function(dt)
 		end
 	end
 	updateCamera()
+	-- units grow as the camera pulls back (not during playback, which zooms in close)
+	if not revealing then
+		view:setPieceScale(math.clamp(zoom / 110, 1, 1.7))
+	end
 end)
 
 -- HUD -------------------------------------------------------------------------------------
@@ -926,6 +932,7 @@ playReport = function(report: any, force: boolean?)
 		if savedZoom == nil then
 			savedZoom = zoom
 		end
+		view:setPieceScale(1)
 		local done: { [string]: boolean } = {} -- units whose arrows are finished
 		local board = if startUnits then table.clone(startUnits) else nil
 		local function redraw()
@@ -990,7 +997,14 @@ playReport = function(report: any, force: boolean?)
 			end
 			local speed = pace
 			if board then
-				task.wait(0.9 / speed)
+				-- let the camera arrive before anything moves, so the action happens on screen
+				local waited = 0
+				repeat
+					local dt = task.wait()
+					waited += dt
+					local ct, zt = cameraTarget, zoomTarget
+					local there = (ct == nil or (focus - ct).Magnitude < 4) and (zt == nil or math.abs(zoom - zt) < 10)
+				until (there and waited > 0.35 / speed) or waited > 1.6 / speed or quick
 				if sc.kind == "build" then
 					for _, b in report.builds do
 						if table.find(sc.focus, b.at) then
@@ -1008,20 +1022,32 @@ playReport = function(report: any, force: boolean?)
 					view:removeUnit(sc.focus[1], 0.5 / speed)
 					board[sc.focus[1]] = nil
 				elseif sc.kind == "battle" or sc.kind == "moves" then
+					-- Everyone ordered into this territory walks at once: winners arrive,
+					-- the others get to the border, stagger and walk back.
 					local province = sc.focus[1]
-					if sc.kind == "battle" and res.dislodged[province] then
-						view:removeUnit(province, 0.8 / speed)
-					end
+					local walkT = (if sc.kind == "moves" then 1.7 else 2.4) / speed
+					local anyBounce = false
 					for _, at in sc.focus do
-						local to = res.moved[at]
-						if to and (sc.kind == "moves" or to == province) and not done[at] then
-							view:animateMove(at, to, 2.2 / speed)
+						local r = res.results[at]
+						if at ~= province and r and r.order.type == "move" and r.order.to == province and not done[at] then
+							local won = res.moved[at] == province
+							view:animateMove(at, province, walkT, not won)
+							anyBounce = anyBounce or not won
+							done[at] = true
 						end
-						done[at] = true
+					end
+					if anyBounce then
+						task.delay(walkT * 0.45, Sounds.play, "drop")
+					end
+					if sc.kind == "battle" and res.dislodged[province] then
+						-- the defender is pushed out as the winner arrives
+						task.delay(walkT * 0.6, function()
+							view:removeUnit(province, 0.6 / speed)
+						end)
 					end
 					view:setOrders(revealOrders(report, board, done))
 				end
-				task.wait((if sc.kind == "battle" or sc.kind == "moves" then 2.8 else 1.6) / speed)
+				task.wait((if sc.kind == "battle" then 3.2 elseif sc.kind == "moves" then 2.1 else 1.6) / speed)
 			else
 				task.wait(2.5 / speed)
 			end
@@ -1345,7 +1371,10 @@ renderBuildDock = function()
 		else "Drag one onto a glowing fort"
 end
 
-local panning = false
+local panning = false -- middle-drag, or left-drag that started off your units
+local turning = false -- right-drag
+local pressAt: string? = nil -- province pressed (not one of your units): a tap clicks it on release
+local pressPos: Vector2? = nil
 local dragFrom: string? = nil
 local dragStart: Vector2? = nil
 local DRAG_PIXELS = 10
@@ -1373,10 +1402,13 @@ UserInputService.InputBegan:Connect(function(input, processed)
 				Sounds.play("pick")
 			end
 		end
-		if dragFrom == nil and id then
-			clickProvince(id)
+		if dragFrom == nil then
+			-- a tap clicks the province on release; a drag pans the map
+			pressAt, pressPos = id, pos
 		end
 	elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
+		turning = true
+	elseif input.UserInputType == Enum.UserInputType.MouseButton3 then
 		panning = true
 	elseif input.KeyCode == Enum.KeyCode.Escape then
 		buildKind, disbandMode = nil, false
@@ -1401,7 +1433,16 @@ end)
 
 UserInputService.InputEnded:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton2 then
+		turning = false
+	elseif input.UserInputType == Enum.UserInputType.MouseButton3 then
 		panning = false
+	elseif (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) and pressPos then
+		local wasPan = panning
+		local id = pressAt
+		panning, pressAt, pressPos = false, nil, nil
+		if not wasPan and id then
+			clickProvince(id)
+		end
 	elseif (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) and dragFrom then
 		local from = dragFrom :: string
 		local pos = if input.UserInputType == Enum.UserInputType.Touch
@@ -1432,9 +1473,18 @@ UserInputService.InputChanged:Connect(function(input, processed)
 		zoom = math.clamp(zoom - input.Position.Z * zoom * 0.12, 25, 400)
 		zoomTarget = nil
 		savedZoom = nil
-	elseif input.UserInputType == Enum.UserInputType.MouseMovement and panning then
+	elseif (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) and pressPos and not panning then
+		local pos = Vector2.new(input.Position.X, input.Position.Y)
+		if (pos - (pressPos :: Vector2)).Magnitude > DRAG_PIXELS then
+			panning = true
+		end
+	elseif input.UserInputType == Enum.UserInputType.MouseMovement and turning then
 		cameraTarget = nil
-		focus -= Vector3.new(input.Delta.X, 0, input.Delta.Y) * zoom * 0.003
+		yaw -= input.Delta.X * 0.008
+		tilt = math.clamp(tilt + input.Delta.Y * 0.25, -25, 30)
+	elseif (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) and panning then
+		cameraTarget = nil
+		focus -= CFrame.Angles(0, yaw, 0) * Vector3.new(input.Delta.X, 0, input.Delta.Y) * zoom * 0.003
 	end
 	-- idle hover: brighten the province under the mouse
 	if not dragFrom and not revealing and input.UserInputType == Enum.UserInputType.MouseMovement then
