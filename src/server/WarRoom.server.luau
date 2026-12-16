@@ -102,6 +102,15 @@ if channelFolder == nil then
 end
 
 local channels: { [string]: TextChannel } = {}
+-- Gunboat games (Workspace attribute Press = false) have no talking while a game runs.
+local function talkAllowed(): boolean
+	if workspace:GetAttribute("Press") ~= false then
+		return true
+	end
+	local phase = workspace:GetAttribute("Phase")
+	return phase == nil or phase == "lobby" or phase == "over"
+end
+
 local function makeChannel(space: string): TextChannel
 	local c = Instance.new("TextChannel")
 	c.Name = if space == Rooms.HALL then "Hall" else "Room_" .. space
@@ -111,6 +120,9 @@ local function makeChannel(space: string): TextChannel
 		local sender = message.TextSource
 		if sender == nil then
 			return true -- system messages
+		end
+		if not talkAllowed() then
+			return false
 		end
 		return Rooms.spaceOf(state, sender.UserId) == space and Rooms.spaceOf(state, recipient.UserId) == space
 	end
@@ -185,7 +197,7 @@ local function updateVoice()
 	for _, p in Players:GetPlayers() do
 		local input = voiceInput(p)
 		if input then
-			local list = bySpace[Rooms.spaceOf(state, p.UserId)] or {}
+			local list = if talkAllowed() then bySpace[Rooms.spaceOf(state, p.UserId)] or {} else {}
 			local ok, err = pcall(function()
 				input.AccessType = Enum.AccessModifierType.Allow
 				input:SetUserIdAccessList(list)
@@ -487,6 +499,9 @@ Players.PlayerAdded:Connect(setup)
 for _, p in Players:GetPlayers() do
 	setup(p)
 end
+
+workspace:GetAttributeChangedSignal("Press"):Connect(updateVoice)
+workspace:GetAttributeChangedSignal("Phase"):Connect(updateVoice)
 
 Players.PlayerRemoving:Connect(function(p: Player)
 	for _, id in Rooms.remove(state, p.UserId) do

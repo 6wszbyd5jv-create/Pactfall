@@ -60,26 +60,6 @@ player; empty seats hold their units.
 
 Pan with WASD or right-drag, zoom with the mouse wheel. The Output window shows `[Pactfall]` debug lines.
 
-## Blitz mode (default)
-
-Set the Workspace attribute `Mode` to `classic` for Spring/Autumn turns instead.
-
-- 10 rounds, each a year: talks and orders share one 5-minute round. When every surviving
-  player is ready, a 5-second countdown ends it early; changing orders clears your ready.
-- Builds and disbands are hidden orders inside the round. Builds land first, on owned home
-  strongholds that were empty when the round started (any owned one with `buildAnywhere`).
-  A new unit holds that round; others may support it, and a supported attack can dislodge it.
-  Missed builds become armies in free homes; missed disbands remove the units farthest from home.
-- Ferries run along any chain of your own fleets. No split coasts.
-- Dislodged units get 20 seconds to pick a retreat, then the server picks one at random.
-- Strongholds change hands after every round.
-- Each player has a hidden peace/war switch (`SetPeace` remote). The game ends when more than
-  half of the surviving players are on peace, when one player is left, or after round 10.
-  Most strongholds wins; ties share the win.
-- Every resolution carries `explain`: each contested province with attackers, defender,
-  strengths and the supports that counted, every support's status (counted, cut, dislodged,
-  void, unused) with who cut it, and whether each ferry route held. Playback narrates from it.
-
 ## The war room (on by default)
 
 The Workspace attribute `WarRoom` (set in `default.project.json`) turns avatars on and puts
@@ -108,6 +88,29 @@ the match in a council hall. Set it to false for the plain board.
   at the next round. Pacts don't bind orders.
 - Voice routing needs `VoiceChatService.UseAudioApi = Enabled` (set in the project) and
   voice enabled for the place and the players.
+- In gunboat games (Workspace attribute `Press` false) room text and voice stay off while a
+  game runs; the rooms still work as places to stand.
+- Tests for room rules, layout and pact cards: `luau tests/warroom.luau`.
+
+## Blitz mode (default)
+
+Set the Workspace attribute `Mode` to `classic` for Spring/Autumn turns instead.
+
+- 10 rounds, each a year: talks and orders share one 5-minute round. When every surviving
+  player is ready, a 5-second countdown ends it early; changing orders clears your ready.
+- Builds and disbands are hidden orders inside the round. Builds land first, on owned home
+  strongholds that were empty when the round started (any owned one with `buildAnywhere`).
+  A new unit holds that round; others may support it, and a supported attack can dislodge it.
+  Missed builds become armies in free homes; missed disbands remove the units farthest from home.
+- Ferries run along any chain of your own fleets. No split coasts.
+- Dislodged units get 20 seconds to pick a retreat, then the server picks one at random.
+- Strongholds change hands after every round.
+- Each player has a hidden peace/war switch (`SetPeace` remote). The game ends when more than
+  half of the surviving players are on peace, when one player is left, or after round 10.
+  Most strongholds wins; ties share the win.
+- Every resolution carries `explain`: each contested province with attackers, defender,
+  strengths and the supports that counted, every support's status (counted, cut, dislodged,
+  void, unused) with who cut it, and whether each ferry route held. Playback narrates from it.
 
 ## Maps
 
@@ -126,7 +129,6 @@ Install the [Luau CLI](https://github.com/luau-lang/luau/releases), then from th
 
 ```
 luau tests/run.luau
-luau tests/warroom.luau
 ```
 
 ## Open in Studio
