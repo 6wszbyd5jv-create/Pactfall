@@ -1,109 +1,260 @@
 --!strict
--- Match loop: seats players and runs the game.
+-- Match loop: seats players, fills empty seats with bots and runs game after game.
 --   blitz (default): timed rounds, each a year; hidden builds, disbands and a hidden
 --     peace/war switch inside the round; random retreats on timeout (see Core/Blitz).
 --   classic: Spring/Autumn order phases, retreats and a separate muster phase.
--- Set the Workspace attribute "Mode" to "classic" for the old loop.
+-- Set the Workspace attribute "Mode" to "classic" for the old loop (no bots there).
 -- Orders stay on the server until the round ends, then all are revealed and resolved at once.
+--
+-- Launch (blitz):
+--   * Nobody waits for missing players: after a short lobby, bots take every empty seat
+--     (Launch/Seats, Launch/BotSeats). A friend who joins mid-game takes over a bot; a
+--     player who leaves is covered by a bot and gets their seat back if they return.
+--     A player who gives no orders two rounds running goes on autopilot until they order.
+--   * Queue: "press" (talking allowed) or "gunboat" (no talking). Public servers play the
+--     Workspace attribute "Queue" (default press); servers reserved by matchmaking play the
+--     queue in their teleport data and wait for the players it names.
+--   * Matchmaking across servers (Launch/Matchmaking) and leaderboards
+--     (Launch/Leaderboards) run on live servers only, not in Studio.
+--   * After a game the results show for a while, then a new game starts with everyone
+--     still here.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local HttpService = game:GetService("HttpService")
 
-local Core = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Core")
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local Core = Shared:WaitForChild("Core")
+local Launch = Shared:WaitForChild("Launch")
 local Map = require(Core:WaitForChild("Map"))
 local Adjudicator = require(Core:WaitForChild("Adjudicator"))
 local Phases = require(Core:WaitForChild("Phases"))
 local Blitz = require(Core:WaitForChild("Blitz"))
-local Registry = require(ReplicatedStorage.Shared:WaitForChild("Maps"):WaitForChild("Registry"))
+local Seats = require(Launch:WaitForChild("Seats"))
+local BotSeats = require(Launch:WaitForChild("BotSeats"))
+local Rating = require(Launch:WaitForChild("Rating"))
+local Matchmaker = require(Launch:WaitForChild("Matchmaker"))
+local Registry = require(Shared:WaitForChild("Maps"):WaitForChild("Registry"))
 local Negotiation = require(script.Parent:WaitForChild("Negotiation"))
+local LaunchServer = script.Parent:WaitForChild("Launch")
+local Matchmaking = require(LaunchServer:WaitForChild("Matchmaking"))
+local Leaderboards = require(LaunchServer:WaitForChild("Leaderboards"))
 
 local function log(...)
 	print("[Pactfall]", ...)
 end
 
+local isStudio = RunService:IsStudio()
 local mode = workspace:GetAttribute("Mode") or "blitz"
 workspace:SetAttribute("Mode", mode)
+
+-- A server reserved by matchmaking (not a public server and not a VIP server).
+local isReserved = game.PrivateServerId ~= "" and game.PrivateServerOwnerId == 0
 
 local CONFIG = {
 	-- blitz timings come from Blitz.defaults (5 min rounds, 20 s retreats, 10 rounds)
 	orderSeconds = 180,
 	retreatSeconds = 45,
 	musterSeconds = 45,
-	-- empty seats hold their units ("civil disorder"); solo play is allowed in Studio for testing
-	minPlayers = if RunService:IsStudio() then 1 else 2,
-	lobbySeconds = if RunService:IsStudio() then 3 else 20,
+	-- public servers: the lobby counts down once someone is here, then bots fill the rest
+	lobbySeconds = if isStudio then 3 else 20,
+	-- reserved servers: how long to wait for the players matchmaking sent
+	arrivalSeconds = 30,
+	resultsSeconds = if isStudio then 10 else 30,
+	matchmakingTick = 3,
 }
 
 local mapName = workspace:GetAttribute("Map") or Registry.defaultFor(mode)
 workspace:SetAttribute("Map", mapName)
 local map = Map.build(Registry.get(mapName).def)
-log("map", mapName, "loaded")
+log("map", mapName, "loaded", if isReserved then "(matchmade server)" else "")
+
+local factionIds = {}
+for _, f in map.def.factions do
+	table.insert(factionIds, f.id)
+end
+
+-- Queue and teleport data ---------------------------------------------------------------
+local queue: string = (workspace:GetAttribute("Queue") :: string?) or "press"
+local expected: { number }? = nil -- reserved servers: the people matchmaking sent
+
+local function applyQueue()
+	workspace:SetAttribute("Queue", queue)
+	workspace:SetAttribute("Press", queue ~= "gunboat") -- the war room and HUD read this
+	Negotiation.setPress(queue ~= "gunboat")
+end
+
+local function readTeleportData(player: Player)
+	if not isReserved or expected ~= nil then
+		return
+	end
+	local ok, join = pcall(function()
+		return player:GetJoinData()
+	end)
+	local data: any = if ok and typeof(join) == "table" then (join :: any).TeleportData else nil
+	if typeof(data) == "table" then
+		if data.queue == "gunboat" or data.queue == "press" then
+			queue = data.queue
+		end
+		if typeof(data.expected) == "table" then
+			local list = {}
+			for _, uid in data.expected do
+				if typeof(uid) == "number" then
+					table.insert(list, uid)
+				end
+			end
+			expected = list
+		end
+		applyQueue()
+	end
+end
+
 
 -- Remotes -------------------------------------------------------------------------
 local remotes = Instance.new("Folder")
 remotes.Name = "Remotes"
-local SubmitOrders = Instance.new("RemoteFunction")
-SubmitOrders.Name = "SubmitOrders"
-SubmitOrders.Parent = remotes
-local SetReady = Instance.new("RemoteEvent")
-SetReady.Name = "SetReady"
-SetReady.Parent = remotes
-local SetPeace = Instance.new("RemoteEvent") -- blitz: hidden peace/war switch
-SetPeace.Name = "SetPeace"
-SetPeace.Parent = remotes
-local StateChanged = Instance.new("RemoteEvent")
-StateChanged.Name = "StateChanged"
-StateChanged.Parent = remotes
-local GetState = Instance.new("RemoteFunction")
-GetState.Name = "GetState"
-GetState.Parent = remotes
+local function remote(className: string, name: string): any
+	local r = Instance.new(className)
+	r.Name = name
+	r.Parent = remotes
+	return r
+end
+local SubmitOrders = remote("RemoteFunction", "SubmitOrders")
+local SetReady = remote("RemoteEvent", "SetReady")
+local SetPeace = remote("RemoteEvent", "SetPeace") -- blitz: hidden peace/war switch
+local StateChanged = remote("RemoteEvent", "StateChanged")
+local GetState = remote("RemoteFunction", "GetState")
+local JoinQueue = remote("RemoteFunction", "JoinQueue") -- (queue?) -> { ok, queue?, eta?, error? }
+local LeaveQueue = remote("RemoteFunction", "LeaveQueue") -- () -> true
+local GetLeaderboard = remote("RemoteFunction", "GetLeaderboard") -- (board, count?) -> rows
+local GetProfile = remote("RemoteFunction", "GetProfile") -- () -> { games, wins, rating }
 remotes.Parent = ReplicatedStorage
 
+-- Services (live servers only) ------------------------------------------------------------
+local leaderboards: any = nil
+local matchmaking: any = nil -- set below on live servers
+if not isStudio then
+	leaderboards = Leaderboards.new({
+		data = game:GetService("DataStoreService"),
+		now = function(): number
+			return os.time()
+		end,
+		nameOf = function(userId: number): string
+			return Players:GetNameFromUserIdAsync(userId)
+		end,
+		warn = warn,
+	})
+	local TeleportService = game:GetService("TeleportService")
+	matchmaking = Matchmaking.new({
+		memory = game:GetService("MemoryStoreService"),
+		reserve = function(): string
+			return (TeleportService:ReserveServer(game.PlaceId))
+		end,
+		teleport = function(userIds: { number }, accessCode: string, data: any)
+			local list = {}
+			for _, uid in userIds do
+				local p = Players:GetPlayerByUserId(uid)
+				if p then
+					table.insert(list, p)
+				end
+			end
+			if #list == 0 then
+				return
+			end
+			local options: any = Instance.new("TeleportOptions")
+			options.ReservedServerAccessCode = accessCode
+			options:SetTeleportData(data)
+			TeleportService:TeleportAsync(game.PlaceId, list, options)
+		end,
+		now = function(): number
+			return workspace:GetServerTimeNow() -- the same clock on every server
+		end,
+		jobId = game.JobId,
+		newId = function(): string
+			return HttpService:GenerateGUID(false)
+		end,
+		ascending = Enum.SortDirection.Ascending,
+		warn = warn,
+	})
+end
+
 -- Match state -----------------------------------------------------------------------
-local init = Map.initialState(map)
+local table_ = Seats.new(factionIds)
+
 local match = {
+	number = 0, -- games played on this server
 	year = 1,
 	season = "Spring" :: string, -- Spring/Autumn, or Round/Final round in blitz
 	phase = "lobby" :: "lobby" | "orders" | "retreats" | "muster" | "over",
 	deadline = 0,
-	units = init.units,
-	owners = init.owners,
-	seats = {} :: { [string]: number }, -- faction -> userId
+	units = {} :: any,
+	owners = {} :: any,
+	seats = {} :: { [string]: number }, -- faction -> userId of people present
 	ready = {} :: { [string]: boolean },
 	pending = {} :: { [string]: any }, -- faction -> submitted orders for the current phase
+	submitted = {} :: { [string]: boolean }, -- people who sent anything this round
 	lastResolution = nil :: any,
 	retreatOptions = {} :: { [string]: { string } },
 	dislodged = {} :: any,
 	winner = nil :: string?,
 	-- blitz
 	game = nil :: any, -- Blitz.Game
+	bots = nil :: any, -- BotSeats.Controller
 	clock = nil :: any, -- Blitz.Clock for the current round or retreat window
 	readyNeeds = nil :: { [string]: boolean }?, -- retreat window: only these factions need to be ready
 	builds = {} :: { [string]: any }, -- faction -> hidden builds
 	disbands = {} :: { [string]: any }, -- faction -> units picked to disband
 	lastReport = nil :: any, -- Blitz.RoundReport of the last round (builds, explain, retreats)
+	eliminatedRound = {} :: { [string]: number },
+	results = nil :: any, -- after a game: places, rating changes, ranked
 }
+
+local function resetMatch()
+	local init = Map.initialState(map)
+	match.year, match.season, match.phase = 1, "Spring", "lobby"
+	match.deadline = 0
+	match.units, match.owners = init.units, init.owners
+	match.ready, match.pending, match.submitted = {}, {}, {}
+	match.lastResolution, match.lastReport = nil, nil
+	match.retreatOptions, match.dislodged = {}, {}
+	match.winner = nil
+	match.game, match.clock, match.readyNeeds = nil, nil, nil
+	match.bots = BotSeats.new(map, math.random(1, 2 ^ 30))
+	match.builds, match.disbands = {}, {}
+	match.eliminatedRound = {}
+	match.results = nil
+end
+resetMatch()
+
+local function inGame(): boolean
+	return match.phase ~= "lobby" and match.phase ~= "over"
+end
+
+local function syncSeats()
+	match.seats = Seats.humans(table_)
+end
 
 local function factionOf(player: Player): string?
 	if player == nil then
 		return nil
 	end
-	for f, uid in match.seats do
-		if uid == player.UserId then
-			return f
-		end
+	local f = Seats.factionOf(table_, player.UserId)
+	if f and not table_.seats[f].away then
+		return f
 	end
 	return nil
 end
 
--- Seated, connected, surviving factions: the ones whose ready counts.
+-- Seated, present, surviving people: the ones whose ready counts. Players on autopilot
+-- don't hold up the round; they count again as soon as they give an order.
 local function activeFactions(): { string }
 	local alive = if match.game then Blitz.survivors(match.game) else nil
 	local out = {}
-	for f, uid in match.seats do
+	for f, uid in Seats.humans(table_) do
 		local needed = match.readyNeeds == nil or match.readyNeeds[f]
-		if needed and Players:GetPlayerByUserId(uid) and (alive == nil or table.find(alive, f)) then
+		if needed and not table_.seats[f].autopilot and Players:GetPlayerByUserId(uid)
+			and (alive == nil or table.find(alive, f)) then
 			table.insert(out, f)
 		end
 	end
@@ -114,6 +265,9 @@ local function publicState()
 	local g = match.game
 	return {
 		mode = mode,
+		queue = queue,
+		press = queue ~= "gunboat",
+		gameNumber = match.number,
 		round = if g then g.round else nil,
 		maxRounds = if g then g.config.maxRounds else nil,
 		finalRound = if g then Blitz.isFinalRound(g) else nil,
@@ -137,15 +291,23 @@ local function publicState()
 		units = match.units,
 		owners = match.owners,
 		seats = match.seats,
+		-- faction -> { userId?, bot, away, autopilot }: who is a bot, who left, who is on autopilot
+		seatInfo = Seats.public(table_),
 		ready = match.ready,
 		lastResolution = match.lastResolution,
 		retreatOptions = match.retreatOptions,
 		muster = if match.phase == "muster" then Phases.musterCounts(match.units, match.owners) else nil,
 		winner = match.winner,
+		results = match.results,
 	}
 end
 
 local function broadcast()
+	syncSeats()
+	-- the round, phase and deadline also go on Workspace for the war room (wall clocks, pacts)
+	workspace:SetAttribute("Round", if match.game then match.game.round else match.year)
+	workspace:SetAttribute("Phase", match.phase)
+	workspace:SetAttribute("Deadline", match.deadline)
 	StateChanged:FireAllClients(publicState())
 end
 
@@ -160,7 +322,18 @@ GetState.OnServerInvoke = function(player: Player)
 		s.yourPeace = match.game.peace[s.you] == true
 		s.buildSites = Blitz.buildSites(match.game, s.you)
 	end
+	s.inQueue = matchmaking ~= nil and matchmaking:ticketOf(player.UserId) ~= nil
 	return s
+end
+
+local function markSubmitted(f: string)
+	match.submitted[f] = true
+	local wasAuto = table_.seats[f] and table_.seats[f].autopilot
+	Seats.active(table_, f)
+	if wasAuto then
+		log(f, "is back in control")
+		broadcast()
+	end
 end
 
 -- Orders are sanity-checked here; full legality is decided by the adjudicator.
@@ -171,6 +344,7 @@ SubmitOrders.OnServerInvoke = function(player: Player, payload: any)
 		return false, "not seated"
 	end
 	if match.phase == "orders" then
+		markSubmitted(f)
 		-- blitz payload: { orders = {...}?, builds = {...}?, disbands = {...}? }; a plain list is orders
 		local orderList = payload
 		if mode == "blitz" and (payload.orders ~= nil or payload.builds ~= nil or payload.disbands ~= nil) then
@@ -243,8 +417,11 @@ end
 
 SetReady.OnServerEvent:Connect(function(player: Player, isReady: any)
 	local f = factionOf(player)
-	if f and match.phase ~= "lobby" then
+	if f and inGame() then
 		match.ready[f] = isReady == true
+		if isReady == true then
+			markSubmitted(f) -- "ready with no orders" is a choice to hold, not idling
+		end
 		if match.clock then
 			Blitz.setReady(match.clock, f, isReady == true, workspace:GetServerTimeNow(), activeFactions())
 			match.ready = match.clock.ready
@@ -263,35 +440,160 @@ SetPeace.OnServerEvent:Connect(function(player: Player, peace: any)
 	end
 end)
 
--- Seating ---------------------------------------------------------------------------
-local function seat(player: Player)
-	local existing = factionOf(player)
-	if existing then -- rejoining: restore their seat and channels
-		player:SetAttribute("Faction", existing)
-		task.spawn(Negotiation.onSeated, player, existing, match.seats)
+-- Profiles and leaderboards ------------------------------------------------------------------
+local function loadProfile(player: Player)
+	if leaderboards == nil then
 		return
 	end
-	for _, f in map.def.factions do
-		if match.seats[f.id] == nil then
-			match.seats[f.id] = player.UserId
-			player:SetAttribute("Faction", f.id)
-			log("seated", player.Name, "as", f.id)
-			task.spawn(Negotiation.onSeated, player, f.id, match.seats)
-			broadcast()
-			return
-		end
-	end
-	player:SetAttribute("Faction", "spectator")
-	log(player.Name, "is spectating (all seats taken)")
+	local p = leaderboards:load(player.UserId)
+	player:SetAttribute("GamesPlayed", p.games) -- 0 = first game: the client shows tips
+	player:SetAttribute("Wins", p.wins)
+	player:SetAttribute("Rating", p.rating[queue] or Rating.config.start)
 end
 
-Players.PlayerAdded:Connect(seat)
+GetLeaderboard.OnServerInvoke = function(_player: Player, board: any, count: any)
+	if leaderboards == nil or typeof(board) ~= "string" then
+		return {}
+	end
+	return leaderboards:top(board, if typeof(count) == "number" then count else nil)
+end
+
+GetProfile.OnServerInvoke = function(player: Player): any
+	if leaderboards == nil then
+		return nil
+	end
+	local p = leaderboards:load(player.UserId)
+	return { games = p.games, wins = p.wins, rating = p.rating, best = p.best }
+end
+
+-- Chat ability, for the queue default and the HUD ------------------------------------------
+local function checkChat(player: Player)
+	local ok, can = pcall(function()
+		return game:GetService("TextChatService"):CanUserChatAsync(player.UserId)
+	end)
+	player:SetAttribute("CanChat", if ok then can == true else true)
+end
+
+-- Seating ---------------------------------------------------------------------------
+local function dressSeat(player: Player, f: string?)
+	if f == nil then
+		player:SetAttribute("Faction", "spectator")
+		player:SetAttribute("FactionColor", nil)
+		return
+	end
+	local def = map.factions[f]
+	if def then
+		player:SetAttribute("FactionColor", Color3.fromRGB(def.color.r, def.color.g, def.color.b))
+	end
+	player:SetAttribute("Faction", f)
+	syncSeats()
+	task.spawn(Negotiation.onSeated, player, f, match.seats)
+end
+
+local function seat(player: Player)
+	if mode == "classic" and inGame() and Seats.factionOf(table_, player.UserId) == nil then
+		dressSeat(player, nil)
+		log(player.Name, "is spectating (classic game in progress)")
+		return
+	end
+	local g = match.game
+	local f, how = Seats.join(
+		table_,
+		player.UserId,
+		inGame(),
+		if g then g.round else nil,
+		if g then Blitz.survivors(g) else nil,
+		if g then Blitz.strongholdCounts(g) else nil
+	)
+	dressSeat(player, f)
+	if f then
+		log("seated", player.Name, "as", f, "(" .. how .. ")")
+	else
+		log(player.Name, "is spectating (no seat free)")
+	end
+	broadcast()
+end
+
+Players.PlayerAdded:Connect(function(player: Player)
+	readTeleportData(player)
+	task.spawn(checkChat, player)
+	task.spawn(loadProfile, player)
+	seat(player)
+end)
 for _, p in Players:GetPlayers() do
+	readTeleportData(p)
+	task.spawn(checkChat, p)
+	task.spawn(loadProfile, p)
 	seat(p)
 end
--- A player who leaves keeps their seat (rejoin resumes it); their units hold meanwhile.
+applyQueue()
 
--- Phase loop --------------------------------------------------------------------------
+Players.PlayerRemoving:Connect(function(player: Player)
+	if matchmaking then
+		local t = matchmaking:ticketOf(player.UserId)
+		if t then
+			matchmaking:cancel(t)
+		end
+	end
+	local f = Seats.leave(table_, player.UserId, inGame(), workspace:GetServerTimeNow())
+	if f then
+		log(player.Name, "left", f, if inGame() then "(a bot covers until they return)" else "")
+		if match.clock then
+			match.clock.ready[f] = nil
+		end
+		broadcast()
+	end
+	if leaderboards then
+		leaderboards:forget(player.UserId)
+	end
+end)
+
+-- Queues (live servers) -----------------------------------------------------------------------
+JoinQueue.OnServerInvoke = function(player: Player, requested: any): any
+	if matchmaking == nil then
+		return { ok = false, error = "Matchmaking runs on live servers only." }
+	end
+	local f = factionOf(player)
+	if f and inGame() then
+		return { ok = false, error = "Finish or leave your current game first." }
+	end
+	local existing = matchmaking:ticketOf(player.UserId)
+	if existing then
+		matchmaking:cancel(existing)
+	end
+	local q = Matchmaker.queueFor(if typeof(requested) == "string" then requested else nil, player:GetAttribute("CanChat") ~= false)
+	local rating = nil
+	if leaderboards then
+		rating = leaderboards:load(player.UserId).rating[q]
+	end
+	local id = matchmaking:enqueue({ player.UserId }, q, rating, player:GetAttribute("CanChat") ~= false)
+	if id == nil then
+		return { ok = false, error = "Couldn't join the queue. Try again in a moment." }
+	end
+	log(player.Name, "queued for", q)
+	return { ok = true, queue = q, eta = Matchmaker.defaults.fillAfter }
+end
+
+LeaveQueue.OnServerInvoke = function(player: Player)
+	if matchmaking then
+		local t = matchmaking:ticketOf(player.UserId)
+		if t then
+			matchmaking:cancel(t)
+		end
+	end
+	return true
+end
+
+if matchmaking then
+	task.spawn(function()
+		while true do
+			task.wait(CONFIG.matchmakingTick)
+			matchmaking:step()
+		end
+	end)
+end
+
+-- Phase loop (classic) -------------------------------------------------------------------------
 local function waitPhase(seconds: number, needs: { [string]: boolean }?)
 	log("phase", match.phase, match.season, match.year, "for", seconds, "s")
 	match.deadline = workspace:GetServerTimeNow() + seconds
@@ -300,7 +602,7 @@ local function waitPhase(seconds: number, needs: { [string]: boolean }?)
 	while workspace:GetServerTimeNow() < match.deadline do
 		local allReady = true
 		local anyone = false
-		for f, uid in match.seats do
+		for f, uid in Seats.humans(table_) do
 			if (needs == nil or needs[f]) and Players:GetPlayerByUserId(uid) then
 				anyone = true
 				if not match.ready[f] then
@@ -382,16 +684,54 @@ local function runMuster()
 end
 
 -- Blitz loop ---------------------------------------------------------------------------
+local function isHumanSeat(f: string): boolean
+	return Seats.isHuman(table_, f)
+end
+
+-- Runs a round or retreat window. Ends at the deadline, after the ready countdown, or at
+-- once when nobody who could act is here (bots never make anyone wait).
 local function blitzWindow(seconds: number, countdown: number)
 	match.clock = Blitz.newClock(workspace:GetServerTimeNow(), seconds, countdown)
 	match.ready = match.clock.ready
 	match.deadline = match.clock.endsAt
 	broadcast()
 	while not Blitz.clockDone(match.clock, workspace:GetServerTimeNow()) do
-		match.deadline = match.clock.endsAt
+		local now = workspace:GetServerTimeNow()
+		local opened = Seats.expire(table_, now)
+		if #opened > 0 then
+			log("seat open for newcomers:", table.concat(opened, ", "))
+			for _, p in Players:GetPlayers() do
+				if p:GetAttribute("Faction") == "spectator" then
+					seat(p) -- a waiting spectator takes it
+				end
+			end
+			broadcast()
+		end
+		local active = activeFactions()
+		if Seats.humanCount(table_) == 0 then
+			break -- only bots left: nobody to wait for
+		end
+		-- someone leaving can make everyone left ready: recheck
+		if #active > 0 then
+			Blitz.setReady(match.clock, active[1], match.clock.ready[active[1]] == true, now, active)
+		end
+		if match.deadline ~= match.clock.endsAt then
+			match.deadline = match.clock.endsAt
+			workspace:SetAttribute("Deadline", match.deadline)
+			broadcast()
+		end
 		task.wait(0.25)
 	end
 	match.clock = nil
+end
+
+local function trackEliminations(g: any)
+	local alive = Blitz.survivors(g)
+	for _, f in factionIds do
+		if match.eliminatedRound[f] == nil and not table.find(alive, f) then
+			match.eliminatedRound[f] = g.round
+		end
+	end
 end
 
 local function runBlitz()
@@ -401,13 +741,22 @@ local function runBlitz()
 		match.phase = "orders"
 		match.season = if Blitz.isFinalRound(g) then "Final round" else "Round"
 		match.year = g.round
-		match.pending, match.builds, match.disbands = {}, {}, {}
+		match.pending, match.builds, match.disbands, match.submitted = {}, {}, {}, {}
 		log("round", g.round, "of", g.config.maxRounds)
 		blitzWindow(g.config.roundSeconds, g.config.readyCountdown)
 
+		-- bots play empty, away and autopilot seats (and a joiner's first part-round)
+		local botFactions = {}
+		for _, f in factionIds do
+			if Seats.botPlays(table_, f, match.submitted[f] == true, g.round) then
+				table.insert(botFactions, f)
+			end
+		end
+		local botSubs = BotSeats.submissions(match.bots, g, botFactions, isHumanSeat)
 		local subs = {}
-		for _, fac in map.def.factions do
-			subs[fac.id] = { orders = match.pending[fac.id], builds = match.builds[fac.id], disbands = match.disbands[fac.id] }
+		for _, f in factionIds do
+			subs[f] = botSubs[f]
+				or { orders = match.pending[f], builds = match.builds[f], disbands = match.disbands[f] }
 		end
 		local report = Blitz.resolveRound(g, subs)
 		for _, b in report.builds do
@@ -420,28 +769,49 @@ local function runBlitz()
 		match.lastReport = report
 		match.units = g.units
 
+		local choices = BotSeats.retreats(match.bots, g, botFactions)
 		if g.stage == "retreats" then
 			match.phase = "retreats"
 			match.dislodged = report.resolution.dislodged
 			match.retreatOptions = Blitz.retreatsNeeded(g)
 			match.pending = {}
 			local needs: { [string]: boolean } = {}
-			for _, d in match.dislodged do
-				needs[d.unit.faction] = true
+			for at, d in match.dislodged do
+				if choices[at] == nil then
+					needs[d.unit.faction] = true
+				end
 			end
 			match.readyNeeds = needs
-			blitzWindow(g.config.retreatSeconds, 0)
+			if next(needs) then
+				blitzWindow(g.config.retreatSeconds, 0)
+			else
+				broadcast()
+			end
 			match.readyNeeds = nil
-		end
-		local choices = {}
-		for _, r in match.pending do
-			if match.phase == "retreats" then
+			for _, r in match.pending do
 				for at, to in r do
-					choices[at] = to
+					if choices[at] == nil then
+						choices[at] = to
+					end
 				end
 			end
 		end
+		local people = {}
+		for f in Seats.humans(table_) do
+			table.insert(people, f)
+		end
+		BotSeats.followPeace(g, botFactions, people)
 		Blitz.finishRound(g, choices)
+		local switched = Seats.recordRound(table_, match.submitted, g.round - (if g.over then 0 else 1))
+		for _, f in switched do
+			log(f, "is on autopilot")
+		end
+		local orders = {}
+		for f, s in subs do
+			orders[f] = s.orders
+		end
+		BotSeats.afterRound(match.bots, g, orders, isHumanSeat)
+		trackEliminations(g)
 		match.units, match.owners = g.units, g.owners
 		match.dislodged, match.retreatOptions = {}, {}
 	end
@@ -449,36 +819,149 @@ local function runBlitz()
 	log("game over:", g.endReason, "winners", match.winner)
 end
 
-task.spawn(function()
-	-- lobby: wait for enough players, then a short countdown
-	while true do
-		local seated = 0
-		for _ in match.seats do
-			seated += 1
-		end
-		if seated >= CONFIG.minPlayers then
-			break
-		end
-		task.wait(1)
+-- Results: placings for everyone; ratings, wins and boards for people in ranked games.
+local function recordResults()
+	local g = match.game
+	if g == nil then
+		return
 	end
-	log("enough players; starting in", CONFIG.lobbySeconds, "s")
-	match.deadline = workspace:GetServerTimeNow() + CONFIG.lobbySeconds
-	broadcast()
-	task.wait(CONFIG.lobbySeconds)
+	local result = {
+		winners = g.winners or {},
+		strongholds = Blitz.strongholdCounts(g),
+		survivors = Blitz.survivors(g),
+		eliminatedRound = match.eliminatedRound,
+	}
+	local places = Rating.placements(factionIds, result)
+	local owners: { [string]: number } = {}
+	for _, f in factionIds do
+		local uid = table_.seats[f].userId
+		if uid then
+			owners[f] = uid
+		end
+	end
+	local humans = 0
+	for _ in owners do
+		humans += 1
+	end
+	local ranked = Rating.ranked(humans)
+	local ratings = {}
+	for f, uid in owners do
+		ratings[f] = if leaderboards then leaderboards:load(uid).rating[queue] else Rating.config.start
+	end
+	local changes = if ranked then Rating.changes(factionIds, places, ratings) else {}
+	match.results = { places = places, changes = changes, ranked = ranked, queue = queue }
+	log("results:", HttpService:JSONEncode(places), if ranked then "(ranked)" else "(unranked)")
+	if leaderboards then
+		for f, uid in owners do
+			task.spawn(function()
+				local p = leaderboards:record({
+					userId = uid,
+					queue = queue,
+					won = table.find(result.winners, f) ~= nil,
+					ratingChange = changes[f] or 0,
+					ranked = ranked,
+				})
+				local player = Players:GetPlayerByUserId(uid)
+				if player then
+					player:SetAttribute("GamesPlayed", p.games)
+					player:SetAttribute("Wins", p.wins)
+					player:SetAttribute("Rating", p.rating[queue])
+				end
+			end)
+		end
+	end
+end
 
-	if mode == "blitz" then
-		runBlitz()
-	else
-		while not match.winner do
-			match.season = "Spring"
-			runOrders()
-			match.season = "Autumn"
-			runOrders()
-			runMuster()
-			match.year += 1
+-- Lobby --------------------------------------------------------------------------------------
+local function anyoneHere(): boolean
+	return Seats.humanCount(table_) > 0
+end
+
+local function waitForLobby()
+	match.phase = "lobby"
+	match.deadline = 0
+	broadcast()
+	if isReserved then
+		-- wait for the people matchmaking sent, then a short countdown
+		local giveUp = workspace:GetServerTimeNow() + CONFIG.arrivalSeconds
+		while workspace:GetServerTimeNow() < giveUp do
+			local list = expected
+			if list then
+				local missing = false
+				for _, uid in list do
+					if Seats.factionOf(table_, uid) == nil then
+						missing = true
+					end
+				end
+				if not missing then
+					break
+				end
+			end
+			task.wait(0.5)
 		end
 	end
-	match.phase = "over"
-	log("winner:", match.winner)
+	while not anyoneHere() do
+		task.wait(0.5)
+	end
+	local seconds = if isReserved then math.min(5, CONFIG.lobbySeconds) else CONFIG.lobbySeconds
+	log("starting in", seconds, "s; bots take empty seats")
+	match.deadline = workspace:GetServerTimeNow() + seconds
 	broadcast()
+	while workspace:GetServerTimeNow() < match.deadline do
+		if Seats.humanCount(table_) >= #factionIds then
+			break -- every seat taken: no need to wait
+		end
+		if not anyoneHere() then
+			match.deadline = 0
+			broadcast()
+			while not anyoneHere() do
+				task.wait(0.5)
+			end
+			match.deadline = workspace:GetServerTimeNow() + seconds
+			broadcast()
+		end
+		task.wait(0.25)
+	end
+end
+
+task.spawn(function()
+	while true do
+		match.number += 1
+		waitForLobby()
+		local bots = {}
+		for _, f in factionIds do
+			if table_.seats[f].userId == nil then
+				table.insert(bots, f)
+			end
+		end
+		log("game", match.number, "starts;", #bots, "bots:", table.concat(bots, ", "))
+
+		if mode == "blitz" then
+			runBlitz()
+			match.phase = "over"
+			recordResults()
+		else
+			while not match.winner do
+				match.season = "Spring"
+				runOrders()
+				match.season = "Autumn"
+				runOrders()
+				runMuster()
+				match.year += 1
+			end
+			match.phase = "over"
+		end
+		log("winner:", match.winner)
+		match.deadline = workspace:GetServerTimeNow() + CONFIG.resultsSeconds
+		broadcast()
+		task.wait(CONFIG.resultsSeconds)
+
+		-- next game: everyone still here plays again with a fresh power
+		Seats.reshuffle(table_)
+		resetMatch()
+		for _, p in Players:GetPlayers() do
+			dressSeat(p, factionOf(p))
+		end
+		broadcast()
+	end
 end)

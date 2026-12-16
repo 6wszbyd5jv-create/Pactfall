@@ -24,6 +24,10 @@ src/server/Negotiation.luau    Council + private parley TextChannels
 src/client/BoardController.client.luau   Camera, input, HUD; sends orders as you make them
 src/client/NegotiationController.client.luau  Pick who you're talking to
 tests/run.luau                 Adjudicator, rules, order-entry and map tests
+src/shared/Launch/             Seats (people and bots), BotSeats, Matchmaker, Rating (pure, tested)
+src/server/Launch/             Matchmaking (MemoryStore + teleports) and Leaderboards (DataStores)
+tests/launch.luau              Seats, bots in live games, matchmaking, ratings, leaderboards
+tests/sim/                     Runs the real GameService headless on a Roblox mock (sh tests/sim/run.sh)
 tools/mapgen/fivefold.py       Generates the Fivefold blitz map (shapes and adjacency) from one seed list
 tools/card.luau                Prints a map's balance card
 tools/simulate.luau            Plays bot-only blitz games and prints per-power win rates
@@ -34,8 +38,8 @@ tools/import_map.py            Converts a community .map (DPjudge format) file i
 
 ## How to play (in Studio)
 
-Open `Pactfall.rbxlx` (or `rojo serve`) and press Play. In Studio a match starts with one
-player; empty seats hold their units.
+Open `Pactfall.rbxlx` (or `rojo serve`) and press Play. In Studio a match starts 3 seconds
+after you arrive, and bots play every empty seat.
 
 - **Drag** one of your units onto a province: onto itself to hold, onto an empty or enemy
   province to move or attack, where another of your units is attacking to support it, onto
@@ -74,6 +78,56 @@ Fivefold unless the Workspace attribute `Map` names another map; classic plays E
 - Every resolution carries `explain`: each contested province with attackers, defender,
   strengths and the supports that counted, every support's status (counted, cut, dislodged,
   void, unused) with who cut it, and whether each ferry route held. Playback narrates from it.
+
+## Launch: bots, queues, matchmaking, leaderboards
+
+Nobody waits. Every server runs game after game:
+
+- **Lobby**: once someone is here, a 20-second countdown (3 s in Studio) starts the game; it
+  starts at once if every seat is taken. People get random powers; **bots take every empty
+  seat**. Bots are the pact-keeping bots from `Core/Bot`. They make pacts only with each other
+  (a person can't see a bot's pact) and switch to peace when most surviving people are on peace.
+- **Joining mid-game**: a newcomer takes over the bot with the most strongholds among the
+  powers still alive, and the bot plays the rest of that round for them. With no bot seat
+  left, they spectate and take the next seat that opens.
+- **Leaving**: a bot covers at once. The seat is held for 2 minutes; coming back within that
+  gives it back, after that it opens to newcomers.
+- **Idle players**: after 2 rounds with no orders a player goes on **autopilot** (the bot plays
+  for them, and they no longer hold up the round's ready). Any order or Ready takes them off.
+  A single silent round just holds, as in the board game.
+- **After the game**: results (places, rating changes) show for 30 s, then a new game starts
+  with everyone still here on fresh powers.
+- **Queues**: `press` (talking) or `gunboat` (no talking: no Council or parley channels, and the
+  server's general chat only delivers between games). Public servers play the Workspace
+  attribute `Queue` (default `press`). The Workspace attribute `Press` (true/false) tells the
+  client and war room which kind of game it is.
+- **Matchmaking across servers** (live servers only): `JoinQueue(queue?)` puts a player in a
+  shared MemoryStore queue. One server at a time forms matches: a full match goes at once;
+  otherwise, after 15 s, bots fill the empty seats. Parties are never split, and ratings must
+  be close (the window widens while you wait). Players get teleported to a reserved server,
+  which waits up to 30 s for everyone matched and then starts after 5 s. Without `queue`,
+  players who can't use chat go to gunboat.
+- **Leaderboards** (live servers only): every game counts toward a player's games played
+  (the `GamesPlayed` player attribute is 0 in their first game, so the client can show tips).
+  Wins and Elo rating (separate for press and gunboat; bots play at a fixed 1000) count only
+  in **ranked** games, which need 2 or more people, so wins can't be farmed against bots.
+  Boards: `Wins`, `WeeklyWins` (resets Mondays, UTC), `Rating_press`, `Rating_gunboat`.
+
+Remotes for the client (in `ReplicatedStorage.Remotes`):
+
+| Remote | Call | Returns |
+|---|---|---|
+| `JoinQueue` | `(queue?: "press" \| "gunboat")` | `{ ok, queue?, eta?, error? }` |
+| `LeaveQueue` | `()` | `true` |
+| `GetLeaderboard` | `(board, count?)` | `{ { rank, userId, name, score } }` |
+| `GetProfile` | `()` | `{ games, wins, rating = { press, gunboat }, best }` or nil in Studio |
+
+New state fields: `queue`, `press`, `gameNumber`, `seatInfo` (faction -> `{ userId?, bot, away,
+autopilot }`), `results` (`{ places, changes, ranked, queue }` after a game) and, from
+`GetState`, `inQueue`. Player attributes: `CanChat`, `GamesPlayed`, `Wins`, `Rating`.
+
+Before publishing: enable **Studio Access to API Services** for DataStores in Studio tests, and
+set the place's **max players** to the map's seat count (5 for the Fivefold).
 
 ## Maps
 
@@ -148,6 +202,8 @@ Install the [Luau CLI](https://github.com/luau-lang/luau/releases), then from th
 
 ```
 luau tests/run.luau
+luau tests/launch.luau
+sh tests/sim/run.sh            # needs python3; runs the real server loop on a virtual clock
 ```
 
 ## Open in Studio
