@@ -5,7 +5,9 @@
 local BoardView = {}
 BoardView.__index = BoardView
 
-local Figures = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("Figures"))
+local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+local Figures = require(Shared:WaitForChild("Figures"))
+local Characters = require(Shared:WaitForChild("Characters"))
 
 local LAND_Y, SEA_Y = 1.0, 0.0
 local THICK = 1.0
@@ -69,26 +71,6 @@ local function triangle(parent: Instance, a: Vector3, b: Vector3, c: Vector3, co
 	return { w1, w2 }
 end
 
--- A flat five-pointed star lying on the board, built from ten thin triangles.
-local function star(parent: Instance, center: Vector3, radius: number, color: Color3, province: string, material: Enum.Material): { BasePart }
-	local out: { BasePart } = {}
-	local inner = radius * 0.45
-	local function point(i: number, r: number): Vector3
-		local a = math.rad(-90 + i * 36)
-		return center + Vector3.new(math.cos(a) * r, 0, math.sin(a) * r)
-	end
-	for i = 0, 9, 2 do
-		local tip, left, right = point(i, radius), point(i - 1, inner), point(i + 1, inner)
-		for _, tri in { { center, left, tip }, { center, tip, right } } do
-			for _, w in triangle(parent, tri[1], tri[2], tri[3], color, province, 0.3) do
-				w.Material = material
-				table.insert(out, w)
-			end
-		end
-	end
-	return out
-end
-
 local function bar(parent: Instance, a: Vector3, b: Vector3, width: number, color: Color3, material: Enum.Material?): Part
 	local p = Instance.new("Part")
 	p.Anchored = true
@@ -114,7 +96,7 @@ export type View = typeof(setmetatable(
 		pieces: { [string]: Model },
 		arrowFolder: Folder,
 		centers: { [string]: Vector3 },
-		markers: { [string]: { BasePart } },
+		markers: { [string]: BasePart },
 	},
 	BoardView
 ))
@@ -222,7 +204,26 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		end
 	end
 
-	-- Labels (sized in studs, so they scale with zoom) and stronghold stars.
+	-- Fort style: a home stronghold is built in its power's style; a neutral one borrows the
+	-- style of the nearest home stronghold, so each region looks of a piece.
+	local function fortStyle(id: string): string
+		local p = map.provinces[id]
+		local home = p.home
+		if home == nil then
+			local best = math.huge
+			for other, q in map.provinces do
+				if q.home and self.centers[other] and self.centers[id] then
+					local d = (self.centers[other] - self.centers[id]).Magnitude
+					if d < best then
+						best, home = d, q.home
+					end
+				end
+			end
+		end
+		return Characters.get(home or id).fort
+	end
+
+	-- Labels (sized in studs, so they scale with zoom) and stronghold forts.
 	for id, p in map.provinces do
 		local anchor = Instance.new("Part")
 		anchor.Name = id .. "_Label"
@@ -250,13 +251,12 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		text.TextTransparency = if p.kind == "sea" then 0.15 else 0
 		text.Parent = gui
 		if p.stronghold then
-			-- A big gold star on the board, with a rim in the owner's colour, so strongholds read at a glance.
-			local spot = self.centers[id] + Vector3.new(-5.2, 0, -3.6)
-			local folder = Instance.new("Folder")
-			folder.Name = id .. "_Stronghold"
-			folder.Parent = borders
-			self.markers[id] = star(folder, spot + Vector3.new(0, 0.15, 0), 3.9, Color3.fromRGB(70, 56, 40), id, Enum.Material.SmoothPlastic)
-			star(folder, spot + Vector3.new(0, 0.32, 0), 3.0, Color3.fromRGB(255, 196, 46), id, Enum.Material.Neon)
+			-- A little fort in the style of the lands it stands in, flying its owner's flag.
+			local style = fortStyle(id)
+			local fort, cloth = Figures.fort(style, self.centers[id] + Vector3.new(-5.2, 0, -3.6))
+			fort.Name = id .. "_Stronghold"
+			fort.Parent = borders
+			self.markers[id] = cloth
 		end
 	end
 	print("[Pactfall] board built:", built, "province parts")
@@ -273,12 +273,9 @@ function BoardView.setOwners(self: View, owners: { [string]: string }, factionCo
 			end
 			self.baseColor[id] = color
 		end
-		local rim = self.markers[id]
-		if rim then
-			local color = if owners[id] and factionColors[owners[id]] then factionColors[owners[id]] else Color3.fromRGB(70, 56, 40)
-			for _, w in rim do
-				w.Color = color
-			end
+		local cloth = self.markers[id]
+		if cloth then
+			cloth.Color = if owners[id] and factionColors[owners[id]] then factionColors[owners[id]] else Color3.fromRGB(236, 232, 222)
 		end
 	end
 end

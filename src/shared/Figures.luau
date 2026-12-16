@@ -227,4 +227,145 @@ function Figures.fleet(faction: string, color: Color3, at: Vector3, yaw: number?
 	return m
 end
 
+-- Strongholds -------------------------------------------------------------------------------
+
+local STONE = Color3.fromRGB(176, 168, 152)
+local STONE_DARK = Color3.fromRGB(120, 112, 100)
+local SAND = Color3.fromRGB(222, 190, 136)
+local BRICK = Color3.fromRGB(170, 70, 56)
+local WHITEWASH = Color3.fromRGB(238, 232, 220)
+local TERRACOTTA = Color3.fromRGB(196, 98, 58)
+local THATCH = Color3.fromRGB(150, 110, 60)
+local GOLD = Color3.fromRGB(232, 186, 70)
+local NEUTRAL_FLAG = Color3.fromRGB(236, 232, 222)
+
+-- A four-sided roof: apex above the centre of a w x d base at `cf`.
+local function pyramid(parent: Instance, cf: CFrame, w: number, d: number, h: number, color: Color3)
+	local x, z = w / 2, d / 2
+	local apex = (cf * CFrame.new(0, h, 0)).Position
+	local corners = {
+		(cf * CFrame.new(-x, 0, -z)).Position,
+		(cf * CFrame.new(x, 0, -z)).Position,
+		(cf * CFrame.new(x, 0, z)).Position,
+		(cf * CFrame.new(-x, 0, z)).Position,
+	}
+	for i = 1, 4 do
+		triangle(parent, corners[i], corners[i % 4 + 1], apex, color, 0.12)
+	end
+end
+
+local function battlements(parent: Instance, cf: CFrame, w: number, d: number, color: Color3)
+	local n = math.max(2, math.floor(w / 0.8))
+	for i = 0, n - 1 do
+		local x = -w / 2 + (i + 0.5) * w / n
+		if i % 2 == 0 then
+			part(parent, nil, Vector3.new(w / n, 0.4, 0.35), cf * CFrame.new(x, 0.2, -d / 2 + 0.17), color)
+			part(parent, nil, Vector3.new(w / n, 0.4, 0.35), cf * CFrame.new(x, 0.2, d / 2 - 0.17), color)
+		end
+	end
+	local m = math.max(2, math.floor(d / 0.8))
+	for i = 0, m - 1 do
+		local z = -d / 2 + (i + 0.5) * d / m
+		if i % 2 == 0 then
+			part(parent, nil, Vector3.new(0.35, 0.4, d / m), cf * CFrame.new(-w / 2 + 0.17, 0.2, z), color)
+			part(parent, nil, Vector3.new(0.35, 0.4, d / m), cf * CFrame.new(w / 2 - 0.17, 0.2, z), color)
+		end
+	end
+end
+
+local function onion(parent: Instance, cf: CFrame, size: number, color: Color3)
+	ball(parent, size, cf * CFrame.new(0, size * 0.45, 0), color)
+	cylinder(parent, size * 0.5, size * 0.12, cf * CFrame.new(0, size * 1.05, 0), GOLD, Enum.Material.Metal)
+end
+
+-- A flag on a pole standing at `cf`. Returns the cloth, which takes the owner's colour.
+local function fortFlag(parent: Instance, cf: CFrame, height: number): BasePart
+	cylinder(parent, height, 0.14, cf * CFrame.new(0, height / 2, 0), WOOD, Enum.Material.Wood)
+	ball(parent, 0.28, cf * CFrame.new(0, height + 0.08, 0), GOLD, Enum.Material.Metal)
+	return part(parent, nil, Vector3.new(1.7, 1.05, 0.1), cf * CFrame.new(0.88, height - 0.58, 0), NEUTRAL_FLAG)
+end
+
+-- A small fort in the style of the lands it stands in. Returns the model and its flag cloth.
+function Figures.fort(style: string, at: Vector3, yaw: number?): (Model, BasePart)
+	local m = Instance.new("Model")
+	local cf = CFrame.new(at) * CFrame.Angles(0, yaw or math.pi, 0)
+	local cloth: BasePart
+	if style == "palisade" then
+		-- a ring of sharpened stakes around a longhouse and a watchtower
+		for i = 0, 17 do
+			local a = i / 18 * math.pi * 2
+			if i ~= 0 then
+				local pos = cf * CFrame.new(math.sin(a) * 2.7, 0, -math.cos(a) * 2.7)
+				cylinder(m, 1.7, 0.5, pos * CFrame.new(0, 0.85, 0), WOOD, Enum.Material.Wood)
+				ball(m, 0.42, pos * CFrame.new(0, 1.75, 0), WOOD:Lerp(Color3.new(0, 0, 0), 0.2), Enum.Material.Wood)
+			end
+		end
+		part(m, nil, Vector3.new(2.6, 1.1, 1.6), cf * CFrame.new(-0.4, 0.55, 0.7), WOOD, Enum.Material.Wood)
+		pyramid(m, cf * CFrame.new(-0.4, 1.1, 0.7), 2.9, 1.9, 1.0, THATCH)
+		for _, c in { { -0.5, -0.5 }, { 0.5, -0.5 }, { -0.5, 0.5 }, { 0.5, 0.5 } } do
+			cylinder(m, 3.2, 0.22, cf * CFrame.new(1.2 + c[1], 1.6, -1.0 + c[2]), WOOD, Enum.Material.Wood)
+		end
+		part(m, nil, Vector3.new(1.5, 0.2, 1.5), cf * CFrame.new(1.2, 3.2, -1.0), WOOD:Lerp(Color3.new(1, 1, 1), 0.1), Enum.Material.WoodPlanks)
+		pyramid(m, cf * CFrame.new(1.2, 3.3, -1.0), 1.7, 1.7, 0.9, THATCH)
+		cloth = fortFlag(m, cf * CFrame.new(1.2, 4.1, -1.0), 2.2)
+	elseif style == "walled" then
+		-- a walled hill town: terracotta roofs and a tall bell tower
+		part(m, nil, Vector3.new(5.6, 0.4, 5.6), cf * CFrame.new(0, 0.2, 0), STONE_DARK)
+		for _, w in { { 0, -2.6, 5.6, 0.4 }, { 0, 2.6, 5.6, 0.4 }, { -2.6, 0, 0.4, 5.6 }, { 2.6, 0, 0.4, 5.6 } } do
+			part(m, nil, Vector3.new(w[3], 1.3, w[4]), cf * CFrame.new(w[1], 0.85, w[2]), SAND)
+		end
+		for _, h in { { -1.3, 1.1, 1.4, 1.0 }, { 0.9, 1.3, 1.6, 1.2 }, { -1.2, -1.0, 1.2, 1.3 } } do
+			part(m, nil, Vector3.new(h[3], h[4], 1.2), cf * CFrame.new(h[1], 0.4 + h[4] / 2, h[2]), WHITEWASH)
+			pyramid(m, cf * CFrame.new(h[1], 0.4 + h[4], h[2]), h[3] + 0.2, 1.4, 0.5, TERRACOTTA)
+		end
+		part(m, nil, Vector3.new(1.2, 4.4, 1.2), cf * CFrame.new(1.2, 2.6, -1.1), SAND)
+		part(m, nil, Vector3.new(1.3, 0.5, 1.3), cf * CFrame.new(1.2, 4.2, -1.1), DARK)
+		pyramid(m, cf * CFrame.new(1.2, 4.8, -1.1), 1.4, 1.4, 1.0, TERRACOTTA)
+		cloth = fortFlag(m, cf * CFrame.new(1.2, 5.7, -1.1), 1.9)
+	elseif style == "kasbah" then
+		-- sandstone walls with tapering corner towers, a dome and a minaret
+		part(m, nil, Vector3.new(4.6, 1.9, 4.6), cf * CFrame.new(0, 0.95, 0), SAND)
+		part(m, nil, Vector3.new(1.0, 1.2, 0.2), cf * CFrame.new(0, 0.6, -2.32), DARK)
+		for _, c in { { -2.3, -2.3 }, { 2.3, -2.3 }, { -2.3, 2.3 }, { 2.3, 2.3 } } do
+			part(m, nil, Vector3.new(1.2, 2.6, 1.2), cf * CFrame.new(c[1], 1.3, c[2]), SAND:Lerp(Color3.new(0, 0, 0), 0.08))
+			battlements(m, cf * CFrame.new(c[1], 2.6, c[2]), 1.2, 1.2, SAND)
+		end
+		cylinder(m, 0.8, 2.2, cf * CFrame.new(-0.4, 2.3, 0.4), WHITEWASH)
+		ball(m, 2.2, cf * CFrame.new(-0.4, 2.7, 0.4), WHITEWASH)
+		cylinder(m, 4.6, 0.75, cf * CFrame.new(1.3, 4.2, -1.3), SAND)
+		cylinder(m, 0.3, 1.0, cf * CFrame.new(1.3, 5.6, -1.3), SAND:Lerp(Color3.new(0, 0, 0), 0.15))
+		ball(m, 0.8, cf * CFrame.new(1.3, 6.5, -1.3), WHITEWASH)
+		cloth = fortFlag(m, cf * CFrame.new(1.3, 6.8, -1.3), 1.6)
+	elseif style == "onion" then
+		-- red brick walls with round towers under onion domes, and a gold-domed church
+		for _, w in { { 0, -2.4, 4.8, 0.45 }, { 0, 2.4, 4.8, 0.45 }, { -2.4, 0, 0.45, 4.8 }, { 2.4, 0, 0.45, 4.8 } } do
+			part(m, nil, Vector3.new(w[3], 1.5, w[4]), cf * CFrame.new(w[1], 0.75, w[2]), BRICK)
+		end
+		local towerColors = { Color3.fromRGB(70, 140, 90), Color3.fromRGB(60, 110, 180), BRICK, Color3.fromRGB(70, 140, 90) }
+		for i, c in { { -2.4, -2.4 }, { 2.4, -2.4 }, { -2.4, 2.4 }, { 2.4, 2.4 } } do
+			cylinder(m, 2.4, 1.1, cf * CFrame.new(c[1], 1.2, c[2]), BRICK)
+			onion(m, cf * CFrame.new(c[1], 2.4, c[2]), 1.0, towerColors[i])
+		end
+		part(m, nil, Vector3.new(1.8, 3.2, 1.8), cf * CFrame.new(0, 1.6, 0), WHITEWASH)
+		cylinder(m, 0.9, 1.3, cf * CFrame.new(0, 3.6, 0), WHITEWASH)
+		onion(m, cf * CFrame.new(0, 4.0, 0), 1.6, GOLD)
+		cloth = fortFlag(m, cf * CFrame.new(0.95, 3.2, 0.95), 2.6)
+	else -- keep: a stone keep inside a curtain wall with round corner turrets
+		for _, w in { { 0, -2.4, 4.8, 0.5 }, { 0, 2.4, 4.8, 0.5 }, { -2.4, 0, 0.5, 4.8 }, { 2.4, 0, 0.5, 4.8 } } do
+			part(m, nil, Vector3.new(w[3], 1.4, w[4]), cf * CFrame.new(w[1], 0.7, w[2]), STONE)
+		end
+		battlements(m, cf * CFrame.new(0, 1.4, 0), 5.3, 5.3, STONE)
+		part(m, nil, Vector3.new(1.1, 1.1, 0.3), cf * CFrame.new(0, 0.55, -2.55), DARK)
+		for _, c in { { -2.4, -2.4 }, { 2.4, -2.4 }, { -2.4, 2.4 }, { 2.4, 2.4 } } do
+			cylinder(m, 2.1, 1.3, cf * CFrame.new(c[1], 1.05, c[2]), STONE_DARK)
+			pyramid(m, cf * CFrame.new(c[1], 2.1, c[2]), 1.4, 1.4, 1.1, Color3.fromRGB(70, 84, 120))
+		end
+		part(m, nil, Vector3.new(2.4, 3.8, 2.4), cf * CFrame.new(0, 1.9, 0.2), STONE)
+		battlements(m, cf * CFrame.new(0, 3.8, 0.2), 2.4, 2.4, STONE)
+		part(m, nil, Vector3.new(0.5, 0.8, 0.1), cf * CFrame.new(0, 2.6, -1.01), DARK)
+		cloth = fortFlag(m, cf * CFrame.new(0, 3.8, 0.2), 2.4)
+	end
+	return m, cloth
+end
+
 return Figures
