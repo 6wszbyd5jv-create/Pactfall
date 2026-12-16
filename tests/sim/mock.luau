@@ -361,6 +361,7 @@ local services = {
 	Players = Players,
 	ReplicatedStorage = ReplicatedStorage,
 	ServerScriptService = ServerScriptService,
+	ServerStorage = newInstance("ServerStorage", "ServerStorage"),
 	RunService = RunService,
 	HttpService = HttpService,
 	TextChatService = TextChatService,
