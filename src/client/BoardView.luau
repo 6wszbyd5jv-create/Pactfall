@@ -86,6 +86,50 @@ local function bar(parent: Instance, a: Vector3, b: Vector3, width: number, colo
 	return p
 end
 
+local ROCK = Color3.fromRGB(128, 118, 106)
+local ROCK_DARK = Color3.fromRGB(98, 90, 82)
+local SNOW = Color3.fromRGB(246, 246, 250)
+
+-- A small mountain knot of radius r on a province corner (y is the ground level).
+function BoardView.peak(parent: Instance, at: Vector3, r: number, islet: boolean)
+	local m = Instance.new("Model")
+	m.Name = "Peak"
+	local function cone(base: Vector3, radius: number, height: number, color: Color3)
+		-- a square pyramid turned 45 degrees reads as a rocky peak
+		local apex = base + Vector3.new(0, height, 0)
+		local pts = {}
+		for i = 0, 3 do
+			local a = math.rad(45 + i * 90)
+			table.insert(pts, base + Vector3.new(math.cos(a) * radius, 0, math.sin(a) * radius))
+		end
+		for i = 1, 4 do
+			for _, w in triangle(m, pts[i], pts[i % 4 + 1], apex, if i % 2 == 0 then color else color:Lerp(Color3.new(0, 0, 0), 0.12), "", 0.15) do
+				w:SetAttribute("Province", nil)
+				w.CanQuery = false
+			end
+		end
+		return apex
+	end
+	local top = at.Y + THICK / 2
+	-- fill the hole in the provinces with a rock (or sand-ringed islet) disc
+	local disc = Instance.new("Part")
+	disc.Shape = Enum.PartType.Cylinder
+	disc.Anchored, disc.CanCollide, disc.CanQuery, disc.CastShadow = true, false, false, false
+	disc.Material = Enum.Material.SmoothPlastic
+	disc.Color = if islet then Color3.fromRGB(222, 200, 150) else ROCK_DARK
+	disc.Size = Vector3.new(THICK + 0.1, r * 2 + 0.6, r * 2 + 0.6)
+	disc.CFrame = CFrame.new(at.X, at.Y + 0.05, at.Z) * CFrame.Angles(0, 0, math.rad(90))
+	disc.Parent = m
+	local base = Vector3.new(at.X, top, at.Z)
+	local h = r * 1.5
+	cone(base + Vector3.new(r * 0.35, 0, r * 0.25), r * 0.75, h * 0.7, ROCK)
+	cone(base + Vector3.new(-r * 0.4, 0, r * 0.2), r * 0.65, h * 0.55, ROCK)
+	local apex = cone(base + Vector3.new(0, 0, -r * 0.15), r * 0.9, h, ROCK)
+	-- snow cap
+	cone(apex - Vector3.new(0, h * 0.3, 0), r * 0.9 * 0.3, h * 0.3, SNOW)
+	m.Parent = parent
+end
+
 export type View = typeof(setmetatable(
 	{} :: {
 		map: any,
@@ -140,7 +184,7 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 	local built = 0
 	for id, p in map.provinces do
 		local y = if p.kind == "sea" then SEA_Y else LAND_Y
-		local color = shade(if p.kind == "sea" then SEA_COLOR else LAND_COLOR, id, 0.12)
+		local color = shade(if p.kind == "sea" then SEA_COLOR else LAND_COLOR, id, if p.kind == "sea" then 0.12 else 0.22)
 		local folder = Instance.new("Model")
 		folder.Name = id
 		folder.Parent = shapes
@@ -155,8 +199,9 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 			end
 			for _, ring in g.rings do
 				for i = 1, #ring - 3, 2 do
-					local edge = bar(borders, Vector3.new(ring[i], y + THICK / 2, ring[i + 1]), Vector3.new(ring[i + 2], y + THICK / 2, ring[i + 3]),
-						if p.kind == "sea" then 0.25 else 0.4, if p.kind == "sea" then SEA_BORDER_COLOR else BORDER_COLOR)
+					-- land borders are thick dark lines so neighbours read apart from any angle
+					local edge = bar(borders, Vector3.new(ring[i], y + THICK / 2 + 0.05, ring[i + 1]), Vector3.new(ring[i + 2], y + THICK / 2 + 0.05, ring[i + 3]),
+						if p.kind == "sea" then 0.25 else 0.85, if p.kind == "sea" then SEA_BORDER_COLOR else BORDER_COLOR)
 					if p.kind == "sea" then
 						edge.Transparency = 0.5
 					end
@@ -180,6 +225,14 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		self.parts[id] = list
 		self.baseColor[id] = color
 		built += #list
+	end
+
+	-- Corner peaks: where two provinces that aren't neighbours meet at a point, a little
+	-- mountain (or a rocky islet at sea) sits on the corner so nobody reads them as touching.
+	if geometry and geometry._features then
+		for _, f in geometry._features do
+			BoardView.peak(borders, Vector3.new(f.x, if f.kind == "islet" then SEA_Y else LAND_Y, f.z), f.r, f.kind == "islet")
+		end
 	end
 
 	if geometry == nil then
@@ -232,7 +285,7 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		anchor.CanQuery = false
 		anchor.Transparency = 1
 		anchor.Size = Vector3.new(1, 1, 1)
-		anchor.Position = self.centers[id] + Vector3.new(0, 0.6, 3.4)
+		anchor.Position = self.centers[id] + Vector3.new(0, 0.6, 5.8)
 		anchor.Parent = borders
 		local gui = Instance.new("BillboardGui")
 		gui.Size = UDim2.new(14, 0, 2.2, 0)
@@ -253,7 +306,8 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		if p.stronghold then
 			-- A little fort in the style of the lands it stands in, flying its owner's flag.
 			local style = fortStyle(id)
-			local fort, cloth = Figures.fort(style, self.centers[id] + Vector3.new(-5.2, 0, -3.6))
+			local fort, cloth = Figures.fort(style, self.centers[id] + Vector3.new(-7.4, 0, -5.2))
+			fort:ScaleTo(1.5)
 			fort.Name = id .. "_Stronghold"
 			fort.Parent = borders
 			self.markers[id] = cloth
@@ -308,12 +362,12 @@ function BoardView.setUnits(self: View, units: { [string]: { faction: string, ki
 		local piece = if u.kind == "fleet" then Figures.fleet(u.faction, color, c, math.rad(235)) else Figures.army(u.faction, color, c)
 		piece.Name = at
 		if u.kind == "fleet" then
-			piece:ScaleTo(1.2)
+			piece:ScaleTo(1.5)
 		end
 		if u.ghost then
 			-- a fresh build: see-through until it lands, with a NEW tag
 			for _, q in piece:GetDescendants() do
-				if q:IsA("BasePart") then
+				if q:IsA("BasePart") and q.Name ~= "Root" then
 					q.Transparency = 0.45
 				end
 			end
@@ -364,9 +418,28 @@ function BoardView.animateMove(self: View, from: string, to: string, seconds: nu
 	if piece == nil or a == nil or b == nil then
 		return
 	end
-	-- March: the piece bobs along the way, like toy soldiers stepping, and lands with a little hop.
+	-- Walk: the piece turns to face where it's going, strides there (legs and arm swinging,
+	-- a little bob each step), then turns back to face the camera.
 	local start = piece:GetPivot()
 	local delta = b - a
+	local flat = Vector3.new(delta.X, 0, delta.Z)
+	local face = if flat.Magnitude > 0.01 then math.atan2(-flat.X, -flat.Z) else 0
+	local _, rest, _ = start:ToEulerAnglesYXZ()
+	local limbs: { { part: BasePart, rel: CFrame, hinge: Vector3, swing: number } } = {}
+	for _, q in piece:GetDescendants() do
+		if q:IsA("BasePart") then
+			local swing = q:GetAttribute("Swing")
+			local hinge = q:GetAttribute("Hinge")
+			if type(swing) == "number" and typeof(hinge) == "Vector3" then
+				table.insert(limbs, { part = q, rel = start:ToObjectSpace(q.CFrame), hinge = hinge, swing = swing })
+			end
+		end
+	end
+	local function turn(from: number, to: number, t: number): number
+		local d = (to - from + math.pi) % (2 * math.pi) - math.pi
+		return from + d * t
+	end
+	local steps = math.max(3, math.floor(flat.Magnitude / 4))
 	local t0 = os.clock()
 	local conn: RBXScriptConnection
 	conn = RunService.RenderStepped:Connect(function()
@@ -375,9 +448,27 @@ function BoardView.animateMove(self: View, from: string, to: string, seconds: nu
 			return
 		end
 		local t = math.clamp((os.clock() - t0) / seconds, 0, 1)
-		local eased = t * t * (3 - 2 * t)
-		local bob = math.abs(math.sin(t * math.pi * 7)) * 0.7 * (1 - t)
-		piece:PivotTo(start + delta * eased + Vector3.new(0, bob, 0))
+		-- 0-15% turn toward the target, 15-85% walk, 85-100% turn back
+		local walk = math.clamp((t - 0.15) / 0.7, 0, 1)
+		local yaw: number
+		if t < 0.15 then
+			yaw = turn(rest, face, t / 0.15)
+		elseif t > 0.85 then
+			yaw = turn(face, rest, (t - 0.85) / 0.15)
+		else
+			yaw = face
+		end
+		local phase = walk * steps * math.pi
+		local striding = walk > 0 and walk < 1
+		local bob = if striding then math.abs(math.sin(phase)) * 0.45 else 0
+		local pos = start.Position + delta * walk + Vector3.new(0, bob, 0)
+		local cf = CFrame.new(pos) * CFrame.Angles(0, yaw, 0)
+		piece:PivotTo(cf)
+		local angle = if striding then math.sin(phase) * math.rad(35) else 0
+		for _, l in limbs do
+			local base = cf * l.rel
+			l.part.CFrame = base * CFrame.new(l.hinge) * CFrame.Angles(angle * l.swing, 0, 0) * CFrame.new(-l.hinge)
+		end
 		if t >= 1 then
 			conn:Disconnect()
 		end

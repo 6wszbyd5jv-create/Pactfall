@@ -36,7 +36,7 @@ function Coach.new(gui: ScreenGui): Coach
 	local bubble = Instance.new("Frame")
 	bubble.Name = "CoachBubble"
 	bubble.AnchorPoint = Vector2.new(0.5, 1)
-	bubble.Position = UDim2.new(0.5, -160, 1, -24)
+	bubble.Position = UDim2.new(0.5, 0, 1, -24)
 	bubble.Size = UDim2.new(0.6, 0, 0, 0)
 	bubble.AutomaticSize = Enum.AutomaticSize.Y
 	local cap = Instance.new("UISizeConstraint")
@@ -63,7 +63,7 @@ function Coach.new(gui: ScreenGui): Coach
 	local card = Instance.new("Frame")
 	card.Name = "CoachCard"
 	card.AnchorPoint = Vector2.new(0.5, 0.5)
-	card.Position = UDim2.new(0.5, -160, 0.55, 0)
+	card.Position = UDim2.new(0.5, 0, 0.55, 0)
 	card.Size = UDim2.fromOffset(460, 0)
 	card.AutomaticSize = Enum.AutomaticSize.Y
 	card.BackgroundColor3 = Color3.fromRGB(255, 250, 238)
@@ -152,7 +152,7 @@ function Coach.nudge(self: Coach, key: string?, icon: string?, text: string?)
 	self.bubble.Visible = true
 	Sounds.play("pop")
 	-- pop in, then a little wiggle to catch the eye
-	local base = UDim2.new(0.5, -160, 1, -24)
+	local base = UDim2.new(0.5, 0, 1, -24)
 	self.bubble.Position = base + UDim2.fromOffset(0, 40)
 	TweenService:Create(self.bubble, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Position = base }):Play()
 	task.delay(0.4, function()
@@ -176,13 +176,14 @@ function Coach.list(self: Coach, items: { Item })
 		local f = Instance.new("Frame")
 		f.Name = "CoachStack"
 		f.BackgroundTransparency = 1
-		f.AnchorPoint = Vector2.new(0.5, 1)
-		f.Position = UDim2.new(0.5, -160, 1, -20)
+		-- top centre, under the faction strip: the bottom belongs to the action slot
+		f.AnchorPoint = Vector2.new(0.5, 0)
+		f.Position = UDim2.new(0.5, 0, 0, 136)
 		f.Size = UDim2.fromOffset(0, 0)
 		f.AutomaticSize = Enum.AutomaticSize.XY
 		local l = Ui.list(f, 6)
 		l.HorizontalAlignment = Enum.HorizontalAlignment.Center
-		l.VerticalAlignment = Enum.VerticalAlignment.Bottom
+		l.VerticalAlignment = Enum.VerticalAlignment.Top
 		f.Parent = self.bubble.Parent
 		stack = f
 	end

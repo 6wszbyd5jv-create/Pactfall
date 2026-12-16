@@ -192,7 +192,7 @@ end)
 -- Play card: shown between games -------------------------------------------------------------
 local play = Ui.card(gui, {
 	AnchorPoint = Vector2.new(0.5, 1),
-	Position = UDim2.new(0.5, -160, 1, -90),
+	Position = UDim2.new(0.5, 0, 1, -90),
 	Size = UDim2.fromOffset(380, 0),
 	BackgroundColor3 = C.bg,
 	Visible = false,

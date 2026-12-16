@@ -61,6 +61,8 @@ local camera = workspace.CurrentCamera
 local focus = Vector3.new(0, 0, 0)
 local zoom = 170
 local cameraTarget: Vector3? = nil -- playback pans here
+local zoomTarget: number? = nil -- playback zooms here
+local savedZoom: number? = nil -- the player's zoom before playback, restored after
 local revealing = false -- playback is drawing the board
 
 -- In the war room the board is only "open" while the player is at the map table
@@ -73,7 +75,11 @@ local function boardActive(): boolean
 end
 local function updateCamera()
 	camera.CameraType = Enum.CameraType.Scriptable
-	local eye = focus + Vector3.new(0, zoom, zoom * 0.45)
+	-- Tilt with zoom: a near-overhead map when zoomed out, a low side view of the little
+	-- soldiers and forts when zoomed in (like most board-war games).
+	local pitch = math.rad(40 + 22 * math.clamp((zoom - 50) / 200, 0, 1))
+	local dist = zoom * 1.1
+	local eye = focus + Vector3.new(0, math.sin(pitch) * dist, math.cos(pitch) * dist)
 	camera.CFrame = CFrame.lookAt(eye, focus)
 end
 RunService.RenderStepped:Connect(function(dt)
@@ -108,7 +114,17 @@ RunService.RenderStepped:Connect(function(dt)
 	end
 	focus += move * speed
 	if cameraTarget then
-		focus = focus:Lerp(cameraTarget, math.min(1, dt * 4))
+		focus = focus:Lerp(cameraTarget, math.min(1, dt * 3))
+	end
+	local zt = zoomTarget
+	if zt then
+		zoom += (zt - zoom) * math.min(1, dt * 2.5)
+		if math.abs(zt - zoom) < 0.5 then
+			zoom = zt
+			if not revealing then
+				zoomTarget = nil
+			end
+		end
 	end
 	updateCamera()
 end)
@@ -246,6 +262,8 @@ local function renderSheet()
 	Hud.clear(sheet)
 	local choices = builder.choices
 	sheet.Visible = choices ~= nil
+	-- the sheet takes the action slot's place at the bottom centre
+	hud.panel.Visible = choices == nil and boardActive()
 	if choices == nil then
 		return
 	end
@@ -326,7 +344,7 @@ end
 local confirmFrame = Ui.card(hud.gui, {
 	Name = "ReadyCheck",
 	AnchorPoint = Vector2.new(0.5, 0.5),
-	Position = UDim2.new(0.5, -160, 0.5, 0),
+	Position = UDim2.new(0.5, 0, 0.5, 0),
 	Size = UDim2.fromOffset(400, 0),
 	BackgroundColor3 = C.bg,
 	Visible = false,
@@ -385,7 +403,7 @@ local function renderFooter()
 				Sounds.play("ready")
 			end
 			SetReady:FireServer(not ready)
-		end, { Size = UDim2.new(1, 0, 0, 48), TextSize = 17, LayoutOrder = 1 })
+		end, { Size = UDim2.new(1, 0, 0, 60), TextSize = 24, LayoutOrder = 10 })
 		local todo = 0
 		if not ready and state.phase == "orders" then
 			for at, u in state.units or {} do
@@ -415,17 +433,24 @@ local function renderFooter()
 			Ui.corner(badge, 14)
 			Ui.stroke(badge, Color3.new(1, 1, 1), 0, 2)
 		end
-		Ui.text(footer, if ready then "Change an order to un-ready." else "All ready = round ends early.", {
-			TextSize = 12,
-			TextColor3 = C.muted,
-			TextXAlignment = Enum.TextXAlignment.Center,
-			LayoutOrder = 2,
-		})
+		if ready then
+			Ui.text(footer, "Change an order to un-ready.", {
+				TextSize = 12,
+				TextColor3 = C.muted,
+				TextXAlignment = Enum.TextXAlignment.Center,
+				LayoutOrder = 11,
+			})
+		end
+	end
+	if state.lastReport and not revealing then
+		Ui.button(footer, "▶  Replay round " .. tostring(state.lastReport.round), "ghost", function()
+			playReport(state.lastReport, true)
+		end, { Size = UDim2.new(1, 0, 0, 34), TextSize = 14, LayoutOrder = 1 })
 	end
 	if blitz and you and SetPeace and state.phase ~= "over" and state.phase ~= "lobby" then
 		-- two-segment secret switch
 		local row = Instance.new("Frame")
-		row.LayoutOrder = 3
+		row.LayoutOrder = 5
 		row.Size = UDim2.new(1, 0, 0, 40)
 		row.BackgroundColor3 = C.card
 		Ui.corner(row, 20)
@@ -454,9 +479,17 @@ local function renderFooter()
 			TextSize = 12,
 			TextColor3 = C.muted,
 			TextXAlignment = Enum.TextXAlignment.Center,
-			LayoutOrder = 4,
+			LayoutOrder = 6,
 		})
 	end
+	-- the dock's backing only shows when it holds something
+	local any = false
+	for _, c in footer:GetChildren() do
+		if c:IsA("GuiObject") then
+			any = true
+		end
+	end
+	footer.Visible = any and boardActive()
 end
 
 -- Reminders and the first-round tour -------------------------------------------------------
@@ -582,7 +615,7 @@ local function startTour()
 		{ icon = "👋", title = "Welcome, commander of " .. power .. "!", body = "<i>\"" .. ch.motto .. "\"</i>\nHold the most forts when the last round ends, and you win.", onShow = function()
 			view:attention(homes)
 		end },
-		{ icon = "🪖", title = "These are your units", body = "Your little squads are armies and your ships are fleets. Each one can move one space a round.", onShow = function()
+		{ icon = "🪖", title = "These are your units", body = "Your soldiers are armies and your ships are fleets. Each one can move one space a round.", onShow = function()
 			view:attention(mine)
 		end },
 		{ icon = "👆", title = "Drag to give orders", body = "Drag a unit onto a glowing space to move there. Drop it back on itself to hold still.", onShow = function()
@@ -590,7 +623,7 @@ local function startTour()
 		end },
 		{ icon = "🤝", title = "Two beats one", body = "Drag a second unit onto the space your first one is attacking, and it helps. The side with more help wins." },
 		{ icon = "🏰", title = "Forts make units", body = "After each round you build a new unit at a home fort for every extra fort you hold. Lose forts and you'll have to send units home." },
-		{ icon = "💬", title = "Talk, then press READY", body = "Everyone moves at the same time. Make deals, then press READY. When everyone is ready, the round ends early." },
+		{ icon = "💬", title = "Talk, then press READY", body = "Everyone moves at the same time. Make deals, then press READY at the bottom right. When everyone is ready, the round ends early." },
 		{ icon = "🎬", title = "Watch it play out", body = "Then every move plays back one at a time, so you can see who went where." },
 	}, function()
 		updateCoach()
@@ -601,57 +634,35 @@ Ui.button(hud.help, "▶  Quick tour (optional)", "primary", function()
 	startTour()
 end, { Size = UDim2.new(1, 0, 0, 40), TextSize = 15, LayoutOrder = 99 })
 
+-- Lobby: how to win, in the middle of the screen while the game gets ready
+local lobbyCard = Ui.card(hud.gui, {
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, 0, 0.38, 0),
+	Size = UDim2.fromOffset(440, 0),
+	BackgroundColor3 = C.bg,
+	Visible = false,
+})
+Ui.padding(lobbyCard, 18)
+Ui.list(lobbyCard, 8)
+Ui.heading(lobbyCard, "How to win", 0)
+for i, line in {
+	"🏰  Hold the <b>most forts</b> when the last round ends.",
+	"👆  <b>Drag</b> units to move. Everyone moves at once.",
+	"🤝  Make deals. <b>Two units beat one</b>.",
+} do
+	Ui.text(lobbyCard, line, { TextSize = 16, LayoutOrder = i })
+end
+Ui.button(lobbyCard, "▶  Quick tour (optional)", "ghost", function()
+	startTour()
+end, { Size = UDim2.new(1, 0, 0, 40), TextSize = 15, LayoutOrder = 10 })
+
 refresh = function()
 	Hud.clear(hud.panel)
 	cardOrder = 0
 	local you = state.you
 
-	-- Who you are
-	do
-		local c = card(nil)
-		local color = if you then factionColors[you] else C.muted
-		local units, strongholds = 0, 0
-		for _, u in state.units or {} do
-			if u.faction == you then
-				units += 1
-			end
-		end
-		for _, f in state.owners or {} do
-			if f == you then
-				strongholds += 1
-			end
-		end
-		Ui.text(c, "YOU COMMAND", { Font = Ui.fonts.bold, TextSize = 12, TextColor3 = C.muted, LayoutOrder = 1 })
-		Ui.text(c, if you then fname(you) else "Spectating", {
-			Font = Ui.fonts.title,
-			TextSize = 24,
-			TextColor3 = color,
-			LayoutOrder = 2,
-		})
-		if you then
-			Ui.text(c, string.format("%d forts · %d units", strongholds, units), { TextColor3 = C.muted, LayoutOrder = 3 })
-			local motto = if map.factions[you] then Characters.get(you).motto else ""
-			if motto ~= "" then
-				Ui.text(c, "<i>\"" .. motto .. "\"</i>", { TextSize = 13, TextColor3 = color:Lerp(Color3.new(1, 1, 1), 0.4), LayoutOrder = 4 })
-			end
-		end
-	end
-
-	-- Lobby: who you are and how to win, while the game gets ready
-	if state.phase == "lobby" then
-		local c = card("How to win")
-		for i, line in {
-			"🏰  Hold the <b>most forts</b> when the last round ends.",
-			"👆  <b>Drag</b> your units to move. Everyone moves at the same time.",
-			"🤝  Make deals. <b>Two units beat one</b>, so help each other.",
-			"✅  Press <b>READY</b> when you're done. If everyone is ready, the round ends early.",
-		} do
-			Ui.text(c, line, { TextSize = 15, LayoutOrder = i })
-		end
-		Ui.button(c, "▶  Quick tour (optional)", "ghost", function()
-			startTour()
-		end, { LayoutOrder = 10 })
-	end
+	-- The lobby card sits in the middle of the screen while the game gets ready
+	lobbyCard.Visible = state.phase == "lobby" and boardActive()
 
 	if state.phase == "orders" and you then
 		local n = myAllowance()
@@ -659,7 +670,10 @@ refresh = function()
 			-- builds live in the build dock (bottom left)
 		elseif blitz and n < 0 then
 			local c = card("Disbands")
-			Ui.text(c, string.format("Too few forts: disband <b>%d</b>. %d picked. Any you don't pick are chosen for you, farthest from home first.", -n, countOf(builder.disbands)), { LayoutOrder = 1 })
+			Ui.text(c, string.format("Too few forts: pick <b>%d</b> to disband (%d picked). Unpicked ones go farthest-first.", -n, countOf(builder.disbands)), { LayoutOrder = 1 })
+			for at in builder.disbands do
+				Ui.text(c, "✕ " .. pname(at), { TextColor3 = C.bad, LayoutOrder = 3 })
+			end
 			Ui.button(c, if disbandMode then "✓ Picking units" else "Pick units to disband", if disbandMode then "good" else "neutral", function()
 				disbandMode = not disbandMode
 				buildKind = nil
@@ -670,6 +684,10 @@ refresh = function()
 		if builder.selected and not builder.choices then
 			local c = card(pname(builder.selected :: string))
 			Ui.text(c, builder.mode == "move" and "Drag or click where it should go." or builder.message, { TextColor3 = C.muted, LayoutOrder = 1 })
+			local current = builder.orders[builder.selected :: string]
+			if current then
+				Ui.text(c, "Now: " .. describe(current), { TextSize = 14, LayoutOrder = 1 })
+			end
 			local row = Instance.new("Frame")
 			row.LayoutOrder = 2
 			row.Size = UDim2.new(1, 0, 0, 34)
@@ -697,28 +715,6 @@ refresh = function()
 			end)
 		end
 
-		local c = card("Your orders")
-		local list = builder:list()
-		if #list == 0 then
-			Ui.text(c, "Drag a unit to give it an order. Units without one hold.", { TextColor3 = C.muted, LayoutOrder = 1 })
-		end
-		for i, o in list do
-			Ui.button(c, describe(o) .. "", "ghost", function()
-				builder:clearOrder(o.unit)
-				sendOrders()
-			end, {
-				LayoutOrder = i,
-				TextXAlignment = Enum.TextXAlignment.Left,
-				TextSize = 14,
-				Size = UDim2.new(1, 0, 0, 32),
-			})
-		end
-		if #list > 0 then
-			Ui.text(c, "Tap an order to cancel it.", { TextColor3 = C.muted, TextSize = 12, LayoutOrder = 999 })
-		end
-		for at in builder.disbands do
-			Ui.text(c, "✕ disband " .. pname(at), { TextColor3 = C.bad, LayoutOrder = 1000 })
-		end
 	elseif state.phase == "retreats" and you then
 		local mine = myRetreats()
 		local c = card("Retreats")
@@ -740,16 +736,6 @@ refresh = function()
 		else
 			Ui.text(c, "Other players are choosing retreats.", { TextColor3 = C.muted })
 		end
-	elseif state.phase == "lobby" then
-		local c = card("Lobby")
-		Ui.text(c, "Waiting for players to join…", { TextColor3 = C.muted })
-	end
-
-	if state.lastReport then
-		local c = card("Last round")
-		Ui.button(c, "▶  Replay round " .. tostring(state.lastReport.round), "neutral", function()
-			playReport(state.lastReport, true)
-		end, { LayoutOrder = 1 })
 	end
 
 	renderFooter()
@@ -916,6 +902,8 @@ local function endReveal()
 	revealing = false
 	caption.Visible = false
 	cameraTarget = nil
+	zoomTarget = savedZoom
+	savedZoom = nil
 	refresh()
 	if state.phase == "orders" and blitz and state.round then
 		Hud.splash(hud, if state.finalRound then "FINAL ROUND" else "ROUND " .. state.round, "Talk, then give your orders")
@@ -935,6 +923,9 @@ playReport = function(report: any, force: boolean?)
 	task.spawn(function()
 		revealing = startUnits ~= nil
 		caption.Visible = true
+		if savedZoom == nil then
+			savedZoom = zoom
+		end
 		local done: { [string]: boolean } = {} -- units whose arrows are finished
 		local board = if startUnits then table.clone(startUnits) else nil
 		local function redraw()
@@ -984,6 +975,15 @@ playReport = function(report: any, force: boolean?)
 			end
 			if n > 0 and not quick then
 				cameraTarget = sum / n
+				-- move in close enough to watch the soldiers walk; wider for scenes spread out
+				local spread = 0
+				for _, at in sc.focus do
+					local c = view:centerOf(at)
+					if c then
+						spread = math.max(spread, (c - sum / n).Magnitude)
+					end
+				end
+				zoomTarget = math.clamp(55 + spread * 1.2, 55, 130)
 			end
 			if not quick then
 				view:highlight(set, sc.focus[1])
@@ -1010,18 +1010,18 @@ playReport = function(report: any, force: boolean?)
 				elseif sc.kind == "battle" or sc.kind == "moves" then
 					local province = sc.focus[1]
 					if sc.kind == "battle" and res.dislodged[province] then
-						view:removeUnit(province, 0.5 / speed)
+						view:removeUnit(province, 0.8 / speed)
 					end
 					for _, at in sc.focus do
 						local to = res.moved[at]
 						if to and (sc.kind == "moves" or to == province) and not done[at] then
-							view:animateMove(at, to, 0.8 / speed)
+							view:animateMove(at, to, 2.2 / speed)
 						end
 						done[at] = true
 					end
 					view:setOrders(revealOrders(report, board, done))
 				end
-				task.wait(1.6 / speed)
+				task.wait((if sc.kind == "battle" or sc.kind == "moves" then 2.8 else 1.6) / speed)
 			else
 				task.wait(2.5 / speed)
 			end
@@ -1430,6 +1430,8 @@ UserInputService.InputChanged:Connect(function(input, processed)
 	end
 	if input.UserInputType == Enum.UserInputType.MouseWheel and not processed then
 		zoom = math.clamp(zoom - input.Position.Z * zoom * 0.12, 25, 400)
+		zoomTarget = nil
+		savedZoom = nil
 	elseif input.UserInputType == Enum.UserInputType.MouseMovement and panning then
 		cameraTarget = nil
 		focus -= Vector3.new(input.Delta.X, 0, input.Delta.Y) * zoom * 0.003
@@ -1506,10 +1508,13 @@ applyState(state)
 -- Side panel and sheet only while the board is open (always, outside the war room).
 local function applyBoardOpen()
 	local open = boardActive()
-	local side = hud.panel.Parent :: GuiObject
-	side.Visible = open
+	hud.panel.Visible = open and not hud.sheet.Visible
+	hud.footer.Visible = open and hud.footer.Visible
 	if not open then
 		hud.sheet.Visible = false
+		lobbyCard.Visible = false
+	else
+		refresh()
 	end
 end
 -- Frame the whole board (used when the board opens, so the cut matches the table miniature).
@@ -1530,8 +1535,8 @@ local function frameBoard()
 	local view2 = camera.ViewportSize
 	local aspect = if view2.Y > 0 then view2.X / view2.Y else 16 / 9
 	local spanZ, spanX = maxZ - minZ + 30, maxX - minX + 30
-	-- visible depth at this tilt is about 1.3 x zoom
-	zoom = math.clamp(math.max(spanZ / 1.3, spanX / (1.3 * aspect)), 25, 400)
+	-- visible depth at the zoomed-out tilt is about 1.35 x zoom
+	zoom = math.clamp(math.max(spanZ / 1.35, spanX / (1.3 * aspect)), 25, 400)
 end
 
 local wasOpen = boardActive()

@@ -15,7 +15,7 @@ export type Hud = {
 	clockText: TextLabel,
 	finalBadge: TextLabel,
 	strip: Frame,
-	panel: ScrollingFrame,
+	panel: Frame,
 	footer: Frame,
 	toastFrame: Frame,
 	toastText: TextLabel,
@@ -111,47 +111,41 @@ function Hud.new(parent: Instance): Hud
 	stripLayout.Wraps = true
 	strip.Parent = gui
 
-	-- Side panel with a pinned footer (ready + peace)
-	local side = Instance.new("Frame")
-	side.AnchorPoint = Vector2.new(1, 0)
-	side.Position = UDim2.new(1, -12, 0, 60)
-	side.Size = UDim2.new(0, 310, 1, -72)
-	side.BackgroundColor3 = C.bg
-	side.BackgroundTransparency = 0.12
-	Ui.corner(side, 16)
-	Ui.stroke(side)
-	side.Parent = gui
-
+	-- No side panel: the board is the order list. Screen corners each have one job:
+	--   bottom right: the action dock (READY, peace switch, replay)
+	--   bottom centre: the action slot (selected unit, retreats, disbands, attack-or-support)
+	--   top centre, under the strip: to-do pills and the playback caption
+	--   bottom left: the build dock
 	local footer = Instance.new("Frame")
-	footer.AnchorPoint = Vector2.new(0, 1)
-	footer.Position = UDim2.new(0, 0, 1, 0)
-	footer.Size = UDim2.new(1, 0, 0, 0)
+	footer.Name = "ActionDock"
+	footer.AnchorPoint = Vector2.new(1, 1)
+	footer.Position = UDim2.new(1, -14, 1, -14)
+	footer.Size = UDim2.fromOffset(240, 0)
 	footer.AutomaticSize = Enum.AutomaticSize.Y
-	footer.BackgroundTransparency = 1
-	Ui.padding(footer, 12)
-	Ui.list(footer, 8)
-	footer.Parent = side
+	footer.BackgroundColor3 = C.bg
+	footer.BackgroundTransparency = 0.12
+	Ui.corner(footer, 18)
+	Ui.stroke(footer)
+	Ui.padding(footer, 10)
+	local dockList = Ui.list(footer, 8)
+	dockList.VerticalAlignment = Enum.VerticalAlignment.Bottom
+	footer.Parent = gui
 
-	local panel = Instance.new("ScrollingFrame")
-	panel.Size = UDim2.new(1, 0, 1, -150)
+	local panel = Instance.new("Frame")
+	panel.Name = "ActionSlot"
+	panel.AnchorPoint = Vector2.new(0.5, 1)
+	panel.Position = UDim2.new(0.5, 0, 1, -70)
+	panel.Size = UDim2.fromOffset(420, 0)
+	panel.AutomaticSize = Enum.AutomaticSize.Y
 	panel.BackgroundTransparency = 1
-	panel.BorderSizePixel = 0
-	panel.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	panel.CanvasSize = UDim2.new()
-	panel.ScrollBarThickness = 4
-	panel.ScrollBarImageColor3 = C.brass
-	Ui.padding(panel, 12)
-	Ui.list(panel, 10)
-	panel.Parent = side
-	-- keep the scroll area above the footer, whatever the footer's height
-	footer:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
-		panel.Size = UDim2.new(1, 0, 1, -footer.AbsoluteSize.Y)
-	end)
+	local slotList = Ui.list(panel, 8)
+	slotList.VerticalAlignment = Enum.VerticalAlignment.Bottom
+	panel.Parent = gui
 
 	-- Toast line
 	local toastFrame = Instance.new("Frame")
 	toastFrame.AnchorPoint = Vector2.new(0.5, 1)
-	toastFrame.Position = UDim2.new(0.5, -160, 1, -18)
+	toastFrame.Position = UDim2.new(0.5, 0, 1, -18)
 	toastFrame.Size = UDim2.fromOffset(0, 40)
 	toastFrame.AutomaticSize = Enum.AutomaticSize.X
 	toastFrame.BackgroundColor3 = C.bg
@@ -172,7 +166,7 @@ function Hud.new(parent: Instance): Hud
 	-- Attack-or-support sheet
 	local sheet = Ui.card(gui, {
 		AnchorPoint = Vector2.new(0.5, 1),
-		Position = UDim2.new(0.5, -160, 1, -70),
+		Position = UDim2.new(0.5, 0, 1, -70),
 		Size = UDim2.fromOffset(380, 0),
 		BackgroundColor3 = C.bg,
 		Visible = false,
@@ -183,7 +177,7 @@ function Hud.new(parent: Instance): Hud
 	-- Playback caption
 	local caption = Ui.card(gui, {
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, -160, 0, 132),
+		Position = UDim2.new(0.5, 0, 0, 136),
 		Size = UDim2.new(0, 620, 0, 0),
 		BackgroundColor3 = C.bg,
 		Visible = false,
@@ -228,7 +222,7 @@ function Hud.new(parent: Instance): Hud
 	-- Game-over card
 	local overlay = Ui.card(gui, {
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, -160, 0.5, 0),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
 		Size = UDim2.fromOffset(460, 0),
 		BackgroundColor3 = C.bg,
 		Visible = false,
@@ -262,8 +256,8 @@ function Hud.new(parent: Instance): Hud
 	})
 	Ui.corner(helpButton, 22)
 	local help = Ui.card(gui, {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, -160, 0, 132),
+		AnchorPoint = Vector2.new(0.5, 0.5),
+		Position = UDim2.new(0.5, 0, 0.5, 0),
 		Size = UDim2.fromOffset(440, 0),
 		BackgroundColor3 = C.bg,
 		Visible = false,
@@ -276,8 +270,8 @@ function Hud.new(parent: Instance): Hud
 		"🤝  Drag onto a space you're attacking to <b>help</b>.",
 		"🛡️  Drag onto your own unit to help it <b>hold</b>.",
 		"⛵  Drag an army across your fleets to <b>ferry</b>.",
-		"🏗️  Extra forts = <b>new units</b>. Place them from the corner.",
-		"✅  Tap <b>READY</b> when done. Peace vote is secret.",
+		"🏗️  Extra forts = <b>new units</b>. Place them from the bottom left.",
+		"✅  Tap <b>READY</b> (bottom right) when done.",
 		"🖱️  Pan: WASD or right-drag. Zoom: wheel.",
 	} do
 		Ui.text(help, line, { TextSize = 15, LayoutOrder = i })
@@ -289,7 +283,7 @@ function Hud.new(parent: Instance): Hud
 	-- Big centred splash ("ROUND 4", "ORDERS REVEALED")
 	local splashTitle = Ui.text(gui, "", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, -160, 0.4, 0),
+		Position = UDim2.new(0.5, 0, 0.4, 0),
 		Size = UDim2.fromOffset(700, 80),
 		AutomaticSize = Enum.AutomaticSize.None,
 		TextXAlignment = Enum.TextXAlignment.Center,
@@ -302,7 +296,7 @@ function Hud.new(parent: Instance): Hud
 	})
 	local splashSub = Ui.text(gui, "", {
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, -160, 0.4, 56),
+		Position = UDim2.new(0.5, 0, 0.4, 56),
 		Size = UDim2.fromOffset(700, 30),
 		AutomaticSize = Enum.AutomaticSize.None,
 		TextXAlignment = Enum.TextXAlignment.Center,

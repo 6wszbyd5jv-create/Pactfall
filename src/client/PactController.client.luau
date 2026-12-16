@@ -105,16 +105,17 @@ gui.IgnoreGuiInset = true
 gui.DisplayOrder = 6
 gui.Parent = player:WaitForChild("PlayerGui")
 
-local openButton = Ui.button(gui, "Pacts", "calm", function() end, {
-	AnchorPoint = Vector2.new(0, 1),
-	Position = UDim2.new(0, 12, 1, -18),
+-- Top right: the bottom corners belong to the build dock and the READY dock.
+local openButton = Ui.button(gui, "🤝 Pacts", "calm", function() end, {
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -14, 0, 14),
 	Size = UDim2.fromOffset(120, 44),
 	TextSize = 17,
 })
 
 local panel = Ui.card(gui, {
-	AnchorPoint = Vector2.new(0, 1),
-	Position = UDim2.new(0, 12, 1, -72),
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -14, 0, 66),
 	Size = UDim2.fromOffset(330, 0),
 	Visible = false,
 })
@@ -123,13 +124,13 @@ Ui.list(panel, 6)
 
 local offers = Instance.new("Frame") -- incoming offers, shown even when the panel is shut
 offers.BackgroundTransparency = 1
-offers.AnchorPoint = Vector2.new(0, 1)
-offers.Position = UDim2.new(0, 144, 1, -18)
+offers.AnchorPoint = Vector2.new(1, 0)
+offers.Position = UDim2.new(1, -14, 0, 66)
 offers.Size = UDim2.fromOffset(330, 0)
 offers.AutomaticSize = Enum.AutomaticSize.Y
 offers.Parent = gui
 local offersLayout = Ui.list(offers, 6)
-offersLayout.VerticalAlignment = Enum.VerticalAlignment.Bottom
+offersLayout.VerticalAlignment = Enum.VerticalAlignment.Top
 
 -- State --------------------------------------------------------------------------------------------
 local cards: { any } = {}
@@ -204,7 +205,7 @@ render = function()
 			pending += 1
 		end
 	end
-	openButton.Text = if pending > 0 then string.format("Pacts (%d)", pending) else "Pacts"
+	openButton.Text = if pending > 0 then string.format("🤝 Pacts (%d)", pending) else "🤝 Pacts"
 	renderOffers()
 	if not panel.Visible then
 		return
