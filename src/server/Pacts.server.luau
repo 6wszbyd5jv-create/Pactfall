@@ -133,13 +133,13 @@ local accepted = Instance.new("BindableFunction")
 accepted.Name = "PactfallAcceptedPacts"
 accepted.OnInvoke = function()
 	local now = round()
-	local out = {}
+	local out: { any } = {}
 	for _, p in state.pacts do
 		if p.status == "accepted" and p.round == now then
 			table.insert(out, { id = p.id, from = p.from, to = p.to, template = p.template, arg = p.arg })
 		end
 	end
-	table.sort(out, function(a, b)
+	table.sort(out, function(a: any, b: any): boolean
 		return a.id < b.id
 	end)
 	return out
