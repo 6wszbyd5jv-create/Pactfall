@@ -154,7 +154,7 @@ function Narrate.scenes(map: MapLike, report: any): { Scene }
 		table.insert(scenes, {
 			kind = "disband",
 			focus = { d.at },
-			text = fname(map, d.faction) .. " disbands its unit in " .. pname(map, d.at) .. (if d.auto then " (too few strongholds)." else "."),
+			text = fname(map, d.faction) .. " disbands its unit in " .. pname(map, d.at) .. (if d.auto then " (too few forts)." else "."),
 		})
 	end
 	if explain == nil then
@@ -276,7 +276,7 @@ function Narrate.scenes(map: MapLike, report: any): { Scene }
 		table.insert(scenes, {
 			kind = "capture",
 			focus = { at },
-			text = fname(map, c.to) .. " takes the stronghold of " .. pname(map, at)
+			text = fname(map, c.to) .. " takes the fort at " .. pname(map, at)
 				.. (if c.from then " from " .. fname(map, c.from) .. "." else "."),
 		})
 	end

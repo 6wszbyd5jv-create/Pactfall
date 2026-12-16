@@ -4,6 +4,7 @@
 
 local TweenService = game:GetService("TweenService")
 local Ui = require(script.Parent:WaitForChild("Ui"))
+local Sounds = require(script.Parent:WaitForChild("Sounds"))
 
 local C = Ui.colors
 
@@ -276,7 +277,7 @@ function Hud.new(parent: Instance): Hud
 		"Drag onto your own unit to support it <b>holding</b>.",
 		"Drag an army to a far coast to <b>ferry</b> it across your fleets.",
 		"Drop it back on itself to <b>hold</b>. Tap an order in the panel to cancel it.",
-		"Own more strongholds than units? Place <b>builds</b> from the panel.",
+		"Own more forts than units? Place <b>builds</b> from the panel.",
 		"Press <b>Ready</b> when you're done. Your <b>War/Peace</b> switch is secret.",
 		"Pan: WASD or right-drag. Zoom: mouse wheel. Esc cancels.",
 	} do
@@ -382,6 +383,7 @@ end
 
 -- Big centred title that swells in, holds and fades.
 function Hud.splash(self: Hud, title: string, sub: string?)
+	Sounds.play("swoosh")
 	local t, st = self.splashTitle, self.splashSub
 	t.Text, st.Text = title, sub or ""
 	t.TextSize = 40

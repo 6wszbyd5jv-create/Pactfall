@@ -4,6 +4,7 @@
 
 local TweenService = game:GetService("TweenService")
 local Ui = require(script.Parent:WaitForChild("Ui"))
+local Sounds = require(script.Parent:WaitForChild("Sounds"))
 
 export type Step = { icon: string, title: string, body: string, onShow: (() -> ())? }
 
@@ -149,6 +150,7 @@ function Coach.nudge(self: Coach, key: string?, icon: string?, text: string?)
 	end
 	self.key = key
 	self.bubble.Visible = true
+	Sounds.play("pop")
 	-- pop in, then a little wiggle to catch the eye
 	local base = UDim2.new(0.5, -160, 1, -24)
 	self.bubble.Position = base + UDim2.fromOffset(0, 40)

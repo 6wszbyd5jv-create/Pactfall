@@ -481,7 +481,7 @@ function OrderBuilder.toggleBuild(self: Builder, at: string, kind: string, sites
 		return true
 	end
 	if not table.find(sites, at) then
-		self.message = pn(self.map, at) .. " can't take a build (it must be an empty home stronghold you own)."
+		self.message = pn(self.map, at) .. " can't take a build (it must be an empty home fort you own)."
 		return false
 	end
 	if kind == "fleet" and self.map.provinces[at].kind ~= "coast" then
