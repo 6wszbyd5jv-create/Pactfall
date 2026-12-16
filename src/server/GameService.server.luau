@@ -263,6 +263,7 @@ local function activeFactions(): { string }
 end
 
 local function publicState()
+	syncSeats()
 	local g = match.game
 	return {
 		mode = mode,
@@ -304,7 +305,6 @@ local function publicState()
 end
 
 local function broadcast()
-	syncSeats()
 	-- the round, phase and deadline also go on Workspace for the war room (wall clocks, pacts)
 	workspace:SetAttribute("Round", if match.game then match.game.round else match.year)
 	workspace:SetAttribute("Phase", match.phase)
