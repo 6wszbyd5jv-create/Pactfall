@@ -975,65 +975,37 @@ end)
 
 local Pacts = require("../src/shared/Core/Pacts")
 
-test("pacts: offer, accept, and a truce runs out after the next round", function()
-	local book = Pacts.new()
-	local p = assert(Pacts.offer(book, "VEL", "SUN", "truce", 1))
-	eq((Pacts.offer(book, "SUN", "VEL", "truce", 1)), nil) -- already on the table
-	assert(not Pacts.respond(book, p.id, "VEL", true, 1)) -- only the other side answers
-	assert(Pacts.respond(book, p.id, "SUN", true, 1))
-	assert(Pacts.allied(book, "VEL", "SUN"))
-	Pacts.endRound(book, 1)
-	eq(p.status, "active")
-	Pacts.endRound(book, 2)
-	eq(p.status, "ended")
-end)
-
-test("pacts: unanswered offers lapse at the end of the round", function()
-	local book = Pacts.new()
-	local p = assert(Pacts.offer(book, "VEL", "SUN", "alliance", 3))
-	Pacts.endRound(book, 3)
-	eq(p.status, "ended")
-end)
-
-test("pacts: attacking an ally's unit or fort breaks the pact", function()
-	local book = Pacts.new()
-	local p = assert(Pacts.offer(book, "VEL", "SUN", "alliance", 1))
-	Pacts.respond(book, p.id, "SUN", true, 1)
+test("pacts: attacking a peace partner's unit or fort is a betrayal", function()
+	local cards = { { id = 1, from = "VEL", to = "SUN", template = "peace" } }
 	local units = { HMR = { faction = "VEL", kind = "army" }, STN = { faction = "SUN", kind = "army" } }
-	-- a move elsewhere is fine
-	eq(#Pacts.checkBetrayals(book, units, {}, { { unit = "HMR", type = "move", to = "PIN" } }), 0)
-	eq(p.status, "active")
-	-- an empty fort they own counts too
-	local b = Pacts.checkBetrayals(book, units, { MOR = "SUN" }, { { unit = "HMR", type = "move", to = "MOR" } })
+	eq(#Pacts.checkBetrayals(cards, units, {}, { { unit = "HMR", type = "move", to = "PIN" } }), 0)
+	local b = Pacts.checkBetrayals(cards, units, { MOR = "SUN" }, { { unit = "HMR", type = "move", to = "MOR" } })
 	eq(#b, 1)
 	eq(b[1].by, "VEL")
 	eq(b[1].against, "SUN")
-	eq(p.status, "broken")
-	eq(p.brokenBy, "VEL")
+	eq(b[1].kind, "peace")
 end)
 
-test("pacts: supporting an attack on your ally breaks it; ending openly does not", function()
-	local book = Pacts.new()
-	local p = assert(Pacts.offer(book, "VEL", "SUN", "truce", 1))
-	Pacts.respond(book, p.id, "SUN", true, 1)
+test("pacts: supporting an attack on your ally counts; stay-out binds the one who accepted", function()
 	local units = { HMR = { faction = "VEL", kind = "army" }, STN = { faction = "SUN", kind = "army" }, BRP = { faction = "TAR", kind = "army" } }
-	local b = Pacts.checkBetrayals(book, units, {}, { { unit = "HMR", type = "support", target = "BRP", to = "STN" } })
-	eq(#b, 1)
-	local q = assert(Pacts.offer(book, "VEL", "SUN", "alliance", 2))
-	Pacts.respond(book, q.id, "SUN", true, 2)
-	assert(Pacts.cancel(book, q.id, "SUN"))
-	eq(q.status, "ended")
-	eq(#Pacts.checkBetrayals(book, units, {}, { { unit = "HMR", type = "move", to = "STN" } }), 0)
+	local ally = { { id = 2, from = "SUN", to = "VEL", template = "ally", arg = "KES" } }
+	eq(#Pacts.checkBetrayals(ally, units, {}, { { unit = "HMR", type = "support", target = "BRP", to = "STN" } }), 1)
+	local keep = { { id = 3, from = "SUN", to = "VEL", template = "keepout", arg = "PIN" } }
+	eq(#Pacts.checkBetrayals(keep, units, {}, { { unit = "HMR", type = "move", to = "PIN" } }), 1)
+	eq(#Pacts.checkBetrayals(keep, units, {}, { { unit = "STN", type = "move", to = "PIN" } }), 0)
+	-- one card breaks once, however many orders hit it
+	local cards = { { id = 4, from = "VEL", to = "SUN", template = "peace" } }
+	eq(#Pacts.checkBetrayals(cards, units, {}, { { unit = "HMR", type = "move", to = "STN" }, { unit = "HMR", type = "support", target = "BRP", to = "STN" } }), 1)
 end)
 
 test("narrate: a broken pact gets its own scene", function()
 	local d = run({ VHA = "VEL A" }, { "VHA - HMR" })
-	local sc = Narrate.scenes(map, { resolution = d, betrayals = { { by = "VEL", against = "SUN", kind = "truce", at = "HMR", pact = 1 } } })
+	local sc = Narrate.scenes(map, { resolution = d, betrayals = { { by = "VEL", against = "SUN", kind = "peace", at = "HMR", pact = 1 } } })
 	local found = false
 	for _, x in sc do
 		if x.kind == "betrayal" then
 			found = true
-			assert(string.find(x.text, "broke its truce"), x.text)
+			assert(string.find(x.text, "broke the peace"), x.text)
 		end
 	end
 	assert(found)

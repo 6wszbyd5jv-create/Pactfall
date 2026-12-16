@@ -29,13 +29,9 @@ local SetReady = remotes:WaitForChild("SetReady") :: RemoteEvent
 local StateChanged = remotes:WaitForChild("StateChanged") :: RemoteEvent
 local GetState = remotes:WaitForChild("GetState") :: RemoteFunction
 local SetPeace = remotes:WaitForChild("SetPeace", 5) :: RemoteEvent?
-local PactEvent = remotes:WaitForChild("Pact", 5) :: RemoteEvent?
-local PactsChanged = remotes:WaitForChild("PactsChanged", 5) :: RemoteEvent?
 
 local player = Players.LocalPlayer
 local state: any = GetState:InvokeServer()
-local pacts: { any } = state.yourPacts or {}
-local pactPicking = false -- choosing a power to offer a pact to
 log("joined; faction =", state.you, "phase =", state.phase, "map =", state.mapName, "mode =", state.mode)
 
 local entry = Registry.get(state.mapName)
@@ -510,15 +506,6 @@ updateCoach = function()
 				table.insert(items, { key = "disband", icon = "📦", text = string.format("Disband %d unit%s", k, s(k)) })
 			end
 		end
-		local offers = 0
-		for _, p in pacts do
-			if p.status == "offered" and p.to == you then
-				offers += 1
-			end
-		end
-		if offers > 0 then
-			table.insert(items, { key = "pact", icon = "📜", text = string.format("Answer %d pact offer%s", offers, s(offers)) })
-		end
 		local idle: { string } = {}
 		for at, u in state.units or {} do
 			if u.faction == you and builder.orders[at] == nil then
@@ -666,86 +653,6 @@ refresh = function()
 				buildKind = nil
 				refresh()
 			end, { LayoutOrder = 2 })
-		end
-
-		-- Pacts: promises between two powers. Nobody else sees them.
-		if blitz and PactEvent then
-			local c = card("Pacts")
-			local order = 1
-			local shown = 0
-			for _, p in pacts do
-				local other = if p.from == you then p.to else p.from
-				local who = "<font color=\"" .. hex(factionColors[other] or C.text) .. "\"><b>" .. fname(other) .. "</b></font>"
-				local what = if p.kind == "truce" then "Truce" else "Alliance"
-				if p.status == "offered" and p.to == you then
-					shown += 1
-					Ui.text(c, "📜 " .. who .. " offers a <b>" .. what .. "</b>", { LayoutOrder = order })
-					local row = Instance.new("Frame")
-					row.BackgroundTransparency = 1
-					row.Size = UDim2.new(1, 0, 0, 38)
-					row.LayoutOrder = order + 1
-					Ui.list(row, 6, true)
-					row.Parent = c
-					Ui.button(row, "Accept", "good", function()
-						(PactEvent :: RemoteEvent):FireServer("respond", p.id, true)
-					end, { Size = UDim2.new(0.5, -3, 1, 0) })
-					Ui.button(row, "Decline", "neutral", function()
-						(PactEvent :: RemoteEvent):FireServer("respond", p.id, false)
-					end, { Size = UDim2.new(0.5, -3, 1, 0) })
-					order += 2
-				elseif p.status == "offered" then
-					shown += 1
-					Ui.button(c, "⏳ " .. what .. " offered to " .. fname(other) .. "  ✕", "ghost", function()
-						(PactEvent :: RemoteEvent):FireServer("cancel", p.id)
-					end, { LayoutOrder = order, TextXAlignment = Enum.TextXAlignment.Left, TextSize = 14 })
-					order += 1
-				elseif p.status == "active" then
-					shown += 1
-					local til = if p.kind == "truce" and p.untilRound then " (to round " .. p.untilRound .. ")" else ""
-					Ui.text(c, "🤝 " .. what .. " with " .. who .. til, { LayoutOrder = order })
-					order += 1
-				elseif p.status == "broken" and p.brokenBy ~= you and (state.round or 0) <= (p.round or 0) + 2 then
-					shown += 1
-					Ui.text(c, "💔 " .. who .. " broke your " .. string.lower(what), { TextColor3 = C.bad, LayoutOrder = order })
-					order += 1
-				end
-			end
-			if pactPicking then
-				Ui.text(c, "Offer to:", { TextSize = 13, TextColor3 = C.muted, LayoutOrder = 50 })
-				for _, f in map.def.factions do
-					if f.id ~= you then
-						local row = Instance.new("Frame")
-						row.BackgroundTransparency = 1
-						row.Size = UDim2.new(1, 0, 0, 36)
-						row.LayoutOrder = 51
-						Ui.list(row, 6, true)
-						row.Parent = c
-						Ui.text(row, "<font color=\"" .. hex(factionColors[f.id] or C.text) .. "\"><b>" .. f.name .. "</b></font>", { Size = UDim2.new(0.34, 0, 1, 0), AutomaticSize = Enum.AutomaticSize.None, TextSize = 14 })
-						Ui.button(row, "Truce", "calm", function()
-							pactPicking = false
-							(PactEvent :: RemoteEvent):FireServer("offer", f.id, "truce")
-							toast("Truce offered to " .. f.name)
-						end, { Size = UDim2.new(0.32, -4, 1, 0), TextSize = 14 })
-						Ui.button(row, "Alliance", "good", function()
-							pactPicking = false
-							(PactEvent :: RemoteEvent):FireServer("offer", f.id, "alliance")
-							toast("Alliance offered to " .. f.name)
-						end, { Size = UDim2.new(0.32, -4, 1, 0), TextSize = 14 })
-					end
-				end
-				Ui.button(c, "Cancel", "ghost", function()
-					pactPicking = false
-					refresh()
-				end, { LayoutOrder = 60 })
-			else
-				if shown == 0 then
-					Ui.text(c, "Promise not to attack. Breaking one shows in the replay!", { TextSize = 13, TextColor3 = C.muted, LayoutOrder = 40 })
-				end
-				Ui.button(c, "📜  Offer a pact", "primary", function()
-					pactPicking = true
-					refresh()
-				end, { LayoutOrder = 61 })
-			end
 		end
 
 		if builder.selected and not builder.choices then
@@ -1554,22 +1461,6 @@ local function applyState(s: any)
 end
 
 StateChanged.OnClientEvent:Connect(applyState)
-if PactsChanged then
-	PactsChanged.OnClientEvent:Connect(function(list: { any })
-		local had: { [number]: boolean } = {}
-		for _, p in pacts do
-			had[p.id] = true
-		end
-		for _, p in list do
-			if not had[p.id] and p.status == "offered" and p.to == state.you then
-				Sounds.play("ready")
-				toast("📜 " .. fname(p.from) .. " offers a " .. p.kind .. "!")
-			end
-		end
-		pacts = list
-		refresh()
-	end)
-end
 applyState(state)
 
 -- Side panel and sheet only while the board is open (always, outside the war room).

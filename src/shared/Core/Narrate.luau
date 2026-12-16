@@ -271,7 +271,7 @@ function Narrate.scenes(map: MapLike, report: any): { Scene }
 		table.insert(scenes, {
 			kind = "betrayal",
 			focus = { b.at },
-			text = "Betrayal! " .. fname(map, b.by) .. " broke its " .. b.kind .. " with " .. fname(map, b.against) .. ".",
+			text = "Betrayal! " .. fname(map, b.by) .. (if b.kind == "peace" then " broke the peace with " elseif b.kind == "alliance" then " broke its alliance with " else " broke its promise to " ) .. fname(map, b.against) .. ".",
 			chip = "💔",
 		})
 	end
