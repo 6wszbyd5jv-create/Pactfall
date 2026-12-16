@@ -166,12 +166,99 @@ function Coach.nudge(self: Coach, key: string?, icon: string?, text: string?)
 	end)
 end
 
+-- Show a short stack of to-do pills (most urgent first), like a phone's notifications.
+-- items: { key, icon, text }. New pills pop in; ones that are done disappear.
+export type Item = { key: string, icon: string, text: string }
+local pills: { [string]: Frame } = {}
+local stack: Frame? = nil
+function Coach.list(self: Coach, items: { Item })
+	if stack == nil then
+		local f = Instance.new("Frame")
+		f.Name = "CoachStack"
+		f.BackgroundTransparency = 1
+		f.AnchorPoint = Vector2.new(0.5, 1)
+		f.Position = UDim2.new(0.5, -160, 1, -20)
+		f.Size = UDim2.fromOffset(0, 0)
+		f.AutomaticSize = Enum.AutomaticSize.XY
+		local l = Ui.list(f, 6)
+		l.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		l.VerticalAlignment = Enum.VerticalAlignment.Bottom
+		f.Parent = self.bubble.Parent
+		stack = f
+	end
+	local host = stack :: Frame
+	host.Visible = not self.touring
+	self.bubble.Visible = false
+	local want: { [string]: number } = {}
+	for i, it in items do
+		want[it.key] = i
+	end
+	for key, pill in pills do
+		if want[key] == nil then
+			pill:Destroy()
+			pills[key] = nil
+		end
+	end
+	for i, it in items do
+		local pill = pills[it.key]
+		local fresh = pill == nil
+		if pill == nil then
+			local f = Instance.new("Frame")
+			f.BackgroundColor3 = if i == 1 then SUNNY else Color3.fromRGB(255, 246, 222)
+			f.Size = UDim2.fromOffset(0, 46)
+			f.AutomaticSize = Enum.AutomaticSize.X
+			Ui.corner(f, 23)
+			Ui.stroke(f, Color3.new(1, 1, 1), 0, 3)
+			Ui.padding(f, 16, 0)
+			Ui.list(f, 8, true)
+			Ui.text(f, it.icon, { Name = "Icon", TextSize = 24, Size = UDim2.fromOffset(30, 30), AutomaticSize = Enum.AutomaticSize.None, TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 1 })
+			Ui.text(f, it.text, {
+				Name = "Label",
+				TextSize = 19,
+				Font = Ui.fonts.button,
+				TextColor3 = INK,
+				TextWrapped = false,
+				Size = UDim2.fromOffset(0, 30),
+				AutomaticSize = Enum.AutomaticSize.X,
+				LayoutOrder = 2,
+			})
+			local sc = Instance.new("UIScale")
+			sc.Parent = f
+			f.Parent = host
+			pills[it.key] = f
+			pill = f
+		end
+		local p = pill :: Frame
+		p.LayoutOrder = i
+		p.BackgroundColor3 = if i == 1 then SUNNY else Color3.fromRGB(255, 246, 222)
+		local label = p:FindFirstChild("Label") :: TextLabel?
+		if label then
+			label.Text = it.text
+		end
+		local icon = p:FindFirstChild("Icon") :: TextLabel?
+		if icon then
+			icon.Text = it.icon
+		end
+		if fresh then
+			local sc = p:FindFirstChildOfClass("UIScale") :: UIScale
+			sc.Scale = 0.6
+			TweenService:Create(sc, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+			if i == 1 then
+				Sounds.play("pop")
+			end
+		end
+	end
+end
+
 -- Start a guided tour. onDone runs when it is finished or skipped.
 function Coach.tour(self: Coach, steps: { Step }, onDone: (() -> ())?)
 	self.steps = steps
 	self.onDone = onDone
 	self.touring = true
 	self.bubble.Visible = false
+	if stack then
+		(stack :: Frame).Visible = false
+	end
 	self.card.Visible = true
 	Coach.go(self, 1)
 end

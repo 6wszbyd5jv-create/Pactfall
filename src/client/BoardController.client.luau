@@ -309,10 +309,10 @@ local function readyWarning(): string?
 	end
 	local parts: { string } = {}
 	if idle > 0 then
-		table.insert(parts, string.format("<b>%d unit%s</b> %s no orders and will just hold.", idle, if idle == 1 then "" else "s", if idle == 1 then "has" else "have"))
+		table.insert(parts, string.format("🪖 <b>%d unit%s</b> without orders (will hold)", idle, if idle == 1 then "" else "s"))
 	end
 	if buildsLeft > 0 then
-		table.insert(parts, string.format("<b>%d build%s</b> %s not placed. We'll place %s for you.", buildsLeft, if buildsLeft == 1 then "" else "s", if buildsLeft == 1 then "is" else "are", if buildsLeft == 1 then "it" else "them"))
+		table.insert(parts, string.format("🏗️ <b>%d new unit%s</b> not placed (auto-placed)", buildsLeft, if buildsLeft == 1 then "" else "s"))
 	end
 	return if #parts > 0 then table.concat(parts, "\n") else nil
 end
@@ -328,7 +328,7 @@ local confirmFrame = Ui.card(hud.gui, {
 })
 Ui.padding(confirmFrame, 22, 18)
 Ui.list(confirmFrame, 12).HorizontalAlignment = Enum.HorizontalAlignment.Center
-Ui.text(confirmFrame, "✋ Wait a sec!", { Font = Ui.fonts.button, TextSize = 28, TextColor3 = C.brass, TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 1 })
+Ui.text(confirmFrame, "✋ Not done yet!", { Font = Ui.fonts.button, TextSize = 28, TextColor3 = C.brass, TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 1 })
 local confirmText = Ui.text(confirmFrame, "", { TextSize = 16, TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 2 })
 local confirmRow = Instance.new("Frame")
 confirmRow.BackgroundTransparency = 1
@@ -367,7 +367,7 @@ local function renderFooter()
 				waiting += 1
 			end
 		end
-		Ui.button(footer, if ready then "✓  READY  ·  tap to undo" else "READY  ·  END MY ROUND", if ready then "good" else "primary", function()
+		Ui.button(footer, if ready then "✓  READY!" else "READY", if ready then "good" else "primary", function()
 			if not ready and state.phase == "orders" then
 				local warn = readyWarning()
 				if warn then
@@ -380,7 +380,36 @@ local function renderFooter()
 			end
 			SetReady:FireServer(not ready)
 		end, { Size = UDim2.new(1, 0, 0, 48), TextSize = 17, LayoutOrder = 1 })
-		Ui.text(footer, if ready then "The round ends 5 s after everyone is ready. Changing an order un-readies you." else "Everyone ready ends the round early.", {
+		local todo = 0
+		if not ready and state.phase == "orders" then
+			for at, u in state.units or {} do
+				if u.faction == you and builder.orders[at] == nil then
+					todo += 1
+				end
+			end
+			if blitz then
+				todo += math.max(0, math.min(myAllowance(), #buildSites()) - countOf(builder.builds))
+			end
+		end
+		local readyButton = footer:FindFirstChildWhichIsA("TextButton")
+		if readyButton and todo > 0 then
+			-- a red count badge, like an app icon
+			local badge = Ui.text(readyButton, tostring(todo), {
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(1, -8, 0, 6),
+				Size = UDim2.fromOffset(28, 28),
+				AutomaticSize = Enum.AutomaticSize.None,
+				BackgroundTransparency = 0,
+				BackgroundColor3 = C.bad,
+				Font = Ui.fonts.button,
+				TextSize = 17,
+				TextXAlignment = Enum.TextXAlignment.Center,
+				ZIndex = 3,
+			})
+			Ui.corner(badge, 14)
+			Ui.stroke(badge, Color3.new(1, 1, 1), 0, 2)
+		end
+		Ui.text(footer, if ready then "Change an order to un-ready." else "All ready = round ends early.", {
 			TextSize = 12,
 			TextColor3 = C.muted,
 			TextXAlignment = Enum.TextXAlignment.Center,
@@ -415,7 +444,7 @@ local function renderFooter()
 		end
 		side("⚔  WAR", not peaceOn, "bad", false)
 		side("☮  PEACE", peaceOn, "calm", true)
-		Ui.text(footer, "Secret. When most survivors choose peace, the game ends and the leader wins.", {
+		Ui.text(footer, "Secret vote. Most on peace = game ends.", {
 			TextSize = 12,
 			TextColor3 = C.muted,
 			TextXAlignment = Enum.TextXAlignment.Center,
@@ -425,19 +454,21 @@ local function renderFooter()
 end
 
 -- Reminders and the first-round tour -------------------------------------------------------
-local function plural(n: number, one: string, many: string): string
-	return if n == 1 then one else many
-end
 
 updateCoach = function()
 	local you = state.you
 	if revealing or not boardActive() or you == nil or map.factions[you] == nil or coach.touring then
-		Coach.nudge(coach, nil)
+		Coach.list(coach, {})
 		if not coach.touring then
 			view:attention({})
 		end
 		return
 	end
+	local function s(n: number): string
+		return if n == 1 then "" else "s"
+	end
+	local items: { Coach.Item } = {}
+	local point: { string } = {}
 	local left = (state.deadline or 0) - workspace:GetServerTimeNow()
 	local ready = state.ready and state.ready[you]
 	if state.phase == "retreats" then
@@ -448,25 +479,31 @@ updateCoach = function()
 			end
 		end
 		if #need > 0 then
-			Coach.nudge(coach, "retreat" .. #need, "🏃", string.format("%d of your units %s knocked out! Tap a glowing space to retreat.", #need, plural(#need, "was", "were")))
-			view:attention(need)
-			return
+			table.insert(items, { key = "retreat", icon = "🏃", text = string.format("Pick %d retreat%s", #need, s(#need)) })
+			point = need
 		end
 	elseif state.phase == "orders" then
+		if not ready and left > 0 and left <= 30 then
+			if coach.key ~= "time" then
+				Sounds.play("bell")
+				coach.key = "time"
+			end
+			table.insert(items, { key = "time", icon = "⏰", text = string.format("%ds left!", math.ceil(left)) })
+		end
 		if blitz then
 			local n = myAllowance()
-			local placed = countOf(builder.builds)
 			local sites = buildSites()
-			if n > 0 and placed < math.min(n, #sites) then
-				local more = math.min(n, #sites) - placed
-				Coach.nudge(coach, "build" .. placed, "🏗️", string.format("You can build %d new unit%s! Pick an army or fleet in the corner, then tap a glowing fort.", more, plural(more, "", "s")))
-				view:attention(sites)
-				return
-			end
-			if n < 0 and countOf(builder.disbands) < -n then
-				Coach.nudge(coach, "disband", "📦", string.format("Too few forts for your army: pick %d unit%s to send home.", -n, plural(-n, "", "s")))
-				view:attention({})
-				return
+			local more = math.min(n, #sites) - countOf(builder.builds)
+			if n > 0 and more > 0 then
+				table.insert(items, { key = "build", icon = "🏗️", text = string.format("Place %d new unit%s", more, s(more)) })
+				for _, at in sites do
+					if builder.builds[at] == nil then
+						table.insert(point, at)
+					end
+				end
+			elseif n < 0 and countOf(builder.disbands) < -n then
+				local k = -n - countOf(builder.disbands)
+				table.insert(items, { key = "disband", icon = "📦", text = string.format("Disband %d unit%s", k, s(k)) })
 			end
 		end
 		local idle: { string } = {}
@@ -475,53 +512,38 @@ updateCoach = function()
 				table.insert(idle, at)
 			end
 		end
-		if not ready then
-			if left > 0 and left <= 30 then
-				if coach.key ~= "time" then
-					Sounds.play("bell")
-				end
-				Coach.nudge(coach, "time", "⏰", "30 seconds left! Press READY when you're done.")
-				view:attention(idle)
-				return
+		local early = (state.round or 1) <= 2
+		local supported = false
+		for _, o in builder.orders do
+			if o.type == "support" then
+				supported = true
 			end
-			-- Early rounds teach as you play: each tip shows up at the moment it's useful.
-			local early = (state.round or 1) <= 2
-			local ordered = countOf(builder.orders)
-			local supported = false
-			for _, o in builder.orders do
-				if o.type == "support" then
-					supported = true
-				end
-			end
-			if early and #idle > 0 and ordered == 0 then
-				Coach.nudge(coach, "learn-drag", "👆", "Drag one of your units onto a glowing space to move it there.")
-				view:attention(idle)
-				return
-			end
-			if early and #idle > 0 and not supported and ordered >= 1 then
-				Coach.nudge(coach, "learn-support" .. #idle, "🤝", "Tip: drag another unit onto the same target to help it. Two beats one!")
-				view:attention(idle)
-				return
-			end
-			if #idle > 0 then
-				Coach.nudge(coach, "idle" .. #idle, "👉", string.format("%d of your units %s no orders. Drag one to a glowing space, or onto itself to hold.", #idle, plural(#idle, "has", "have")))
-				view:attention(idle)
-				return
-			end
-			Coach.nudge(coach, "ready", "✅", if (state.round or 1) <= 2
-				then "All orders in! Everyone moves at once. Make deals, then press READY."
-				else "All orders in! Press READY when you're done talking.")
-			view:attention({})
-			return
 		end
-		Coach.nudge(coach, "waiting", "⏳", if (state.round or 1) <= 1
-			then "You're ready! When everyone is, the moves play out one by one."
-			else "You're ready. Waiting for the others...")
-		view:attention({})
-		return
+		if not ready and #idle > 0 then
+			table.insert(items, { key = "idle", icon = "🪖", text = string.format("%d unit%s need%s orders", #idle, s(#idle), if #idle == 1 then "s" else "") })
+			if #point == 0 then
+				point = idle
+			end
+			-- early rounds: one short tip at the moment it helps
+			if early and countOf(builder.orders) == 0 then
+				table.insert(items, { key = "tip-drag", icon = "👆", text = "Drag a unit to move it" })
+			elseif early and not supported then
+				table.insert(items, { key = "tip-support", icon = "🤝", text = "Tip: 2 units beat 1" })
+			end
+		end
+		if #items == 0 or (#items == 1 and items[1].key == "time") then
+			if ready then
+				table.insert(items, { key = "waiting", icon = "⏳", text = "Waiting for others..." })
+			else
+				table.insert(items, { key = "ready", icon = "✅", text = "All set! Tap READY" })
+			end
+		end
+		if left > 30 and coach.key == "time" then
+			coach.key = nil
+		end
 	end
-	Coach.nudge(coach, nil)
-	view:attention({})
+	Coach.list(coach, items)
+	view:attention(point)
 end
 
 local function startTour()
@@ -1245,7 +1267,7 @@ renderBuildDock = function()
 	local sites = buildSites()
 	local placed = countOf(builder.builds)
 	local left = math.max(0, math.min(n, #sites) - placed) -- sites still include placed builds
-	dockTitle.Text = if left > 0 then "NEW UNITS!" else "ALL BUILT ✓"
+	dockTitle.Text = if left > 0 then "NEW UNITS" else "ALL PLACED ✓"
 	dockCount.Text = tostring(left)
 	dockCount.TextColor3 = if left > 0 then C.text else C.good
 	if lastCount >= 0 and left ~= lastCount then
@@ -1278,9 +1300,9 @@ renderBuildDock = function()
 		end
 		tk.button.Visible = left > 0 and fleetOk
 	end
-	dockHint.Text = if left == 0 then "Tap a placed unit's fort again to take it back."
-		elseif buildKind then "Now tap a glowing fort to place your " .. buildKind .. "."
-		else "Pick one, then tap a glowing fort. Or drag it there!"
+	dockHint.Text = if left == 0 then "Tap a new unit to take it back"
+		elseif buildKind then "Tap a glowing fort"
+		else "Drag one onto a glowing fort"
 end
 
 local panning = false
@@ -1418,13 +1440,13 @@ local function applyState(s: any)
 		buildKind, disbandMode = nil, false
 		retreatPicks = {}
 		if s.phase == "orders" and blitz and s.round then
-			local sub = "Talk, then give your orders"
+			local sub = "Talk, then move"
 			if s.round == 1 and state.you and map.factions[state.you] then
-				sub = "You are " .. fname(state.you) .. ". Hold the most forts after " .. tostring(s.maxRounds or 10) .. " rounds to win!"
+				sub = "You are " .. fname(state.you) .. ". Most forts wins!"
 			end
 			Hud.splash(hud, if s.finalRound then "FINAL ROUND" else "ROUND " .. s.round, sub)
 		elseif s.phase == "retreats" and next(myRetreats()) then
-			Hud.splash(hud, "RETREAT", "Pick where your dislodged units go")
+			Hud.splash(hud, "RETREAT!", "Pick where your units flee")
 		end
 		log("phase", s.phase, s.season, s.year, "you =", state.you)
 	else

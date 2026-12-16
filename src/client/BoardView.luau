@@ -421,9 +421,39 @@ function BoardView.attention(self: View, ids: { string })
 			table.insert(rings, r)
 		end
 	end
+	-- a big bouncing arrow over the first one, so the eye goes straight there
+	local first = self.centers[ids[1]]
+	local arrow: BillboardGui? = nil
+	if first then
+		local anchor = Instance.new("Part")
+		anchor.Anchored, anchor.CanCollide, anchor.CanQuery, anchor.Transparency = true, false, false, 1
+		anchor.Size = Vector3.new(1, 1, 1)
+		anchor.Position = first + Vector3.new(0, 11, 0)
+		anchor.Parent = folder
+		local gui = Instance.new("BillboardGui")
+		gui.Size = UDim2.new(5, 0, 5, 0)
+		gui.LightInfluence = 0
+		gui.AlwaysOnTop = true
+		gui.Parent = anchor
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.fromScale(1, 1)
+		label.BackgroundTransparency = 1
+		label.Text = "▼"
+		label.TextScaled = true
+		label.Font = Enum.Font.FredokaOne
+		label.TextColor3 = Color3.fromRGB(255, 214, 92)
+		label.TextStrokeColor3 = Color3.fromRGB(60, 36, 8)
+		label.TextStrokeTransparency = 0
+		label.Parent = gui
+		arrow = gui
+	end
 	task.spawn(function()
 		local t0 = os.clock()
 		while folder.Parent do
+			local a = arrow
+			if a then
+				a.StudsOffsetWorldSpace = Vector3.new(0, math.abs(math.sin((os.clock() - t0) * 4)) * 2, 0)
+			end
 			local t = ((os.clock() - t0) * 0.9) % 1
 			for _, r in rings do
 				local d = 6.5 + t * 4

@@ -973,6 +973,59 @@ test("narrate: a dislodge, and dependent fights in order", function()
 	eq(sc[2].focus[1], "HMR")
 end)
 
+local Pacts = require("../src/shared/Core/Pacts")
+
+test("pacts: offer, accept, and a truce runs out after the next round", function()
+	local book = Pacts.new()
+	local p = assert(Pacts.offer(book, "VEL", "SUN", "truce", 1))
+	eq((Pacts.offer(book, "SUN", "VEL", "truce", 1)), nil) -- already on the table
+	assert(not Pacts.respond(book, p.id, "VEL", true, 1)) -- only the other side answers
+	assert(Pacts.respond(book, p.id, "SUN", true, 1))
+	assert(Pacts.allied(book, "VEL", "SUN"))
+	Pacts.endRound(book, 1)
+	eq(p.status, "active")
+	Pacts.endRound(book, 2)
+	eq(p.status, "ended")
+end)
+
+test("pacts: unanswered offers lapse at the end of the round", function()
+	local book = Pacts.new()
+	local p = assert(Pacts.offer(book, "VEL", "SUN", "alliance", 3))
+	Pacts.endRound(book, 3)
+	eq(p.status, "ended")
+end)
+
+test("pacts: attacking an ally's unit or fort breaks the pact", function()
+	local book = Pacts.new()
+	local p = assert(Pacts.offer(book, "VEL", "SUN", "alliance", 1))
+	Pacts.respond(book, p.id, "SUN", true, 1)
+	local units = { HMR = { faction = "VEL", kind = "army" }, STN = { faction = "SUN", kind = "army" } }
+	-- a move elsewhere is fine
+	eq(#Pacts.checkBetrayals(book, units, {}, { { unit = "HMR", type = "move", to = "PIN" } }), 0)
+	eq(p.status, "active")
+	-- an empty fort they own counts too
+	local b = Pacts.checkBetrayals(book, units, { MOR = "SUN" }, { { unit = "HMR", type = "move", to = "MOR" } })
+	eq(#b, 1)
+	eq(b[1].by, "VEL")
+	eq(b[1].against, "SUN")
+	eq(p.status, "broken")
+	eq(p.brokenBy, "VEL")
+end)
+
+test("pacts: supporting an attack on your ally breaks it; ending openly does not", function()
+	local book = Pacts.new()
+	local p = assert(Pacts.offer(book, "VEL", "SUN", "truce", 1))
+	Pacts.respond(book, p.id, "SUN", true, 1)
+	local units = { HMR = { faction = "VEL", kind = "army" }, STN = { faction = "SUN", kind = "army" }, BRP = { faction = "TAR", kind = "army" } }
+	local b = Pacts.checkBetrayals(book, units, {}, { { unit = "HMR", type = "support", target = "BRP", to = "STN" } })
+	eq(#b, 1)
+	local q = assert(Pacts.offer(book, "VEL", "SUN", "alliance", 2))
+	Pacts.respond(book, q.id, "SUN", true, 2)
+	assert(Pacts.cancel(book, q.id, "SUN"))
+	eq(q.status, "ended")
+	eq(#Pacts.checkBetrayals(book, units, {}, { { unit = "HMR", type = "move", to = "STN" } }), 0)
+end)
+
 print(string.format("%d passed, %d failed", passed, failed))
 if failed > 0 then
 	error("tests failed")
