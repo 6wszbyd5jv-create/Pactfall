@@ -5,6 +5,11 @@
 local Players = game:GetService("Players")
 local TextChatService = game:GetService("TextChatService")
 
+-- In the war room the chat follows where you stand instead (see WarRoomController).
+if workspace:GetAttribute("WarRoom") == true then
+	return
+end
+
 local player = Players.LocalPlayer
 local channels = TextChatService:WaitForChild("PactfallChannels")
 

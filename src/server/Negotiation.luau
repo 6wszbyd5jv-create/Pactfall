@@ -58,6 +58,13 @@ local function pairName(a: string, b: string): string
 end
 
 local function addUser(c: TextChannel, userId: number)
+	-- In the war room (Workspace attribute WarRoom) talk is by place instead: the hall and
+	-- each meeting room have their own channel, run by WarRoom.server, so Council and
+	-- parley channels stay empty.
+	if workspace:GetAttribute("WarRoom") == true then
+		return
+	end
+
 	for _, src in c:GetChildren() do
 		if src:IsA("TextSource") and src.UserId == userId then
 			return
