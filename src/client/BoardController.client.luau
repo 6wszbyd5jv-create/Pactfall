@@ -343,7 +343,6 @@ local function renderFooter()
 end
 
 -- Reminders and the first-round tour -------------------------------------------------------
-local tourDone = false
 local function plural(n: number, one: string, many: string): string
 	return if n == 1 then one else many
 end
@@ -400,16 +399,39 @@ local function updateCoach()
 				view:attention(idle)
 				return
 			end
+			-- Early rounds teach as you play: each tip shows up at the moment it's useful.
+			local early = (state.round or 1) <= 2
+			local ordered = countOf(builder.orders)
+			local supported = false
+			for _, o in builder.orders do
+				if o.type == "support" then
+					supported = true
+				end
+			end
+			if early and #idle > 0 and ordered == 0 then
+				Coach.nudge(coach, "learn-drag", "👆", "Drag one of your units onto a glowing space to move it there.")
+				view:attention(idle)
+				return
+			end
+			if early and #idle > 0 and not supported and ordered >= 1 then
+				Coach.nudge(coach, "learn-support" .. #idle, "🤝", "Tip: drag another unit onto the same target to help it. Two beats one!")
+				view:attention(idle)
+				return
+			end
 			if #idle > 0 then
 				Coach.nudge(coach, "idle" .. #idle, "👉", string.format("%d of your units %s no orders. Drag one to a glowing space, or onto itself to hold.", #idle, plural(#idle, "has", "have")))
 				view:attention(idle)
 				return
 			end
-			Coach.nudge(coach, "ready", "✅", "All orders in! Press READY when you're done talking.")
+			Coach.nudge(coach, "ready", "✅", if (state.round or 1) <= 2
+				then "All orders in! Everyone moves at once. Make deals, then press READY."
+				else "All orders in! Press READY when you're done talking.")
 			view:attention({})
 			return
 		end
-		Coach.nudge(coach, "waiting", "⏳", "You're ready. Waiting for the others...")
+		Coach.nudge(coach, "waiting", "⏳", if (state.round or 1) <= 1
+			then "You're ready! When everyone is, the moves play out one by one."
+			else "You're ready. Waiting for the others...")
 		view:attention({})
 		return
 	end
@@ -452,11 +474,10 @@ local function startTour()
 		{ icon = "💬", title = "Talk, then press READY", body = "Everyone moves at the same time. Make deals, then press READY. When everyone is ready, the round ends early." },
 		{ icon = "🎬", title = "Watch it play out", body = "Then every move plays back one at a time, so you can see who went where." },
 	}, function()
-		tourDone = true
 		updateCoach()
 	end)
 end
-Ui.button(hud.help, "▶  Play the tutorial", "primary", function()
+Ui.button(hud.help, "▶  Quick tour (optional)", "primary", function()
 	hud.help.Visible = false
 	startTour()
 end, { Size = UDim2.new(1, 0, 0, 40), TextSize = 15, LayoutOrder = 99 })
@@ -1105,7 +1126,11 @@ local function applyState(s: any)
 		buildKind, disbandMode = nil, false
 		retreatPicks = {}
 		if s.phase == "orders" and blitz and s.round then
-			Hud.splash(hud, if s.finalRound then "FINAL ROUND" else "ROUND " .. s.round, "Talk, then give your orders")
+			local sub = "Talk, then give your orders"
+			if s.round == 1 and state.you and map.factions[state.you] then
+				sub = "You are " .. fname(state.you) .. ". Hold the most forts after " .. tostring(s.maxRounds or 10) .. " rounds to win!"
+			end
+			Hud.splash(hud, if s.finalRound then "FINAL ROUND" else "ROUND " .. s.round, sub)
 		elseif s.phase == "retreats" and next(myRetreats()) then
 			Hud.splash(hud, "RETREAT", "Pick where your dislodged units go")
 		end
@@ -1171,9 +1196,6 @@ task.spawn(function()
 	while true do
 		renderTop()
 		applyBoardOpen()
-		if not tourDone and not coach.touring and not revealing and boardActive() and state.phase == "orders" and state.you and map.factions[state.you] then
-			startTour()
-		end
 		updateCoach()
 		task.wait(0.5)
 	end
