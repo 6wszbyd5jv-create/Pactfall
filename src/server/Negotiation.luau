@@ -9,6 +9,32 @@ local TextChatService = game:GetService("TextChatService")
 
 local Negotiation = {}
 
+-- Gunboat games have no talking: no Council or parley channels, and the server's general
+-- chat only delivers between games (lobby and results), so "gg" still works.
+local press = true
+
+local function inGame(): boolean
+	local phase = workspace:GetAttribute("Phase")
+	return phase ~= nil and phase ~= "lobby" and phase ~= "over"
+end
+
+local function guardGeneral()
+	local channels = TextChatService:FindFirstChild("TextChannels")
+	local general = channels and channels:FindFirstChild("RBXGeneral")
+	if general and general:IsA("TextChannel") then
+		general.ShouldDeliverCallback = function(): boolean
+			return press or not inGame()
+		end
+	end
+end
+
+function Negotiation.setPress(enabled: boolean)
+	press = enabled
+	guardGeneral()
+	-- the default channels can appear after this runs
+	task.delay(5, guardGeneral)
+end
+
 local folder = Instance.new("Folder")
 folder.Name = "PactfallChannels"
 folder.Parent = TextChatService
@@ -53,7 +79,12 @@ local function addUser(c: TextChannel, userId: number)
 end
 
 -- Called whenever a player takes a seat: join Council and every parley with seated rivals.
+-- In the war room (Workspace attribute WarRoom) talk is by place instead: the hall and each
+-- meeting room have their own channel, managed by WarRoom.server, so this does nothing.
 function Negotiation.onSeated(player: Player, faction: string, seats: { [string]: number })
+	if not press or workspace:GetAttribute("WarRoom") == true then
+		return
+	end
 	addUser(channel("Council"), player.UserId)
 	for other, uid in seats do
 		if other ~= faction then

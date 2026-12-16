@@ -1,0 +1,12 @@
+--!nocheck
+-- Plays bot-only blitz games and prints per-power win and survival rates.
+--   luau tools/simulate.luau -a <MapName or path> [games=1000] [seed=1] [rounds=10]
+local Bot = require("../src/shared/Core/Bot")
+local loadMap = require("./loadmap")
+
+local name, games, seed, rounds = ...
+local map, initial = loadMap(name)
+local t0 = os.clock()
+local report = Bot.batch(map, initial, tonumber(games) or 1000, tonumber(seed) or 1, { maxRounds = tonumber(rounds) or 10 })
+print(Bot.formatBatch(report))
+print(string.format("(%.1f s)", os.clock() - t0))

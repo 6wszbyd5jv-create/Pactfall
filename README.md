@@ -1,6 +1,6 @@
 # Pactfall (working title)
 
-A 2–4 player Roblox strategy game: secret simultaneous orders, open and private
+A 5-player (blitz) Roblox strategy game: secret simultaneous orders, open and private
 negotiation, one unit per province, and support decides every fight.
 
 Design doc: https://claude.ai/artifact/7dMEfmA6fJVc1w2DxAWf41
@@ -14,6 +14,8 @@ src/shared/Core/Adjudicator.luau  Order resolution (hold/move/support/ferry)
 src/shared/Core/Phases.luau    Retreats, stronghold ownership, builds/disbands, victory
 src/shared/Core/Blitz.luau     Blitz rules: timed rounds, hidden builds, random retreats, peace switch
 src/shared/Core/Narrate.luau   Turns a round's results into captioned playback scenes
+src/shared/Core/Balance.luau   Balance card: per-power structure measured against the design targets
+src/shared/Core/Bot.luau       No-chat bots with pacts and chosen enemies, and a headless game runner
 src/shared/Core/OrderBuilder.luau  Drag- and click-to-order, builds and disbands (tested)
 src/shared/Maps/               Playable maps (Europe1900 is the default) + Registry
 src/client/BoardView.luau      3D board: province shapes, units, order arrows, move animations
@@ -33,14 +35,22 @@ src/client/PactController.client.luau     Pacts button, offers with Accept/Decli
 src/client/Miniature.luau      The live miniature of the board on the conference table
 tests/warroom.luau             War room and pact tests
 tests/run.luau                 Adjudicator, rules, order-entry and map tests
+src/shared/Launch/             Seats (people and bots), BotSeats, Matchmaker, Rating (pure, tested)
+src/server/Launch/             Matchmaking (MemoryStore + teleports) and Leaderboards (DataStores)
+tests/launch.luau              Seats, bots in live games, matchmaking, ratings, leaderboards
+tests/sim/                     Runs the real GameService headless on a Roblox mock (sh tests/sim/run.sh)
+tools/mapgen/fivefold.py       Generates the Fivefold blitz map (shapes and adjacency) from one seed list
+tools/card.luau                Prints a map's balance card
+tools/simulate.luau            Plays bot-only blitz games and prints per-power win rates
+tools/calibrate.luau           Bot results on a map next to human results on the classic board
 tools/mapgen/europe.py         Generates the Europe 1900 map from Natural Earth outlines
 tools/import_map.py            Converts a community .map (DPjudge format) file into a map module
 ```
 
 ## How to play (in Studio)
 
-Open `Pactfall.rbxlx` (or `rojo serve`) and press Play. In Studio a match starts with one
-player; empty seats hold their units.
+Open `Pactfall.rbxlx` (or `rojo serve`) and press Play. In Studio a match starts 3 seconds
+after you arrive, and bots play every empty seat.
 
 - **Drag** one of your units onto a province: onto itself to hold, onto an empty or enemy
   province to move or attack, where another of your units is attacking to support it, onto
@@ -94,7 +104,8 @@ the match in a council hall. Set it to false for the plain board.
 
 ## Blitz mode (default)
 
-Set the Workspace attribute `Mode` to `classic` for Spring/Autumn turns instead.
+Set the Workspace attribute `Mode` to `classic` for Spring/Autumn turns instead. Blitz plays the
+Fivefold unless the Workspace attribute `Map` names another map; classic plays Europe1900.
 
 - 10 rounds, each a year: talks and orders share one 5-minute round. When every surviving
   player is ready, a 5-second countdown ends it early; changing orders clears your ready.
@@ -112,7 +123,74 @@ Set the Workspace attribute `Mode` to `classic` for Spring/Autumn turns instead.
   strengths and the supports that counted, every support's status (counted, cut, dislodged,
   void, unused) with who cut it, and whether each ferry route held. Playback narrates from it.
 
+## Launch: bots, queues, matchmaking, leaderboards
+
+Nobody waits. Every server runs game after game:
+
+- **Lobby**: once someone is here, a 20-second countdown (3 s in Studio) starts the game; it
+  starts at once if every seat is taken. People get random powers; **bots take every empty
+  seat**. Bots are the pact-keeping bots from `Core/Bot`. They make pacts only with each other
+  (a person can't see a bot's pact) and switch to peace when most surviving people are on peace.
+- **Joining mid-game**: a newcomer takes over the bot with the most strongholds among the
+  powers still alive, and the bot plays the rest of that round for them. With no bot seat
+  left, they spectate and take the next seat that opens.
+- **Leaving**: a bot covers at once. The seat is held for 2 minutes; coming back within that
+  gives it back, after that it opens to newcomers.
+- **Idle players**: after 2 rounds with no orders a player goes on **autopilot** (the bot plays
+  for them, and they no longer hold up the round's ready). Any order or Ready takes them off.
+  A single silent round just holds, as in the board game.
+- **After the game**: results (places, rating changes) show for 30 s, then a new game starts
+  with everyone still here on fresh powers.
+- **Queues**: `press` (talking) or `gunboat` (no talking: no Council or parley channels, and the
+  server's general chat only delivers between games). Public servers play the Workspace
+  attribute `Queue` (default `press`). The Workspace attribute `Press` (true/false) tells the
+  client and war room which kind of game it is.
+- **Matchmaking across servers** (live servers only): `JoinQueue(queue?)` puts a player in a
+  shared MemoryStore queue. One server at a time forms matches: a full match goes at once;
+  otherwise, after 15 s, bots fill the empty seats. Parties are never split, and ratings must
+  be close (the window widens while you wait). Players get teleported to a reserved server,
+  which waits up to 30 s for everyone matched and then starts after 5 s. Without `queue`,
+  players who can't use chat go to gunboat.
+- **Leaderboards** (live servers only): every game counts toward a player's games played
+  (the `GamesPlayed` player attribute is 0 in their first game, so the client can show tips).
+  Wins and Elo rating (separate for press and gunboat; bots play at a fixed 1000) count only
+  in **ranked** games, which need 2 or more people, so wins can't be farmed against bots.
+  Boards: `Wins`, `WeeklyWins` (resets Mondays, UTC), `Rating_press`, `Rating_gunboat`.
+
+Remotes for the client (in `ReplicatedStorage.Remotes`):
+
+| Remote | Call | Returns |
+|---|---|---|
+| `JoinQueue` | `(queue?: "press" \| "gunboat")` | `{ ok, queue?, eta?, error? }` |
+| `LeaveQueue` | `()` | `true` |
+| `GetLeaderboard` | `(board, count?)` | `{ { rank, userId, name, score } }` |
+| `GetProfile` | `()` | `{ games, wins, rating = { press, gunboat }, best }` or nil in Studio |
+
+New state fields: `queue`, `press`, `gameNumber`, `seatInfo` (faction -> `{ userId?, bot, away,
+autopilot }`), `results` (`{ places, changes, ranked, queue }` after a game) and, from
+`GetState`, `inQueue`. Player attributes: `CanChat`, `GamesPlayed`, `Wins`, `Rating`.
+
+Before publishing: enable **Studio Access to API Services** for DataStores in Studio tests, and
+set the place's **max players** to the map's seat count (5 for the Fivefold).
+
 ## Maps
+
+- `Fivefold` (default in blitz): an original 5-power map of 52 provinces (40 land, 12 sea),
+  26 strongholds. Every power has its own shape:
+  - Norhaven, an island in the north-west: safe, but its armies need fleets to reach the
+    continent. Two strongholds within its reach (Kirkby, and Eskdale across the Mist
+    Strait); contests Ostra with Volskaya.
+  - Aurelia, a peninsula in the south-west joined to the continent by one neck (Brenmoor).
+    One backyard (Solenne); contests Thornwick and Glenmouth.
+  - Volskaya, landlocked in the heart of the continent: armies only, borders everyone's
+    sphere and reaches more neutrals than anyone, but has no backyard of its own.
+  - Meridia, the hinge: a long empire down the east with 4 homes and 4 units, ports on the
+    Frost Sea and the Ember Sea, fighting Volskaya for the north cape (Tarnholm) and Zahrani
+    in the south.
+  - Zahrani, the safe corner in the south-east behind the Ember Sea: two backyards (Harim,
+    Ilvar) and only Meridia close by.
+  Rebuild it with `python tools/mapgen/fivefold.py` (needs shapely 2.1+; `--preview out.png`
+  draws it with matplotlib).
 
 - `Europe1900`: an original layout of 81 land and 26 sea provinces over real geography, 7 powers,
   37 strongholds (19 to win). Rebuild it with `tools/mapgen/europe.py`.
@@ -123,12 +201,53 @@ Set the Workspace attribute `Mode` to `classic` for Spring/Autumn turns instead.
 `src/shared/Core` has no `require`s and no Roblox APIs, so the rules run the same in
 Studio and in the standalone `luau` CLI.
 
+## Check a map's balance
+
+```
+luau tools/card.luau -a Fivefold            # structure vs the design targets
+luau tools/simulate.luau -a Fivefold 5000   # bot games: win, survival, strongholds per power
+```
+
+Both take a map name from `src/shared/Maps`, `Emberreach`, or a path from the repo root.
+On the Fivefold, 5,000 bot games over 10 rounds give Norhaven 18%, Aurelia 25%, Meridia 23%,
+Zahrani 17% and Volskaya 17% (largest gap from the 20% average: 23%; target 50% or less).
+The card misses some design targets on purpose: an island and a peninsula have no strong
+neighbours, and the safe corner sees one enemy unit.
+
+`simulate.luau` also lists the least used regions: the share of games in which a unit starts
+in, moves into, retreats to, is built in or is ferried through each one. Every region should
+see play in at least 25% of games (a test checks the Fivefold). The Cold Sea used to be a
+dead-end bay that saw a unit in 12% of games; it now opens onto the Grey Sea (31%).
+
+### How far to trust the bots
+
+The bots don't talk, but they keep pacts (no attacks on a partner, shared neutrals, they see
+and support each other's attacks), fight one chosen enemy at a time, pick a new one when
+nothing is left in reach, break pacts now and then, and gang up on a runaway leader. Their
+settings were calibrated on the classic board against human games: with no-press human
+games as the target (France 22% of wins, Turkey and Germany 17%, Italy 9%), the bots land
+within about 2 to 4 points per power on blitz timing (3,000 games: AUS 13, ENG 8, FRA 23,
+GER 14, ITA 12, RUS 13, TUR 18). The older greedy bots, which fought everyone at once,
+gave France and Turkey 27% and 29% and missed by up to 12 points.
+
+```
+luau tools/calibrate.luau -a path/to/Classic 3000 blitz     # or: classic, for spring+autumn moves
+```
+
+The classic board isn't in the repo; convert a `.map` file you have with the importer. Remaining
+known gaps: on classic timing the bots overrate Italy (about 21% against 9 to 11% for humans)
+and underrate Germany (about 8% against 13 to 17%). Human games with negotiation are less
+lopsided than no-press ones (largest gap about 30% against 56%), so treat bot balance as an
+upper bound on how uneven the map is and confirm it with playtests.
+
 ## Run the tests
 
 Install the [Luau CLI](https://github.com/luau-lang/luau/releases), then from the repo root:
 
 ```
 luau tests/run.luau
+luau tests/launch.luau
+sh tests/sim/run.sh            # needs python3; runs the real server loop on a virtual clock
 ```
 
 ## Open in Studio

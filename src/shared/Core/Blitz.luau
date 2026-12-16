@@ -43,6 +43,9 @@ export type Config = {
 	readyCountdown: number, -- seconds between "everyone is ready" and the round ending
 	retreatSeconds: number, -- time to pick a retreat before the server picks at random
 	buildAnywhere: boolean, -- builds on any owned stronghold, not just home ones
+	movesPerYear: number, -- 1 in blitz; 2 replays the board game's spring and autumn moves
+	-- (strongholds change hands after the second, builds come before the next first), for
+	-- bot tests against human games on classic timing
 }
 
 export type Build = { at: string, kind: UnitKind }
@@ -92,6 +95,7 @@ Blitz.defaults = {
 	readyCountdown = 5,
 	retreatSeconds = 20,
 	buildAnywhere = false,
+	movesPerYear = 1,
 } :: Config
 
 function Blitz.newGame(map: MapLike, initial: { units: Units, owners: { [string]: string } }, config: { [string]: any }?): Game
@@ -148,6 +152,10 @@ end
 
 -- Builds (+) or disbands (-) each faction owes this round.
 function Blitz.allowance(game: Game): { [string]: number }
+	local every = game.config.movesPerYear or 1
+	if every > 1 and (game.round - 1) % every ~= 0 then
+		return {} -- mid-year: no builds or disbands
+	end
 	return Phases.musterCounts(game.units, game.owners)
 end
 
@@ -453,7 +461,10 @@ function Blitz.finishRound(game: Game, choices: { [string]: string }?, rng: ((nu
 
 	-- Every round counts as a year: strongholds change hands now.
 	local before = game.owners
-	game.owners = Phases.updateOwners(game.map, game.units, game.owners)
+	local every = game.config.movesPerYear or 1
+	if game.round % every == 0 then
+		game.owners = Phases.updateOwners(game.map, game.units, game.owners)
+	end
 	local captured: { [string]: { from: string?, to: string } } = {}
 	for at, f in game.owners do
 		if before[at] ~= f then

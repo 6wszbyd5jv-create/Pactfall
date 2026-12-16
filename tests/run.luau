@@ -973,6 +973,244 @@ test("narrate: a dislodge, and dependent fights in order", function()
 	eq(sc[2].focus[1], "HMR")
 end)
 
+
+-- Balance card, bots and the Fivefold blitz map ---------------------------------------------
+local Balance = require("../src/shared/Core/Balance")
+local Bot = require("../src/shared/Core/Bot")
+local fivefoldDef = require("../src/shared/Maps/Fivefold")
+local fivefold = Map.build(fivefoldDef)
+local fivefoldGeo = require("../src/shared/Maps/FivefoldGeometry")
+
+test("balance: the Emberreach card counts its board", function()
+	local card = Balance.card(map)
+	eq(card.provinces, 26)
+	eq(card.strongholds, 17)
+	eq(card.neutrals, 5)
+	eq(card.hinge, nil) -- every faction has 3 homes
+	for _, p in card.powers do
+		eq(#p.homes, 3, p.id)
+		eq(#p.touching, 0, p.id)
+	end
+end)
+
+test("balance: every Fivefold power keeps its own character", function()
+	local card = Balance.card(fivefold)
+	eq(card.hinge, "MER")
+	assert(#card.triangles >= 2, "triangles " .. #card.triangles)
+	local homes = {}
+	for id, p in fivefold.provinces do
+		if p.home then
+			homes[p.home] = homes[p.home] or {}
+			table.insert(homes[p.home], id)
+		end
+	end
+	-- Norhaven is an island: no army walks from its homes to the mainland.
+	local seen, stack = { [homes.NOR[1]] = true }, { homes.NOR[1] }
+	while #stack > 0 do
+		local at = table.remove(stack)
+		for to in fivefold.armyAdj[at] do
+			if not seen[to] then
+				seen[to] = true
+				table.insert(stack, to)
+			end
+		end
+	end
+	for id in seen do
+		assert(fivefold.provinces[id].home == "NOR" or id == "KRK", id .. " joins the island to the mainland")
+	end
+	-- Volskaya is landlocked: no home touches the sea.
+	for _, id in homes.VOL do
+		eq(fivefold.provinces[id].kind, "land", id)
+	end
+	-- Meridia spans the east: its homes face two different seas.
+	local seas = {}
+	for _, id in homes.MER do
+		for to in fivefold.fleetAdj[id] do
+			if fivefold.provinces[to].kind == "sea" then
+				seas[to] = true
+			end
+		end
+	end
+	local n = 0
+	for _ in seas do
+		n += 1
+	end
+	assert(n >= 2, "Meridia faces " .. n .. " seas")
+	-- Zahrani is the safe corner: at most one enemy unit reaches a home in 2 moves.
+	for _, row in card.powers do
+		if row.id == "ZAH" then
+			assert(row.exposureYear <= 1, "Zahrani exposure " .. row.exposureYear)
+		end
+	end
+end)
+
+test("fivefold: 5 powers, the hinge with 4 homes and 4 units, units on legal homes", function()
+	eq(#fivefoldDef.factions, 5)
+	local s = Map.initialState(fivefold)
+	local per = {}
+	for at, u in s.units do
+		per[u.faction] = (per[u.faction] or 0) + 1
+		assert(Map.canOccupy(fivefold, u.kind, at), at .. " cannot hold a " .. u.kind)
+		eq(fivefold.provinces[at].home, u.faction, at)
+	end
+	eq(per.MER, 4)
+	for _, f in { "NOR", "AUR", "ZAH", "VOL" } do
+		eq(per[f], 3, f)
+	end
+	local seas = 0
+	for id, p in fivefold.provinces do
+		if p.kind == "sea" then
+			seas += 1
+		end
+		assert(next(fivefold.armyAdj[id]) or next(fivefold.fleetAdj[id]), id .. " isolated")
+		assert(fivefoldGeo[id] and #fivefoldGeo[id].tris >= 6, id .. " has no shape")
+	end
+	assert(seas >= 10 and seas <= 12, "seas " .. seas)
+end)
+
+test("fivefold: armies never touch sea, fleets never touch inland", function()
+	for id, p in fivefold.provinces do
+		for to in fivefold.armyAdj[id] do
+			assert(p.kind ~= "sea" and fivefold.provinces[to].kind ~= "sea", id .. "-" .. to)
+		end
+		for to in fivefold.fleetAdj[id] do
+			assert(p.kind ~= "land" and fivefold.provinces[to].kind ~= "land", id .. "-" .. to)
+		end
+	end
+end)
+
+test("bot: a full 5-bot blitz game on the Fivefold ends with winners", function()
+	local r = Bot.playGame(fivefold, Map.initialState(fivefold), 42)
+	eq(r.rounds, 10)
+	assert(#r.winners >= 1)
+	local total = 0
+	for _, c in r.strongholds do
+		total += c
+	end
+	assert(total <= 26)
+end)
+
+test("bot: the same seed replays the same game", function()
+	local a = Bot.playGame(fivefold, Map.initialState(fivefold), 7)
+	local b = Bot.playGame(fivefold, Map.initialState(fivefold), 7)
+	for f, c in a.strongholds do
+		eq(b.strongholds[f], c, f)
+	end
+end)
+
+test("bot: orders only use the bot's own units and ferries use its own fleets", function()
+	local Blitz = require("../src/shared/Core/Blitz")
+	local game = Blitz.newGame(fivefold, Map.initialState(fivefold))
+	local rng = Bot.rng(3)
+	for _ = 1, 4 do
+		local subs = {}
+		for _, f in Blitz.survivors(game) do
+			subs[f] = Bot.submission(game, f, rng)
+			for _, o in subs[f].orders do
+				eq(game.units[o.unit].faction, f, o.unit)
+				if o.type == "ferry" then
+					eq(game.units[o.unit].kind, "fleet", o.unit)
+				end
+			end
+		end
+		Blitz.resolveRound(game, subs)
+		Blitz.finishRound(game, nil, rng)
+	end
+end)
+
+test("bot: partners never move on each other's units or strongholds", function()
+	local Blitz = require("../src/shared/Core/Blitz")
+	local game = Blitz.newGame(fivefold, Map.initialState(fivefold))
+	local rng = Bot.rng(5)
+	local rel = Bot.newRelations(fivefold, rng)
+	for f, set in rel.allies do
+		for g in set do
+			rel.allies[f][g], rel.allies[g][f] = nil, nil
+		end
+	end
+	rel.allies.NOR.AUR, rel.allies.AUR.NOR = true, true
+	for _ = 1, 6 do
+		local subs = {}
+		for _, f in Blitz.survivors(game) do
+			subs[f] = Bot.submission(game, f, rng, nil, rel, {})
+		end
+		for _, pair in { { "NOR", "AUR" }, { "AUR", "NOR" } } do
+			for _, o in (subs[pair[1]] and subs[pair[1]].orders) or {} do
+				if o.type == "move" then
+					local occ = game.units[o.to]
+					assert(not (occ and occ.faction == pair[2]), pair[1] .. " moved on a partner unit at " .. o.to)
+					assert(game.owners[o.to] ~= pair[2], pair[1] .. " moved on a partner stronghold " .. o.to)
+				end
+			end
+		end
+		Blitz.resolveRound(game, subs)
+		Blitz.finishRound(game, nil, rng)
+	end
+end)
+
+test("bot: attacking a power makes it an enemy and breaks a pact", function()
+	local Blitz = require("../src/shared/Core/Blitz")
+	local game = Blitz.newGame(fivefold, Map.initialState(fivefold))
+	local rng = Bot.rng(9)
+	local rel = Bot.newRelations(fivefold, rng)
+	rel.allies.VOL.MER, rel.allies.MER.VOL = true, true
+	local before = { units = game.units, owners = game.owners }
+	Blitz.resolveRound(game, { VOL = { orders = { { unit = "VOL", type = "move", to = "EGT" } } } })
+	Blitz.finishRound(game, nil, rng)
+	Bot.updateRelations(rel, game, rng, { VOL = { { unit = "VOL", type = "move", to = "EGT" } } }, before)
+	eq(rel.allies.VOL.MER, nil)
+	eq(rel.enemies.MER.VOL, true)
+end)
+
+test("blitz: two moves per year changes owners and builds only once a year", function()
+	local Blitz = require("../src/shared/Core/Blitz")
+	local game = Blitz.newGame(fivefold, Map.initialState(fivefold), { movesPerYear = 2 })
+	local start = table.clone(game.owners)
+	local rng = Bot.rng(4)
+	local subs = {}
+	for _, f in Blitz.survivors(game) do
+		subs[f] = Bot.submission(game, f, rng)
+	end
+	Blitz.resolveRound(game, subs)
+	Blitz.finishRound(game, nil, rng)
+	for at, f in start do
+		eq(game.owners[at], f, at)
+	end
+	local n = 0
+	for at in game.owners do
+		n += 1
+	end
+	local m = 0
+	for at in start do
+		m += 1
+	end
+	eq(n, m)
+	eq(next(Blitz.allowance(game)), nil)
+end)
+
+test("bot: batches run with diplomacy switched off", function()
+	local off = table.clone(Bot.defaultDiplomacy)
+	off.enabled = false
+	local r = Bot.batch(fivefold, Map.initialState(fivefold), 20, 3, { diplomacy = off })
+	eq(r.games, 20)
+end)
+
+test("bot: 300 Fivefold games keep every power between 5% and 40% wins", function()
+	local r = Bot.batch(fivefold, Map.initialState(fivefold), 300, 11)
+	for _, f in r.powers do
+		assert(r.wins[f] >= 0.05 and r.wins[f] <= 0.40, f .. " won " .. r.wins[f])
+	end
+end)
+
+test("bot: every Fivefold region sees units in at least a quarter of games", function()
+	local r = Bot.batch(fivefold, Map.initialState(fivefold), 300, 11)
+	local unused = Bot.unusedRegions(r)
+	eq(#unused, 0, "rarely used: " .. table.concat(unused, ", "))
+	for id in fivefold.provinces do
+		assert(r.usage[id] ~= nil, id)
+	end
+end)
+
 local Pacts = require("../src/shared/Core/Pacts")
 
 test("pacts: attacking a peace partner's unit or fort is a betrayal", function()
