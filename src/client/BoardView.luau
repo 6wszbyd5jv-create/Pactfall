@@ -5,12 +5,27 @@
 local BoardView = {}
 BoardView.__index = BoardView
 
+local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+local Figures = require(Shared:WaitForChild("Figures"))
+local Characters = require(Shared:WaitForChild("Characters"))
+
 local LAND_Y, SEA_Y = 1.0, 0.0
 local THICK = 1.0
 
-local SEA_COLOR = Color3.fromRGB(46, 84, 128)
-local LAND_COLOR = Color3.fromRGB(196, 182, 148)
-local BORDER_COLOR = Color3.fromRGB(40, 34, 28)
+local SEA_COLOR = Color3.fromRGB(56, 132, 196)
+local LAND_COLOR = Color3.fromRGB(236, 220, 172)
+local BORDER_COLOR = Color3.fromRGB(46, 36, 26)
+local SEA_BORDER_COLOR = Color3.fromRGB(130, 186, 232)
+
+-- A gentle per-province shade so neighbouring provinces read apart.
+local function shade(base: Color3, id: string, amount: number): Color3
+	local h = 0
+	for i = 1, #id do
+		h = (h * 31 + string.byte(id, i)) % 1000
+	end
+	local t = (h / 1000 - 0.5) * amount
+	return if t > 0 then base:Lerp(Color3.new(1, 1, 1), t) else base:Lerp(Color3.new(0, 0, 0), -t)
+end
 
 local function wedge(parent: Instance, color: Color3, province: string): WedgePart
 	local w = Instance.new("WedgePart")
@@ -27,7 +42,7 @@ local function wedge(parent: Instance, color: Color3, province: string): WedgePa
 end
 
 -- Classic two-wedge triangle fill.
-local function triangle(parent: Instance, a: Vector3, b: Vector3, c: Vector3, color: Color3, province: string): { BasePart }
+local function triangle(parent: Instance, a: Vector3, b: Vector3, c: Vector3, color: Color3, province: string, thick: number?): { BasePart }
 	local ab, ac, bc = b - a, c - a, c - b
 	local abd, acd, bcd = ab:Dot(ab), ac:Dot(ac), bc:Dot(bc)
 	if abd > acd and abd > bcd then
@@ -48,10 +63,10 @@ local function triangle(parent: Instance, a: Vector3, b: Vector3, c: Vector3, co
 		return {}
 	end
 	local w1 = wedge(parent, color, province)
-	w1.Size = Vector3.new(THICK, height, math.abs(ab:Dot(back)))
+	w1.Size = Vector3.new(thick or THICK, height, math.abs(ab:Dot(back)))
 	w1.CFrame = CFrame.fromMatrix((a + b) / 2, right, up, back)
 	local w2 = wedge(parent, color, province)
-	w2.Size = Vector3.new(THICK, height, math.abs(ac:Dot(back)))
+	w2.Size = Vector3.new(thick or THICK, height, math.abs(ac:Dot(back)))
 	w2.CFrame = CFrame.fromMatrix((a + c) / 2, -right, up, -back)
 	return { w1, w2 }
 end
@@ -125,7 +140,7 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 	local built = 0
 	for id, p in map.provinces do
 		local y = if p.kind == "sea" then SEA_Y else LAND_Y
-		local color = if p.kind == "sea" then SEA_COLOR else LAND_COLOR
+		local color = shade(if p.kind == "sea" then SEA_COLOR else LAND_COLOR, id, 0.12)
 		local folder = Instance.new("Model")
 		folder.Name = id
 		folder.Parent = shapes
@@ -140,7 +155,11 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 			end
 			for _, ring in g.rings do
 				for i = 1, #ring - 3, 2 do
-					bar(borders, Vector3.new(ring[i], y + THICK / 2, ring[i + 1]), Vector3.new(ring[i + 2], y + THICK / 2, ring[i + 3]), 0.35, BORDER_COLOR)
+					local edge = bar(borders, Vector3.new(ring[i], y + THICK / 2, ring[i + 1]), Vector3.new(ring[i + 2], y + THICK / 2, ring[i + 3]),
+						if p.kind == "sea" then 0.25 else 0.4, if p.kind == "sea" then SEA_BORDER_COLOR else BORDER_COLOR)
+					if p.kind == "sea" then
+						edge.Transparency = 0.5
+					end
 				end
 			end
 			self.centers[id] = Vector3.new(p.pos.x, y + THICK / 2, p.pos.y)
@@ -185,7 +204,26 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		end
 	end
 
-	-- Labels and stronghold markers.
+	-- Fort style: a home stronghold is built in its power's style; a neutral one borrows the
+	-- style of the nearest home stronghold, so each region looks of a piece.
+	local function fortStyle(id: string): string
+		local p = map.provinces[id]
+		local home = p.home
+		if home == nil then
+			local best = math.huge
+			for other, q in map.provinces do
+				if q.home and self.centers[other] and self.centers[id] then
+					local d = (self.centers[other] - self.centers[id]).Magnitude
+					if d < best then
+						best, home = d, q.home
+					end
+				end
+			end
+		end
+		return Characters.get(home or id).fort
+	end
+
+	-- Labels (sized in studs, so they scale with zoom) and stronghold forts.
 	for id, p in map.provinces do
 		local anchor = Instance.new("Part")
 		anchor.Name = id .. "_Label"
@@ -194,34 +232,31 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		anchor.CanQuery = false
 		anchor.Transparency = 1
 		anchor.Size = Vector3.new(1, 1, 1)
-		anchor.Position = self.centers[id] + Vector3.new(0, 0.5, 2.6)
+		anchor.Position = self.centers[id] + Vector3.new(0, 0.6, 3.4)
 		anchor.Parent = borders
 		local gui = Instance.new("BillboardGui")
-		gui.Size = UDim2.fromOffset(60, 18)
-		gui.MaxDistance = 260
+		gui.Size = UDim2.new(14, 0, 2.2, 0)
+		gui.MaxDistance = 400
 		gui.LightInfluence = 0
 		gui.Parent = anchor
 		local text = Instance.new("TextLabel")
 		text.Size = UDim2.fromScale(1, 1)
 		text.BackgroundTransparency = 1
-		text.Font = Enum.Font.GothamBold
+		text.Font = if p.kind == "sea" then Enum.Font.GothamMedium else Enum.Font.GothamBold
 		text.TextScaled = true
-		text.Text = id
-		text.TextColor3 = if p.kind == "sea" then Color3.fromRGB(200, 220, 255) else Color3.fromRGB(40, 30, 20)
+		text.Text = if p.kind == "sea" then string.upper(p.name or id) else (p.name or id)
+		text.TextColor3 = if p.kind == "sea" then Color3.fromRGB(240, 248, 255) else Color3.fromRGB(44, 34, 24)
+		text.TextStrokeColor3 = if p.kind == "sea" then Color3.fromRGB(24, 70, 120) else Color3.fromRGB(240, 230, 205)
+		text.TextStrokeTransparency = 0.4
+		text.TextTransparency = if p.kind == "sea" then 0.15 else 0
 		text.Parent = gui
 		if p.stronghold then
-			local star = Instance.new("Part")
-			star.Name = id .. "_Stronghold"
-			star.Shape = Enum.PartType.Cylinder
-			star.Anchored = true
-			star.CanCollide = false
-			star.CanQuery = false
-			star.Size = Vector3.new(0.3, 2.2, 2.2)
-			star.CFrame = CFrame.new(self.centers[id] + Vector3.new(2.6, 0.2, -1.6)) * CFrame.Angles(0, 0, math.rad(90))
-			star.Color = Color3.fromRGB(250, 250, 250)
-			star.Material = Enum.Material.Neon
-			star.Parent = borders
-			self.markers[id] = star
+			-- A little fort in the style of the lands it stands in, flying its owner's flag.
+			local style = fortStyle(id)
+			local fort, cloth = Figures.fort(style, self.centers[id] + Vector3.new(-5.2, 0, -3.6))
+			fort.Name = id .. "_Stronghold"
+			fort.Parent = borders
+			self.markers[id] = cloth
 		end
 	end
 	print("[Pactfall] board built:", built, "province parts")
@@ -238,9 +273,9 @@ function BoardView.setOwners(self: View, owners: { [string]: string }, factionCo
 			end
 			self.baseColor[id] = color
 		end
-		local marker = self.markers[id]
-		if marker then
-			marker.Color = if owners[id] and factionColors[owners[id]] then factionColors[owners[id]] else Color3.fromRGB(250, 250, 250)
+		local cloth = self.markers[id]
+		if cloth then
+			cloth.Color = if owners[id] and factionColors[owners[id]] then factionColors[owners[id]] else Color3.fromRGB(236, 232, 222)
 		end
 	end
 end
@@ -270,46 +305,49 @@ function BoardView.setUnits(self: View, units: { [string]: { faction: string, ki
 			continue
 		end
 		local color = factionColors[u.faction] or Color3.new(1, 1, 1)
-		local piece = Instance.new("Model")
+		local piece = if u.kind == "fleet" then Figures.fleet(u.faction, color, c, math.rad(235)) else Figures.army(u.faction, color, c)
 		piece.Name = at
-		local base = Instance.new("Part")
-		base.Anchored = true
-		base.CanCollide = false
-		base.CanQuery = false
-		base.Color = color
-		base.Material = Enum.Material.SmoothPlastic
-		if u.kind == "army" then
-			base.Shape = Enum.PartType.Cylinder
-			base.Size = Vector3.new(1.4, 3.6, 3.6)
-			base.CFrame = CFrame.new(c + Vector3.new(0, 0.7, 0)) * CFrame.Angles(0, 0, math.rad(90))
-			local head = Instance.new("Part")
-			head.Shape = Enum.PartType.Ball
-			head.Anchored = true
-			head.CanCollide = false
-			head.CanQuery = false
-			head.Color = color
-			head.Size = Vector3.new(2, 2, 2)
-			head.Position = c + Vector3.new(0, 2.2, 0)
-			head.Parent = piece
-		else
-			base.Size = Vector3.new(2.2, 1.2, 4.6)
-			base.CFrame = CFrame.new(c + Vector3.new(0, 0.6, 0))
-			local sail = Instance.new("WedgePart")
-			sail.Anchored = true
-			sail.CanCollide = false
-			sail.CanQuery = false
-			sail.Color = Color3.fromRGB(240, 240, 240)
-			sail.Size = Vector3.new(0.3, 2.6, 2.4)
-			sail.CFrame = CFrame.new(c + Vector3.new(0, 2.5, 0))
-			sail.Parent = piece
+		if u.kind == "fleet" then
+			piece:ScaleTo(1.2)
 		end
-		base.Parent = piece
 		if u.ghost then
-			for _, part in piece:GetChildren() do
-				if part:IsA("BasePart") then
-					part.Transparency = 0.55
+			-- a fresh build: see-through until it lands, with a NEW tag
+			for _, q in piece:GetDescendants() do
+				if q:IsA("BasePart") then
+					q.Transparency = 0.45
 				end
 			end
+			local tag = Instance.new("BillboardGui")
+			tag.Name = "NewTag"
+			tag.Size = UDim2.new(4.4, 0, 1.8, 0)
+			tag.StudsOffsetWorldSpace = Vector3.new(0, 8.5, 0)
+			tag.LightInfluence = 0
+			tag.AlwaysOnTop = true
+			tag.Parent = piece.PrimaryPart or piece
+			local pill = Instance.new("TextLabel")
+			pill.Size = UDim2.fromScale(1, 1)
+			pill.BackgroundColor3 = Color3.fromRGB(255, 206, 64)
+			pill.TextColor3 = Color3.fromRGB(60, 36, 10)
+			pill.Font = Enum.Font.FredokaOne
+			pill.TextScaled = true
+			pill.Text = "NEW"
+			pill.Parent = tag
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0.5, 0)
+			corner.Parent = pill
+			local stroke = Instance.new("UIStroke")
+			stroke.Thickness = 2
+			stroke.Color = Color3.fromRGB(255, 255, 255)
+			stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+			stroke.Parent = pill
+			-- bob the tag so it catches the eye
+			task.spawn(function()
+				local t0 = os.clock()
+				while tag.Parent do
+					tag.StudsOffsetWorldSpace = Vector3.new(0, 8.5 + math.sin((os.clock() - t0) * 4) * 0.5, 0)
+					task.wait()
+				end
+			end)
 		end
 		piece.Parent = self.unitFolder
 		self.pieces[at] = piece
@@ -317,6 +355,7 @@ function BoardView.setUnits(self: View, units: { [string]: { faction: string, ki
 end
 
 local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
 
 -- Playback: slide the unit drawn at `from` (as of the last setUnits) to `to`.
 function BoardView.animateMove(self: View, from: string, to: string, seconds: number)
@@ -325,13 +364,153 @@ function BoardView.animateMove(self: View, from: string, to: string, seconds: nu
 	if piece == nil or a == nil or b == nil then
 		return
 	end
+	-- March: the piece bobs along the way, like toy soldiers stepping, and lands with a little hop.
+	local start = piece:GetPivot()
 	local delta = b - a
-	local info = TweenInfo.new(seconds, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
-	for _, part in piece:GetChildren() do
-		if part:IsA("BasePart") then
-			TweenService:Create(part, info, { CFrame = part.CFrame + delta }):Play()
+	local t0 = os.clock()
+	local conn: RBXScriptConnection
+	conn = RunService.RenderStepped:Connect(function()
+		if piece.Parent == nil then
+			conn:Disconnect()
+			return
+		end
+		local t = math.clamp((os.clock() - t0) / seconds, 0, 1)
+		local eased = t * t * (3 - 2 * t)
+		local bob = math.abs(math.sin(t * math.pi * 7)) * 0.7 * (1 - t)
+		piece:PivotTo(start + delta * eased + Vector3.new(0, bob, 0))
+		if t >= 1 then
+			conn:Disconnect()
+		end
+	end)
+end
+
+-- Pulsing gold rings that point at provinces needing the player's attention (idle units,
+-- free build sites). Pass an empty list to clear them.
+local attentionFolder: Folder? = nil
+local attentionKey = ""
+function BoardView.attention(self: View, ids: { string })
+	table.sort(ids)
+	local key = table.concat(ids, ",")
+	if key == attentionKey then
+		return
+	end
+	attentionKey = key
+	if attentionFolder then
+		attentionFolder:Destroy()
+		attentionFolder = nil
+	end
+	if #ids == 0 then
+		return
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "Attention"
+	folder.Parent = self.root
+	attentionFolder = folder
+	local rings: { BasePart } = {}
+	for _, id in ids do
+		local c = self.centers[id]
+		if c then
+			local r = Instance.new("Part")
+			r.Shape = Enum.PartType.Cylinder
+			r.Anchored, r.CanCollide, r.CanQuery, r.CastShadow = true, false, false, false
+			r.Material = Enum.Material.Neon
+			r.Color = Color3.fromRGB(255, 214, 92)
+			r.Size = Vector3.new(0.15, 7.5, 7.5)
+			r.CFrame = CFrame.new(c + Vector3.new(0, 0.12, 0)) * CFrame.Angles(0, 0, math.rad(90))
+			r.Parent = folder
+			table.insert(rings, r)
 		end
 	end
+	-- a big bouncing arrow over the first one, so the eye goes straight there
+	local first = self.centers[ids[1]]
+	local arrow: BillboardGui? = nil
+	if first then
+		local anchor = Instance.new("Part")
+		anchor.Anchored, anchor.CanCollide, anchor.CanQuery, anchor.Transparency = true, false, false, 1
+		anchor.Size = Vector3.new(1, 1, 1)
+		anchor.Position = first + Vector3.new(0, 11, 0)
+		anchor.Parent = folder
+		local gui = Instance.new("BillboardGui")
+		gui.Size = UDim2.new(5, 0, 5, 0)
+		gui.LightInfluence = 0
+		gui.AlwaysOnTop = true
+		gui.Parent = anchor
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.fromScale(1, 1)
+		label.BackgroundTransparency = 1
+		label.Text = "▼"
+		label.TextScaled = true
+		label.Font = Enum.Font.FredokaOne
+		label.TextColor3 = Color3.fromRGB(255, 214, 92)
+		label.TextStrokeColor3 = Color3.fromRGB(60, 36, 8)
+		label.TextStrokeTransparency = 0
+		label.Parent = gui
+		arrow = gui
+	end
+	task.spawn(function()
+		local t0 = os.clock()
+		while folder.Parent do
+			local a = arrow
+			if a then
+				a.StudsOffsetWorldSpace = Vector3.new(0, math.abs(math.sin((os.clock() - t0) * 4)) * 2, 0)
+			end
+			local t = ((os.clock() - t0) * 0.9) % 1
+			for _, r in rings do
+				local d = 6.5 + t * 4
+				r.Size = Vector3.new(0.15, d, d)
+				r.Transparency = 0.15 + t * 0.85
+			end
+			task.wait()
+		end
+	end)
+end
+
+-- Playback: a new unit drops onto the board with a bounce and a burst of gold.
+function BoardView.popIn(self: View, at: string, seconds: number)
+	local piece = self.pieces[at]
+	local c = self.centers[at]
+	if piece == nil or c == nil then
+		return
+	end
+	local rest = piece:GetPivot()
+	local t0 = os.clock()
+	local conn: RBXScriptConnection
+	conn = RunService.RenderStepped:Connect(function()
+		if piece.Parent == nil then
+			conn:Disconnect()
+			return
+		end
+		local t = math.clamp((os.clock() - t0) / seconds, 0, 1)
+		-- fall from 14 studs, then two shrinking bounces
+		local h: number
+		if t < 0.5 then
+			local u = t / 0.5
+			h = 14 * (1 - u * u)
+		else
+			local u = (t - 0.5) / 0.5
+			h = math.abs(math.sin(u * math.pi * 2)) * 2.2 * (1 - u)
+		end
+		piece:PivotTo(rest + Vector3.new(0, h, 0))
+		if t >= 1 then
+			conn:Disconnect()
+		end
+	end)
+	task.delay(seconds * 0.5, function()
+		local burst = Instance.new("Part")
+		burst.Shape = Enum.PartType.Cylinder
+		burst.Anchored, burst.CanCollide, burst.CanQuery = true, false, false
+		burst.Material = Enum.Material.Neon
+		burst.Color = Color3.fromRGB(255, 206, 64)
+		burst.Transparency = 0.2
+		burst.Size = Vector3.new(0.2, 4, 4)
+		burst.CFrame = CFrame.new(c + Vector3.new(0, 0.3, 0)) * CFrame.Angles(0, 0, math.rad(90))
+		burst.Parent = self.unitFolder
+		local info = TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		TweenService:Create(burst, info, { Size = Vector3.new(0.2, 16, 16), Transparency = 1 }):Play()
+		task.delay(0.7, function()
+			burst:Destroy()
+		end)
+	end)
 end
 
 -- Playback: fade out and remove the unit drawn at `at` (dislodged or disbanded).
@@ -342,7 +521,7 @@ function BoardView.removeUnit(self: View, at: string, seconds: number)
 	end
 	self.pieces[at] = nil
 	local info = TweenInfo.new(seconds)
-	for _, part in piece:GetChildren() do
+	for _, part in piece:GetDescendants() do
 		if part:IsA("BasePart") then
 			TweenService:Create(part, info, { Transparency = 1 }):Play()
 		end
@@ -359,14 +538,75 @@ local ORDER_COLORS = {
 	hold = Color3.fromRGB(255, 255, 255),
 }
 
+local LIFT = Vector3.new(0, 3.5, 0)
+
 -- Centre of a province on the board (for the camera).
 function BoardView.centerOf(self: View, id: string): Vector3?
 	return self.centers[id]
 end
 
+local function neon(parts: { BasePart }, transparency: number?)
+	for _, p in parts do
+		p.Material = Enum.Material.Neon
+		p.CanQuery = false
+		p.CastShadow = false
+		p.Transparency = transparency or 0
+	end
+end
+
+-- A flat arrowhead whose tip sits at `tip`, pointing along `dir`.
+local function arrowhead(parent: Instance, tip: Vector3, dir: Vector3, size: number, color: Color3)
+	local flat = Vector3.new(dir.X, 0, dir.Z)
+	if flat.Magnitude < 1e-3 then
+		return
+	end
+	flat = flat.Unit
+	local side = Vector3.new(-flat.Z, 0, flat.X)
+	local base = tip - flat * size * 1.6
+	neon(triangle(parent, tip, base + side * size, base - side * size, color, ""))
+end
+
+-- A dashed line (promises: supports and ferries).
+local function dashed(parent: Instance, a: Vector3, b: Vector3, width: number, color: Color3)
+	local len = (b - a).Magnitude
+	if len < 0.1 then
+		return
+	end
+	local dir = (b - a).Unit
+	local dash, gap = 1.6, 1.0
+	local t = 0
+	while t < len do
+		local e = math.min(t + dash, len)
+		bar(parent, a + dir * t, a + dir * e, width, color, Enum.Material.Neon)
+		t = e + gap
+	end
+end
+
+local function ring(parent: Instance, at: Vector3, radius: number, color: Color3, transparency: number?)
+	local r = Instance.new("Part")
+	r.Shape = Enum.PartType.Cylinder
+	r.Anchored, r.CanCollide, r.CanQuery, r.CastShadow = true, false, false, false
+	r.Material = Enum.Material.Neon
+	r.Color = color
+	r.Transparency = transparency or 0.45
+	r.Size = Vector3.new(0.25, radius * 2, radius * 2)
+	r.CFrame = CFrame.new(at) * CFrame.Angles(0, 0, math.rad(90))
+	r.Parent = parent
+end
+
+-- Draws orders as arrows. A move is a solid arrow (thicker for each support it has); a support
+-- is a dashed gold line into the middle of the arrow it backs, or to a shield ring for a hold;
+-- a ferry is a dashed blue line with a ring on the fleet; a hold is a ring.
+-- An order may carry `color` (e.g. the owner's colour during the reveal).
 function BoardView.setOrders(self: View, orders: { any })
 	self.arrowFolder:ClearAllChildren()
-	local lift = Vector3.new(0, 3.5, 0)
+	local supportsFor: { [string]: number } = {}
+	for _, o in orders do
+		if o.type == "support" and o.to then
+			local key = o.target .. ">" .. o.to
+			supportsFor[key] = (supportsFor[key] or 0) + 1
+		end
+	end
 	for _, o in orders do
 		local from = self.centers[o.unit]
 		if from == nil then
@@ -375,30 +615,31 @@ function BoardView.setOrders(self: View, orders: { any })
 		local color = o.color or ORDER_COLORS[o.type] or Color3.new(1, 1, 1)
 		if o.type == "move" and self.centers[o.to] then
 			local to = self.centers[o.to]
-			bar(self.arrowFolder, from + lift, to + lift - (to - from).Unit * 2, 0.6, color, Enum.Material.Neon)
-			local tip = Instance.new("Part")
-			tip.Shape = Enum.PartType.Ball
-			tip.Anchored, tip.CanCollide, tip.CanQuery = true, false, false
-			tip.Material = Enum.Material.Neon
-			tip.Color = color
-			tip.Size = Vector3.new(1.6, 1.6, 1.6)
-			tip.Position = to + lift - (to - from).Unit * 2
-			tip.Parent = self.arrowFolder
-		elseif (o.type == "support" or o.type == "ferry") and self.centers[o.target] then
+			local dir = (to - from).Unit
+			local width = 0.6 + 0.3 * (supportsFor[o.unit .. ">" .. o.to] or 0)
+			local tip = to + LIFT - dir * 1.2
+			local size = 1.2 + width * 0.6
+			if o.viaFerry then
+				dashed(self.arrowFolder, from + LIFT, tip - dir * size * 1.4, width, color)
+			else
+				bar(self.arrowFolder, from + LIFT, tip - dir * size * 1.4, width, color, Enum.Material.Neon)
+			end
+			arrowhead(self.arrowFolder, tip, dir, size, color)
+		elseif o.type == "support" and self.centers[o.target] then
 			local target = self.centers[o.target]
-			local dest = if o.to and self.centers[o.to] then self.centers[o.to] else target
-			local mid = if dest == target then target else (target + dest) / 2
-			bar(self.arrowFolder, from + lift, mid + lift, 0.35, color, Enum.Material.Neon)
+			if o.to and self.centers[o.to] then
+				local mid = (target + self.centers[o.to]) / 2
+				dashed(self.arrowFolder, from + LIFT, mid + LIFT, 0.35, color)
+				ring(self.arrowFolder, mid + LIFT, 0.8, color, 0.2)
+			else
+				dashed(self.arrowFolder, from + LIFT, target + LIFT, 0.35, color)
+				ring(self.arrowFolder, target + Vector3.new(0, 0.4, 0), 3.4, color)
+			end
+		elseif o.type == "ferry" and self.centers[o.target] then
+			dashed(self.arrowFolder, from + LIFT, self.centers[o.target] + LIFT, 0.35, color)
+			ring(self.arrowFolder, from + Vector3.new(0, 0.4, 0), 3, color)
 		elseif o.type == "hold" then
-			local ring = Instance.new("Part")
-			ring.Shape = Enum.PartType.Cylinder
-			ring.Anchored, ring.CanCollide, ring.CanQuery = true, false, false
-			ring.Material = Enum.Material.Neon
-			ring.Color = color
-			ring.Transparency = 0.4
-			ring.Size = Vector3.new(0.2, 6, 6)
-			ring.CFrame = CFrame.new(from + Vector3.new(0, 0.3, 0)) * CFrame.Angles(0, 0, math.rad(90))
-			ring.Parent = self.arrowFolder
+			ring(self.arrowFolder, from + Vector3.new(0, 0.3, 0), 3, color, 0.4)
 		end
 	end
 end

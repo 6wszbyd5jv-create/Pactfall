@@ -154,7 +154,7 @@ function Narrate.scenes(map: MapLike, report: any): { Scene }
 		table.insert(scenes, {
 			kind = "disband",
 			focus = { d.at },
-			text = fname(map, d.faction) .. " disbands its unit in " .. pname(map, d.at) .. (if d.auto then " (too few strongholds)." else "."),
+			text = fname(map, d.faction) .. " disbands its unit in " .. pname(map, d.at) .. (if d.auto then " (too few forts)." else "."),
 		})
 	end
 	if explain == nil then
@@ -266,6 +266,16 @@ function Narrate.scenes(map: MapLike, report: any): { Scene }
 		})
 	end
 
+	-- broken pacts: the drama of the round
+	for _, b in report.betrayals or {} do
+		table.insert(scenes, {
+			kind = "betrayal",
+			focus = { b.at },
+			text = "Betrayal! " .. fname(map, b.by) .. (if b.kind == "peace" then " broke the peace with " elseif b.kind == "alliance" then " broke its alliance with " else " broke its promise to " ) .. fname(map, b.against) .. ".",
+			chip = "💔",
+		})
+	end
+
 	local captured: { string } = {}
 	for at in report.captured or {} do
 		table.insert(captured, at)
@@ -276,7 +286,7 @@ function Narrate.scenes(map: MapLike, report: any): { Scene }
 		table.insert(scenes, {
 			kind = "capture",
 			focus = { at },
-			text = fname(map, c.to) .. " takes the stronghold of " .. pname(map, at)
+			text = fname(map, c.to) .. " takes the fort at " .. pname(map, at)
 				.. (if c.from then " from " .. fname(map, c.from) .. "." else "."),
 		})
 	end

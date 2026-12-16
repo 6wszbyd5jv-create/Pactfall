@@ -69,6 +69,7 @@ export type RoundReport = {
 	retreatOptions: { [string]: { string } },
 	retreats: { RetreatEvent }?, -- filled in by finishRound
 	captured: { [string]: { from: string?, to: string } }?, -- strongholds that changed hands
+	betrayals: { { by: string, against: string, kind: string, at: string, pact: number } }?, -- broken pacts (server fills in)
 }
 
 export type Game = {

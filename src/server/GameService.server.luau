@@ -31,6 +31,7 @@ local Map = require(Core:WaitForChild("Map"))
 local Adjudicator = require(Core:WaitForChild("Adjudicator"))
 local Phases = require(Core:WaitForChild("Phases"))
 local Blitz = require(Core:WaitForChild("Blitz"))
+local Pacts = require(Core:WaitForChild("Pacts"))
 local Seats = require(Launch:WaitForChild("Seats"))
 local BotSeats = require(Launch:WaitForChild("BotSeats"))
 local Rating = require(Launch:WaitForChild("Rating"))
@@ -440,6 +441,21 @@ SetPeace.OnServerEvent:Connect(function(player: Player, peace: any)
 	end
 end)
 
+-- Pacts ------------------------------------------------------------------------------
+-- The pact cards themselves are run by the war room's pact server. If it publishes a
+-- PactfallAcceptedPacts BindableFunction in ServerStorage, its accepted cards are checked
+-- for betrayals after each round, so the replay can call them out.
+local function acceptedPacts(): { any }
+	local ok, list = pcall(function()
+		local fn = game:GetService("ServerStorage"):FindFirstChild("PactfallAcceptedPacts")
+		if fn and fn:IsA("BindableFunction") then
+			return fn:Invoke()
+		end
+		return {}
+	end)
+	return if ok and type(list) == "table" then list else {}
+end
+
 -- Profiles and leaderboards ------------------------------------------------------------------
 local function loadProfile(player: Player)
 	if leaderboards == nil then
@@ -758,7 +774,20 @@ local function runBlitz()
 			subs[f] = botSubs[f]
 				or { orders = match.pending[f], builds = match.builds[f], disbands = match.disbands[f] }
 		end
+		local startUnits, startOwners = table.clone(g.units), table.clone(g.owners)
+		local accepted = acceptedPacts()
 		local report = Blitz.resolveRound(g, subs)
+		local allOrders = {}
+		for _, sub in subs do
+			for _, o in sub.orders or {} do
+				table.insert(allOrders, o)
+			end
+		end
+		local betrayals = Pacts.checkBetrayals(accepted, startUnits :: any, startOwners, allOrders)
+		report.betrayals = betrayals
+		for _, b in betrayals do
+			log("  betrayal", b.by, "broke a", b.kind, "with", b.against, "at", b.at)
+		end
 		for _, b in report.builds do
 			log("  build", b.faction, b.kind, b.at, if b.auto then "(auto)" else "")
 		end
