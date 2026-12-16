@@ -126,3 +126,22 @@ workspace:GetAttributeChangedSignal("Round"):Connect(function()
 		push(f)
 	end
 end)
+
+-- GameService checks this round's accepted cards for betrayals after each round, so the
+-- replay can call them out (see Core/Pacts.checkBetrayals).
+local accepted = Instance.new("BindableFunction")
+accepted.Name = "PactfallAcceptedPacts"
+accepted.OnInvoke = function()
+	local now = round()
+	local out = {}
+	for _, p in state.pacts do
+		if p.status == "accepted" and p.round == now then
+			table.insert(out, { id = p.id, from = p.from, to = p.to, template = p.template, arg = p.arg })
+		end
+	end
+	table.sort(out, function(a, b)
+		return a.id < b.id
+	end)
+	return out
+end
+accepted.Parent = game:GetService("ServerStorage")
