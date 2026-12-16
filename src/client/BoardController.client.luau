@@ -279,8 +279,14 @@ local function renderFactions()
 	end
 	local rows = {}
 	for _, f in map.def.factions do
+		local seat = state.seatInfo and state.seatInfo[f.id]
+		local tag = if seat == nil then ""
+			elseif seat.autopilot then " 🤖"
+			elseif seat.bot then " 🤖"
+			elseif seat.away then " 💤"
+			else ""
 		table.insert(rows, {
-			name = f.name,
+			name = f.name .. tag,
 			color = factionColors[f.id],
 			count = counts[f.id] or 0,
 			you = f.id == state.you,
@@ -483,6 +489,10 @@ updateCoach = function()
 			point = need
 		end
 	elseif state.phase == "orders" then
+		local seat = state.seatInfo and state.seatInfo[you]
+		if seat and seat.autopilot then
+			table.insert(items, { key = "autopilot", icon = "🤖", text = "Autopilot on: move to take over" })
+		end
 		if not ready and left > 0 and left <= 30 then
 			if coach.key ~= "time" then
 				Sounds.play("bell")
@@ -512,7 +522,9 @@ updateCoach = function()
 				table.insert(idle, at)
 			end
 		end
-		local early = (state.round or 1) <= 2
+		-- tips only for newer players (GamesPlayed comes from the launch server, if present)
+		local played = player:GetAttribute("GamesPlayed")
+		local early = (state.round or 1) <= 2 and (type(played) ~= "number" or played < 3)
 		local supported = false
 		for _, o in builder.orders do
 			if o.type == "support" then
@@ -809,6 +821,11 @@ local PHASE_NAMES = {
 local shownGameOver = false
 local function renderTop()
 	local left = (state.deadline or 0) - workspace:GetServerTimeNow()
+	if state.phase ~= "over" and shownGameOver then
+		-- a new game started on this server
+		shownGameOver = false
+		hud.overlay.Visible = false
+	end
 	if state.phase == "over" then
 		local names = {}
 		for _, f in state.winners or {} do
@@ -824,7 +841,30 @@ local function renderTop()
 		if not shownGameOver then
 			shownGameOver = true
 			hud.overlayTitle.Text = if #names > 1 then "A shared victory" else "Victory"
-			hud.overlayBody.Text = why .. "\n" .. table.concat(names, " & ") .. (if #names > 1 then " share the win" else " wins") .. " with the most forts."
+			local body = why .. "\n" .. table.concat(names, " & ") .. (if #names > 1 then " share the win" else " wins") .. " with the most forts."
+			local res = state.results
+			if res and res.places then
+				-- standings, with rating changes in ranked games
+				local order: { string } = {}
+				for f in res.places do
+					table.insert(order, f)
+				end
+				table.sort(order, function(a: string, b: string): boolean
+					return (res.places[a] or 99) < (res.places[b] or 99)
+				end)
+				local lines: { string } = {}
+				for _, f in order do
+					local ch = res.changes and res.changes[f]
+					local delta = if res.ranked and ch then (if ch >= 0 then "  <font color=\"#46C46E\">+" .. ch .. "</font>" else "  <font color=\"#EC5448\">" .. ch .. "</font>") else ""
+					local me = if f == state.you then "  <b>(you)</b>" else ""
+					table.insert(lines, string.format("%d. <font color=\"%s\">%s</font>%s%s", res.places[f], hex(factionColors[f] or C.text), fname(f), delta, me))
+				end
+				body ..= "\n\n" .. table.concat(lines, "\n")
+				if not res.ranked then
+					body ..= "\n<font size=\"13\" color=\"#B2B8DC\">Unranked: ranked games need 2+ people.</font>"
+				end
+			end
+			hud.overlayBody.Text = body
 			hud.overlay.Visible = true
 		end
 	elseif state.phase == "lobby" then
