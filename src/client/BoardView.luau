@@ -17,6 +17,7 @@ local LAND_COLOR = Color3.fromRGB(236, 220, 172)
 local BORDER_COLOR = Color3.fromRGB(46, 36, 26)
 local SEA_BORDER_COLOR = Color3.fromRGB(130, 186, 232)
 local NEUTRAL_PLINTH = Color3.fromRGB(250, 244, 228)
+local NEUTRAL_RING = Color3.fromRGB(90, 76, 60)
 
 -- A gentle per-province shade so neighbouring provinces read apart.
 local function shade(base: Color3, id: string, amount: number): Color3
@@ -152,9 +153,53 @@ export type View = typeof(setmetatable(
 		markers: { [string]: BasePart },
 		plinths: { [string]: BasePart },
 		pieceScale: number,
+		far: boolean,
+		fortTokens: { [string]: BillboardGui },
 	},
 	BoardView
 ))
+
+-- Tokens: from afar every unit and fort is a round badge of a fixed size on screen, so the
+-- whole board reads at a glance. Close up (and in replays) the 3D figures take over.
+local function badge(parent: Instance, size: number, fill: Color3, ring: Color3, icon: string, lift: number): BillboardGui
+	local gui = Instance.new("BillboardGui")
+	gui.Name = "Token"
+	gui.Size = UDim2.fromOffset(size, size)
+	gui.StudsOffsetWorldSpace = Vector3.new(0, lift, 0)
+	gui.LightInfluence = 0
+	gui.AlwaysOnTop = true
+	gui.Enabled = false
+	gui.Parent = parent
+	local disc = Instance.new("TextLabel")
+	disc.Size = UDim2.fromScale(1, 1)
+	disc.BackgroundColor3 = fill
+	disc.Text = icon
+	disc.TextScaled = true
+	disc.Font = Enum.Font.FredokaOne
+	disc.TextColor3 = Color3.new(1, 1, 1)
+	disc.Parent = gui
+	local pad = Instance.new("UIPadding")
+	local k = UDim.new(0.18, 0)
+	pad.PaddingLeft, pad.PaddingRight, pad.PaddingTop, pad.PaddingBottom = k, k, k, k
+	pad.Parent = disc
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0.5, 0)
+	corner.Parent = disc
+	local stroke = Instance.new("UIStroke")
+	stroke.Thickness = math.max(2, size / 14)
+	stroke.Color = ring
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Parent = disc
+	return gui
+end
+
+local function setFigureVisible(model: Instance, visible: boolean)
+	for _, q in model:GetDescendants() do
+		if q:IsA("BasePart") then
+			q.LocalTransparencyModifier = if visible then 0 else 1
+		end
+	end
+end
 
 function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Color3 }): View
 	local root = Instance.new("Model")
@@ -171,6 +216,8 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		markers = {},
 		plinths = {} :: { [string]: BasePart },
 		pieceScale = 1,
+		far = false,
+		fortTokens = {} :: { [string]: BillboardGui },
 	}, BoardView)
 	self.unitFolder.Name = "Units"
 	self.unitFolder.Parent = root
@@ -346,6 +393,8 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 			self.plinths[id] = plinth
 			fort.Parent = borders
 			self.markers[id] = cloth
+			-- the fort's token: a cream disc ringed in the owner's colour
+			self.fortTokens[id] = badge(plinth, 30, Color3.fromRGB(250, 244, 228), NEUTRAL_RING, "🏰", 0.5)
 		end
 	end
 	BoardView.buildRoom(self)
@@ -444,6 +493,17 @@ function BoardView.setOwners(self: View, owners: { [string]: string }, factionCo
 		if plinth then
 			plinth.Color = ownerColor or NEUTRAL_PLINTH
 		end
+		local token = self.fortTokens[id]
+		if token then
+			local stroke = token:FindFirstChildWhichIsA("UIStroke", true)
+			local disc = token:FindFirstChildOfClass("TextLabel")
+			if stroke then
+				stroke.Color = ownerColor or NEUTRAL_RING
+			end
+			if disc then
+				disc.BackgroundColor3 = if ownerColor then ownerColor:Lerp(Color3.new(1, 1, 1), 0.65) else Color3.fromRGB(250, 244, 228)
+			end
+		end
 	end
 end
 
@@ -463,6 +523,28 @@ function BoardView.highlight(self: View, set: { [string]: boolean }, selected: s
 end
 
 -- Units with ghost = true (hidden builds not yet placed) are drawn see-through.
+-- far = true shows tokens and hides the figures; false the other way round.
+function BoardView.setFar(self: View, far: boolean)
+	if self.far == far then
+		return
+	end
+	self.far = far
+	for _, piece in self.pieces do
+		setFigureVisible(piece, not far)
+		local t = piece:FindFirstChild("Token", true) :: BillboardGui?
+		if t then
+			t.Enabled = far
+		end
+	end
+	for _, f in self.fortTokens do
+		f.Enabled = far
+		local fort = f.Parent and f.Parent.Parent
+		if fort then
+			setFigureVisible(fort, not far)
+		end
+	end
+end
+
 function BoardView.setUnits(self: View, units: { [string]: { faction: string, kind: string, ghost: boolean? } }, factionColors: { [string]: Color3 })
 	self.unitFolder:ClearAllChildren()
 	self.pieces = {}
@@ -514,6 +596,17 @@ function BoardView.setUnits(self: View, units: { [string]: { faction: string, ki
 					task.wait()
 				end
 			end)
+		end
+		local root = piece.PrimaryPart
+		if root then
+			local token = badge(root, 46, color, if u.ghost then Color3.fromRGB(255, 206, 64) else Color3.new(1, 1, 1), if u.kind == "fleet" then "⚓" else "⚔", 1.5)
+			token.Enabled = self.far
+			if u.ghost then
+				(token:FindFirstChildOfClass("TextLabel") :: TextLabel).BackgroundTransparency = 0.35
+			end
+		end
+		if self.far then
+			setFigureVisible(piece, false)
 		end
 		piece.Parent = self.unitFolder
 		self.pieces[at] = piece

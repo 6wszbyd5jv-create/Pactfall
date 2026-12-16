@@ -131,7 +131,13 @@ RunService.RenderStepped:Connect(function(dt)
 	updateCamera()
 	-- units grow as the camera pulls back (not during playback, which zooms in close)
 	if not revealing then
-		view:setPieceScale(math.clamp(zoom / 110, 1, 1.7))
+		view:setPieceScale(math.clamp(zoom / 110, 1, 1.3))
+		-- tokens from afar, figures up close (with a little hysteresis)
+		if zoom > 150 then
+			view:setFar(true)
+		elseif zoom < 130 then
+			view:setFar(false)
+		end
 	end
 end)
 
@@ -933,6 +939,7 @@ playReport = function(report: any, force: boolean?)
 			savedZoom = zoom
 		end
 		view:setPieceScale(1)
+		view:setFar(false) -- replays always show the figures
 		local done: { [string]: boolean } = {} -- units whose arrows are finished
 		local board = if startUnits then table.clone(startUnits) else nil
 		local function redraw()
