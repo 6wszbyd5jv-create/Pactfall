@@ -414,7 +414,6 @@ local function blitzWindow(seconds: number, countdown: number)
 	broadcast()
 	while not Blitz.clockDone(match.clock, workspace:GetServerTimeNow()) do
 		match.deadline = match.clock.endsAt
-		workspace:SetAttribute("Deadline", match.deadline)
 		task.wait(0.25)
 	end
 	match.clock = nil
