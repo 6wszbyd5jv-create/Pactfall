@@ -21,12 +21,27 @@ export type Mode = "move" | "support" | "ferry"
 export type Order = { unit: string, type: string, to: string?, target: string?, viaFerry: boolean? }
 
 type MapLike = {
-	provinces: { [string]: { kind: string } },
+	provinces: { [string]: { kind: string, name: string? } },
+	factions: { [string]: { name: string } }?,
 	armyAdj: { [string]: { [string]: boolean } },
 	fleetAdj: { [string]: { [string]: boolean } },
 }
 
 type Units = { [string]: { faction: string, kind: string } }
+
+-- Players see province and faction names, never the short ids.
+local function pn(map: MapLike, id: string?): string
+	if id == nil then
+		return "?"
+	end
+	local p = map.provinces[id]
+	return if p and p.name then p.name else id
+end
+
+local function fn(map: MapLike, f: string): string
+	local x = map.factions and map.factions[f]
+	return if x then x.name else f
+end
 
 local OrderBuilder = {}
 OrderBuilder.__index = OrderBuilder
@@ -97,12 +112,12 @@ function OrderBuilder.hint(self: Builder): string
 		return "Click one of your units."
 	end
 	if self.mode == "move" then
-		return "Click where " .. self.selected .. " should move (click it again to hold)."
+		return "Click where " .. pn(self.map, self.selected) .. " should move (click it again to hold)."
 	end
 	if self.target == nil then
 		return if self.mode == "support" then "Click the unit to support." else "Click the army to ferry."
 	end
-	return "Click where " .. self.target .. " is going" .. (if self.mode == "support" then " (click it again to support it holding)." else ".")
+	return "Click where " .. pn(self.map, self.target) .. " is going" .. (if self.mode == "support" then " (click it again to support it holding)." else ".")
 end
 
 function OrderBuilder.setMode(self: Builder, mode: Mode)
@@ -182,7 +197,7 @@ function OrderBuilder.click(self: Builder, id: string): boolean
 			self.message = self:hint()
 			return true
 		end
-		self.message = if u then "That unit belongs to " .. u.faction .. "." else "No unit there. " .. self:hint()
+		self.message = if u then "That unit belongs to " .. fn(self.map, u.faction) .. "." else "No unit there. " .. self:hint()
 		return false
 	end
 	local me = self.units[sel]
@@ -200,7 +215,7 @@ function OrderBuilder.click(self: Builder, id: string): boolean
 				self.message = self:hint()
 				return true
 			end
-			self.message = sel .. " can't reach " .. id .. "."
+			self.message = pn(self.map, sel) .. " can't reach " .. pn(self.map, id) .. "."
 			return false
 		end
 		self.orders[sel] = { unit = sel, type = "move", to = id, viaFerry = (not adj) or nil }
@@ -225,7 +240,7 @@ function OrderBuilder.click(self: Builder, id: string): boolean
 		local dest = if id == target then nil else id
 		local reach = dest or target
 		if not adjacent(self.map, me.kind, sel, reach) then
-			self.message = sel .. " can't reach " .. reach .. " to support there."
+			self.message = pn(self.map, sel) .. " can't reach " .. pn(self.map, reach) .. " to support there."
 			return false
 		end
 		self.orders[sel] = { unit = sel, type = "support", target = target, to = dest }
@@ -343,9 +358,13 @@ local function apply(self: Builder, list: { Order })
 		self.orders[o.unit] = o
 	end
 	self.selected, self.target, self.mode, self.choices = nil, nil, "move", nil
+	local names = {}
+	for _, u in replaced do
+		table.insert(names, pn(self.map, u))
+	end
 	self.message = if #replaced > 0
-		then table.concat(replaced, ", ") .. " dropped its old order to ferry."
-		else OrderBuilder.describe(list[1]) .. "."
+		then table.concat(names, ", ") .. " dropped its old order to ferry."
+		else OrderBuilder.describe(list[1], self.map) .. "."
 end
 
 -- Drop unit `from` on province `to`. Returns true when an order was set; when the drop
@@ -367,14 +386,14 @@ function OrderBuilder.drop(self: Builder, from: string, to: string): boolean
 		local theirs = self.orders[to]
 		if theirs and theirs.type == "move" then
 			if not adj then
-				self.message = from .. " can't reach " .. to .. "."
+				self.message = pn(self.map, from) .. " can't reach " .. pn(self.map, to) .. "."
 				return false
 			end
 			apply(self, { { unit = from, type = "move", to = to } })
 			return true
 		end
 		if not adj then
-			self.message = from .. " can't reach " .. to .. " to support it."
+			self.message = pn(self.map, from) .. " can't reach " .. pn(self.map, to) .. " to support it."
 			return false
 		end
 		apply(self, { { unit = from, type = "support", target = to } })
@@ -397,10 +416,10 @@ function OrderBuilder.drop(self: Builder, from: string, to: string): boolean
 				apply(self, list)
 				return true
 			end
-			self.message = "No chain of your fleets reaches " .. to .. "."
+			self.message = "No chain of your fleets reaches " .. pn(self.map, to) .. "."
 			return false
 		end
-		self.message = from .. " can't reach " .. to .. "."
+		self.message = pn(self.map, from) .. " can't reach " .. pn(self.map, to) .. "."
 		return false
 	end
 	-- Could another player's unit also enter? Then ask: attack, or support someone.
@@ -417,17 +436,17 @@ function OrderBuilder.drop(self: Builder, from: string, to: string): boolean
 		return true
 	end
 	local choices: { Choice } = {
-		{ label = (if there then "Attack " else "Move to ") .. to, orders = { attack } },
+		{ label = (if there then "Attack " else "Move to ") .. pn(self.map, to), orders = { attack } },
 	}
 	for _, at in others do
 		table.insert(choices, {
-			label = "Support " .. self.units[at].faction .. " " .. at .. " into " .. to,
+			label = "Support " .. fn(self.map, self.units[at].faction) .. " " .. pn(self.map, at) .. " into " .. pn(self.map, to),
 			orders = { { unit = from, type = "support", target = at, to = to } },
 		})
 	end
 	if there then
 		table.insert(choices, {
-			label = "Support " .. there.faction .. " " .. to .. " holding",
+			label = "Support " .. fn(self.map, there.faction) .. " " .. pn(self.map, to) .. " holding",
 			orders = { { unit = from, type = "support", target = to } },
 		})
 	end
@@ -448,7 +467,7 @@ end
 
 function OrderBuilder.clearOrder(self: Builder, unit: string)
 	self.orders[unit] = nil
-	self.message = unit .. " will hold."
+	self.message = pn(self.map, unit) .. " will hold."
 end
 
 -- Builds and disbands --------------------------------------------------------------------
@@ -458,11 +477,11 @@ end
 function OrderBuilder.toggleBuild(self: Builder, at: string, kind: string, sites: { string }, allowance: number): boolean
 	if self.builds[at] then
 		self.builds[at] = nil
-		self.message = "Build removed from " .. at .. "."
+		self.message = "Build removed from " .. pn(self.map, at) .. "."
 		return true
 	end
 	if not table.find(sites, at) then
-		self.message = at .. " can't take a build (it must be an empty home stronghold you own)."
+		self.message = pn(self.map, at) .. " can't take a build (it must be an empty home fort you own)."
 		return false
 	end
 	if kind == "fleet" and self.map.provinces[at].kind ~= "coast" then
@@ -478,14 +497,14 @@ function OrderBuilder.toggleBuild(self: Builder, at: string, kind: string, sites
 		return false
 	end
 	self.builds[at] = kind
-	self.message = "Building a " .. kind .. " in " .. at .. ". It holds this round."
+	self.message = "Building a " .. kind .. " in " .. pn(self.map, at) .. ". It holds this round."
 	return true
 end
 
 function OrderBuilder.toggleDisband(self: Builder, at: string, needed: number): boolean
 	if self.disbands[at] then
 		self.disbands[at] = nil
-		self.message = at .. " will not be disbanded."
+		self.message = pn(self.map, at) .. " will not be disbanded."
 		return true
 	end
 	local u = self.units[at]
@@ -502,7 +521,7 @@ function OrderBuilder.toggleDisband(self: Builder, at: string, needed: number): 
 		return false
 	end
 	self.disbands[at] = true
-	self.message = at .. " will be disbanded."
+	self.message = pn(self.map, at) .. " will be disbanded."
 	return true
 end
 
@@ -534,17 +553,20 @@ function OrderBuilder.list(self: Builder): { Order }
 	return out
 end
 
-function OrderBuilder.describe(o: Order): string
-	if o.type == "hold" then
-		return o.unit .. " holds"
-	elseif o.type == "move" then
-		return o.unit .. " -> " .. tostring(o.to) .. (if o.viaFerry then " (by ferry)" else "")
-	elseif o.type == "support" then
-		return o.unit .. " supports " .. tostring(o.target) .. (if o.to then " -> " .. o.to else " holding")
-	elseif o.type == "ferry" then
-		return o.unit .. " ferries " .. tostring(o.target) .. " -> " .. tostring(o.to)
+function OrderBuilder.describe(o: Order, map: MapLike?): string
+	local function n(id: string?): string
+		return if map then pn(map, id) else tostring(id)
 	end
-	return o.unit .. " ?"
+	if o.type == "hold" then
+		return n(o.unit) .. " holds"
+	elseif o.type == "move" then
+		return n(o.unit) .. " -> " .. n(o.to) .. (if o.viaFerry then " (by ferry)" else "")
+	elseif o.type == "support" then
+		return n(o.unit) .. " supports " .. n(o.target) .. (if o.to then " -> " .. n(o.to) else " holding")
+	elseif o.type == "ferry" then
+		return n(o.unit) .. " ferries " .. n(o.target) .. " -> " .. n(o.to)
+	end
+	return n(o.unit) .. " ?"
 end
 
 return OrderBuilder

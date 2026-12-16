@@ -5,13 +5,17 @@
 local BoardView = {}
 BoardView.__index = BoardView
 
+local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
+local Figures = require(Shared:WaitForChild("Figures"))
+local Characters = require(Shared:WaitForChild("Characters"))
+
 local LAND_Y, SEA_Y = 1.0, 0.0
 local THICK = 1.0
 
-local SEA_COLOR = Color3.fromRGB(38, 78, 116)
-local LAND_COLOR = Color3.fromRGB(214, 198, 160)
+local SEA_COLOR = Color3.fromRGB(56, 132, 196)
+local LAND_COLOR = Color3.fromRGB(236, 220, 172)
 local BORDER_COLOR = Color3.fromRGB(46, 36, 26)
-local SEA_BORDER_COLOR = Color3.fromRGB(92, 140, 182)
+local SEA_BORDER_COLOR = Color3.fromRGB(130, 186, 232)
 
 -- A gentle per-province shade so neighbouring provinces read apart.
 local function shade(base: Color3, id: string, amount: number): Color3
@@ -38,7 +42,7 @@ local function wedge(parent: Instance, color: Color3, province: string): WedgePa
 end
 
 -- Classic two-wedge triangle fill.
-local function triangle(parent: Instance, a: Vector3, b: Vector3, c: Vector3, color: Color3, province: string): { BasePart }
+local function triangle(parent: Instance, a: Vector3, b: Vector3, c: Vector3, color: Color3, province: string, thick: number?): { BasePart }
 	local ab, ac, bc = b - a, c - a, c - b
 	local abd, acd, bcd = ab:Dot(ab), ac:Dot(ac), bc:Dot(bc)
 	if abd > acd and abd > bcd then
@@ -59,10 +63,10 @@ local function triangle(parent: Instance, a: Vector3, b: Vector3, c: Vector3, co
 		return {}
 	end
 	local w1 = wedge(parent, color, province)
-	w1.Size = Vector3.new(THICK, height, math.abs(ab:Dot(back)))
+	w1.Size = Vector3.new(thick or THICK, height, math.abs(ab:Dot(back)))
 	w1.CFrame = CFrame.fromMatrix((a + b) / 2, right, up, back)
 	local w2 = wedge(parent, color, province)
-	w2.Size = Vector3.new(THICK, height, math.abs(ac:Dot(back)))
+	w2.Size = Vector3.new(thick or THICK, height, math.abs(ac:Dot(back)))
 	w2.CFrame = CFrame.fromMatrix((a + c) / 2, -right, up, -back)
 	return { w1, w2 }
 end
@@ -92,7 +96,7 @@ export type View = typeof(setmetatable(
 		pieces: { [string]: Model },
 		arrowFolder: Folder,
 		centers: { [string]: Vector3 },
-		markers: { [string]: TextLabel },
+		markers: { [string]: BasePart },
 	},
 	BoardView
 ))
@@ -200,7 +204,26 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		end
 	end
 
-	-- Labels (sized in studs, so they scale with zoom) and stronghold stars.
+	-- Fort style: a home stronghold is built in its power's style; a neutral one borrows the
+	-- style of the nearest home stronghold, so each region looks of a piece.
+	local function fortStyle(id: string): string
+		local p = map.provinces[id]
+		local home = p.home
+		if home == nil then
+			local best = math.huge
+			for other, q in map.provinces do
+				if q.home and self.centers[other] and self.centers[id] then
+					local d = (self.centers[other] - self.centers[id]).Magnitude
+					if d < best then
+						best, home = d, q.home
+					end
+				end
+			end
+		end
+		return Characters.get(home or id).fort
+	end
+
+	-- Labels (sized in studs, so they scale with zoom) and stronghold forts.
 	for id, p in map.provinces do
 		local anchor = Instance.new("Part")
 		anchor.Name = id .. "_Label"
@@ -222,35 +245,18 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		text.Font = if p.kind == "sea" then Enum.Font.GothamMedium else Enum.Font.GothamBold
 		text.TextScaled = true
 		text.Text = if p.kind == "sea" then string.upper(p.name or id) else (p.name or id)
-		text.TextColor3 = if p.kind == "sea" then Color3.fromRGB(190, 215, 240) else Color3.fromRGB(44, 34, 24)
-		text.TextStrokeColor3 = if p.kind == "sea" then Color3.fromRGB(20, 40, 64) else Color3.fromRGB(240, 230, 205)
+		text.TextColor3 = if p.kind == "sea" then Color3.fromRGB(240, 248, 255) else Color3.fromRGB(44, 34, 24)
+		text.TextStrokeColor3 = if p.kind == "sea" then Color3.fromRGB(24, 70, 120) else Color3.fromRGB(240, 230, 205)
 		text.TextStrokeTransparency = 0.4
 		text.TextTransparency = if p.kind == "sea" then 0.15 else 0
 		text.Parent = gui
 		if p.stronghold then
-			local starAnchor = Instance.new("Part")
-			starAnchor.Name = id .. "_Stronghold"
-			starAnchor.Anchored, starAnchor.CanCollide, starAnchor.CanQuery = true, false, false
-			starAnchor.Transparency = 1
-			starAnchor.Size = Vector3.new(1, 1, 1)
-			starAnchor.Position = self.centers[id] + Vector3.new(3, 0.6, -2)
-			starAnchor.Parent = borders
-			local sg = Instance.new("BillboardGui")
-			sg.Size = UDim2.new(3.2, 0, 3.2, 0)
-			sg.MaxDistance = 400
-			sg.LightInfluence = 0
-			sg.Parent = starAnchor
-			local star = Instance.new("TextLabel")
-			star.Size = UDim2.fromScale(1, 1)
-			star.BackgroundTransparency = 1
-			star.Font = Enum.Font.GothamBlack
-			star.TextScaled = true
-			star.Text = "★"
-			star.TextColor3 = Color3.fromRGB(250, 250, 250)
-			star.TextStrokeColor3 = Color3.fromRGB(30, 24, 18)
-			star.TextStrokeTransparency = 0
-			star.Parent = sg
-			self.markers[id] = star
+			-- A little fort in the style of the lands it stands in, flying its owner's flag.
+			local style = fortStyle(id)
+			local fort, cloth = Figures.fort(style, self.centers[id] + Vector3.new(-5.2, 0, -3.6))
+			fort.Name = id .. "_Stronghold"
+			fort.Parent = borders
+			self.markers[id] = cloth
 		end
 	end
 	print("[Pactfall] board built:", built, "province parts")
@@ -267,9 +273,9 @@ function BoardView.setOwners(self: View, owners: { [string]: string }, factionCo
 			end
 			self.baseColor[id] = color
 		end
-		local marker = self.markers[id]
-		if marker then
-			marker.TextColor3 = if owners[id] and factionColors[owners[id]] then factionColors[owners[id]] else Color3.fromRGB(250, 250, 250)
+		local cloth = self.markers[id]
+		if cloth then
+			cloth.Color = if owners[id] and factionColors[owners[id]] then factionColors[owners[id]] else Color3.fromRGB(236, 232, 222)
 		end
 	end
 end
@@ -299,49 +305,49 @@ function BoardView.setUnits(self: View, units: { [string]: { faction: string, ki
 			continue
 		end
 		local color = factionColors[u.faction] or Color3.new(1, 1, 1)
-		local dark = color:Lerp(Color3.new(0, 0, 0), 0.45)
-		local light = color:Lerp(Color3.new(1, 1, 1), 0.25)
-		local piece = Instance.new("Model")
+		local piece = if u.kind == "fleet" then Figures.fleet(u.faction, color, c, math.rad(235)) else Figures.army(u.faction, color, c)
 		piece.Name = at
-		local function part(shape: Enum.PartType?, size: Vector3, cf: CFrame, col: Color3, material: Enum.Material?): BasePart
-			local q = Instance.new("Part")
-			if shape then
-				q.Shape = shape
-			end
-			q.Anchored, q.CanCollide, q.CanQuery = true, false, false
-			q.Size = size
-			q.CFrame = cf
-			q.Color = col
-			q.Material = material or Enum.Material.SmoothPlastic
-			q.TopSurface, q.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
-			q.Parent = piece
-			return q
+		if u.kind == "fleet" then
+			piece:ScaleTo(1.2)
 		end
-		local flat = CFrame.Angles(0, 0, math.rad(90))
-		local base: BasePart
-		if u.kind == "army" then
-			-- a round token with a rim, a pole and a banner
-			part(Enum.PartType.Cylinder, Vector3.new(0.5, 4.4, 4.4), CFrame.new(c + Vector3.new(0, 0.25, 0)) * flat, dark)
-			base = part(Enum.PartType.Cylinder, Vector3.new(0.9, 3.8, 3.8), CFrame.new(c + Vector3.new(0, 0.75, 0)) * flat, color)
-			part(Enum.PartType.Cylinder, Vector3.new(4.2, 0.22, 0.22), CFrame.new(c + Vector3.new(-0.9, 3.2, 0)) * flat, Color3.fromRGB(60, 48, 36), Enum.Material.Wood)
-			part(nil, Vector3.new(1.9, 1.2, 0.12), CFrame.new(c + Vector3.new(0.05, 4.55, 0)), light)
-			part(Enum.PartType.Ball, Vector3.new(0.45, 0.45, 0.45), CFrame.new(c + Vector3.new(-0.9, 5.35, 0)), Color3.fromRGB(226, 184, 92), Enum.Material.Metal)
-		else
-			-- a hull with a pointed bow, a mast and a sail striped in the owner's colour
-			part(nil, Vector3.new(2.4, 0.5, 4.6), CFrame.new(c + Vector3.new(0, 0.25, 0.3)), dark)
-			base = part(nil, Vector3.new(2.2, 0.9, 3.8), CFrame.new(c + Vector3.new(0, 0.9, 0.5)), color)
-			part(nil, Vector3.new(1.56, 0.9, 1.56), CFrame.new(c + Vector3.new(0, 0.9, -1.4)) * CFrame.Angles(0, math.rad(45), 0), color) -- pointed bow
-			part(Enum.PartType.Cylinder, Vector3.new(4.2, 0.2, 0.2), CFrame.new(c + Vector3.new(0, 3.2, 0.2)) * flat, Color3.fromRGB(60, 48, 36), Enum.Material.Wood)
-			part(nil, Vector3.new(0.12, 2.4, 2.4), CFrame.new(c + Vector3.new(0, 3.3, 0.3)), Color3.fromRGB(242, 236, 220), Enum.Material.Fabric)
-			part(nil, Vector3.new(0.14, 0.6, 2.4), CFrame.new(c + Vector3.new(0, 2.4, 0.3)), color, Enum.Material.Fabric)
-		end
-		base.Parent = piece
 		if u.ghost then
-			for _, q in piece:GetChildren() do
+			-- a fresh build: see-through until it lands, with a NEW tag
+			for _, q in piece:GetDescendants() do
 				if q:IsA("BasePart") then
-					q.Transparency = 0.55
+					q.Transparency = 0.45
 				end
 			end
+			local tag = Instance.new("BillboardGui")
+			tag.Name = "NewTag"
+			tag.Size = UDim2.new(4.4, 0, 1.8, 0)
+			tag.StudsOffsetWorldSpace = Vector3.new(0, 8.5, 0)
+			tag.LightInfluence = 0
+			tag.AlwaysOnTop = true
+			tag.Parent = piece.PrimaryPart or piece
+			local pill = Instance.new("TextLabel")
+			pill.Size = UDim2.fromScale(1, 1)
+			pill.BackgroundColor3 = Color3.fromRGB(255, 206, 64)
+			pill.TextColor3 = Color3.fromRGB(60, 36, 10)
+			pill.Font = Enum.Font.FredokaOne
+			pill.TextScaled = true
+			pill.Text = "NEW"
+			pill.Parent = tag
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0.5, 0)
+			corner.Parent = pill
+			local stroke = Instance.new("UIStroke")
+			stroke.Thickness = 2
+			stroke.Color = Color3.fromRGB(255, 255, 255)
+			stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+			stroke.Parent = pill
+			-- bob the tag so it catches the eye
+			task.spawn(function()
+				local t0 = os.clock()
+				while tag.Parent do
+					tag.StudsOffsetWorldSpace = Vector3.new(0, 8.5 + math.sin((os.clock() - t0) * 4) * 0.5, 0)
+					task.wait()
+				end
+			end)
 		end
 		piece.Parent = self.unitFolder
 		self.pieces[at] = piece
@@ -349,6 +355,7 @@ function BoardView.setUnits(self: View, units: { [string]: { faction: string, ki
 end
 
 local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
 
 -- Playback: slide the unit drawn at `from` (as of the last setUnits) to `to`.
 function BoardView.animateMove(self: View, from: string, to: string, seconds: number)
@@ -357,13 +364,153 @@ function BoardView.animateMove(self: View, from: string, to: string, seconds: nu
 	if piece == nil or a == nil or b == nil then
 		return
 	end
+	-- March: the piece bobs along the way, like toy soldiers stepping, and lands with a little hop.
+	local start = piece:GetPivot()
 	local delta = b - a
-	local info = TweenInfo.new(seconds, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut)
-	for _, part in piece:GetChildren() do
-		if part:IsA("BasePart") then
-			TweenService:Create(part, info, { CFrame = part.CFrame + delta }):Play()
+	local t0 = os.clock()
+	local conn: RBXScriptConnection
+	conn = RunService.RenderStepped:Connect(function()
+		if piece.Parent == nil then
+			conn:Disconnect()
+			return
+		end
+		local t = math.clamp((os.clock() - t0) / seconds, 0, 1)
+		local eased = t * t * (3 - 2 * t)
+		local bob = math.abs(math.sin(t * math.pi * 7)) * 0.7 * (1 - t)
+		piece:PivotTo(start + delta * eased + Vector3.new(0, bob, 0))
+		if t >= 1 then
+			conn:Disconnect()
+		end
+	end)
+end
+
+-- Pulsing gold rings that point at provinces needing the player's attention (idle units,
+-- free build sites). Pass an empty list to clear them.
+local attentionFolder: Folder? = nil
+local attentionKey = ""
+function BoardView.attention(self: View, ids: { string })
+	table.sort(ids)
+	local key = table.concat(ids, ",")
+	if key == attentionKey then
+		return
+	end
+	attentionKey = key
+	if attentionFolder then
+		attentionFolder:Destroy()
+		attentionFolder = nil
+	end
+	if #ids == 0 then
+		return
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "Attention"
+	folder.Parent = self.root
+	attentionFolder = folder
+	local rings: { BasePart } = {}
+	for _, id in ids do
+		local c = self.centers[id]
+		if c then
+			local r = Instance.new("Part")
+			r.Shape = Enum.PartType.Cylinder
+			r.Anchored, r.CanCollide, r.CanQuery, r.CastShadow = true, false, false, false
+			r.Material = Enum.Material.Neon
+			r.Color = Color3.fromRGB(255, 214, 92)
+			r.Size = Vector3.new(0.15, 7.5, 7.5)
+			r.CFrame = CFrame.new(c + Vector3.new(0, 0.12, 0)) * CFrame.Angles(0, 0, math.rad(90))
+			r.Parent = folder
+			table.insert(rings, r)
 		end
 	end
+	-- a big bouncing arrow over the first one, so the eye goes straight there
+	local first = self.centers[ids[1]]
+	local arrow: BillboardGui? = nil
+	if first then
+		local anchor = Instance.new("Part")
+		anchor.Anchored, anchor.CanCollide, anchor.CanQuery, anchor.Transparency = true, false, false, 1
+		anchor.Size = Vector3.new(1, 1, 1)
+		anchor.Position = first + Vector3.new(0, 11, 0)
+		anchor.Parent = folder
+		local gui = Instance.new("BillboardGui")
+		gui.Size = UDim2.new(5, 0, 5, 0)
+		gui.LightInfluence = 0
+		gui.AlwaysOnTop = true
+		gui.Parent = anchor
+		local label = Instance.new("TextLabel")
+		label.Size = UDim2.fromScale(1, 1)
+		label.BackgroundTransparency = 1
+		label.Text = "▼"
+		label.TextScaled = true
+		label.Font = Enum.Font.FredokaOne
+		label.TextColor3 = Color3.fromRGB(255, 214, 92)
+		label.TextStrokeColor3 = Color3.fromRGB(60, 36, 8)
+		label.TextStrokeTransparency = 0
+		label.Parent = gui
+		arrow = gui
+	end
+	task.spawn(function()
+		local t0 = os.clock()
+		while folder.Parent do
+			local a = arrow
+			if a then
+				a.StudsOffsetWorldSpace = Vector3.new(0, math.abs(math.sin((os.clock() - t0) * 4)) * 2, 0)
+			end
+			local t = ((os.clock() - t0) * 0.9) % 1
+			for _, r in rings do
+				local d = 6.5 + t * 4
+				r.Size = Vector3.new(0.15, d, d)
+				r.Transparency = 0.15 + t * 0.85
+			end
+			task.wait()
+		end
+	end)
+end
+
+-- Playback: a new unit drops onto the board with a bounce and a burst of gold.
+function BoardView.popIn(self: View, at: string, seconds: number)
+	local piece = self.pieces[at]
+	local c = self.centers[at]
+	if piece == nil or c == nil then
+		return
+	end
+	local rest = piece:GetPivot()
+	local t0 = os.clock()
+	local conn: RBXScriptConnection
+	conn = RunService.RenderStepped:Connect(function()
+		if piece.Parent == nil then
+			conn:Disconnect()
+			return
+		end
+		local t = math.clamp((os.clock() - t0) / seconds, 0, 1)
+		-- fall from 14 studs, then two shrinking bounces
+		local h: number
+		if t < 0.5 then
+			local u = t / 0.5
+			h = 14 * (1 - u * u)
+		else
+			local u = (t - 0.5) / 0.5
+			h = math.abs(math.sin(u * math.pi * 2)) * 2.2 * (1 - u)
+		end
+		piece:PivotTo(rest + Vector3.new(0, h, 0))
+		if t >= 1 then
+			conn:Disconnect()
+		end
+	end)
+	task.delay(seconds * 0.5, function()
+		local burst = Instance.new("Part")
+		burst.Shape = Enum.PartType.Cylinder
+		burst.Anchored, burst.CanCollide, burst.CanQuery = true, false, false
+		burst.Material = Enum.Material.Neon
+		burst.Color = Color3.fromRGB(255, 206, 64)
+		burst.Transparency = 0.2
+		burst.Size = Vector3.new(0.2, 4, 4)
+		burst.CFrame = CFrame.new(c + Vector3.new(0, 0.3, 0)) * CFrame.Angles(0, 0, math.rad(90))
+		burst.Parent = self.unitFolder
+		local info = TweenInfo.new(0.6, Enum.EasingStyle.Quad, Enum.EasingDirection.Out)
+		TweenService:Create(burst, info, { Size = Vector3.new(0.2, 16, 16), Transparency = 1 }):Play()
+		task.delay(0.7, function()
+			burst:Destroy()
+		end)
+	end)
 end
 
 -- Playback: fade out and remove the unit drawn at `at` (dislodged or disbanded).
@@ -374,7 +521,7 @@ function BoardView.removeUnit(self: View, at: string, seconds: number)
 	end
 	self.pieces[at] = nil
 	local info = TweenInfo.new(seconds)
-	for _, part in piece:GetChildren() do
+	for _, part in piece:GetDescendants() do
 		if part:IsA("BasePart") then
 			TweenService:Create(part, info, { Transparency = 1 }):Play()
 		end

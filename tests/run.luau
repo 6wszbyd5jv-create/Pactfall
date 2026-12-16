@@ -870,9 +870,11 @@ test("drag: attack or support? when another player could also enter", function()
 	local b = OrderBuilder.new(map, board({ HMR = "VEL A", STN = "SUN A", BRP = "SUN A", MOR = "TAR A" }), "VEL")
 	eq(b:drop("HMR", "STN"), false)
 	eq(#b.choices, 3)
-	eq(b.choices[1].label, "Attack STN")
-	eq(b.choices[2].label, "Support SUN BRP into STN")
-	eq(b.choices[3].label, "Support SUN STN holding")
+	local function nm(id: string): string return (map.provinces[id] :: any).name end
+	local sun = (map.factions :: any).SUN.name
+	eq(b.choices[1].label, "Attack " .. nm("STN"))
+	eq(b.choices[2].label, "Support " .. sun .. " " .. nm("BRP") .. " into " .. nm("STN"))
+	eq(b.choices[3].label, "Support " .. sun .. " " .. nm("STN") .. " holding")
 	assert(b:choose(2))
 	eq(orderOf(b, "HMR"), "support BRP>STN")
 	eq(b.choices, nil)
@@ -890,12 +892,12 @@ test("drag: a ferry across a chain of your own fleets", function()
 	assert(b.orders.VHA.viaFerry)
 	eq(orderOf(b, "NGS"), "ferry VHA>HOL")
 	eq(orderOf(b, "HDP"), "ferry VHA>HOL")
-	assert(string.find(b.message, "HDP dropped its old order"), b.message)
+	assert(string.find(b.message, (map.provinces.HDP :: any).name .. " dropped its old order", 1, true), b.message)
 	local r = Adj.resolve(map, b.units, b:list(), { ownFerriesOnly = true })
 	eq(r.moved.VHA, "HOL")
 	local c = OrderBuilder.new(map, board({ VHA = "VEL A", NGS = "KES F", HDP = "VEL F" }), "VEL")
 	eq(c:drop("VHA", "HOL"), false)
-	eq(c.message, "No chain of your fleets reaches HOL.")
+	eq(c.message, "No chain of your fleets reaches " .. (map.provinces.HOL :: any).name .. ".")
 end)
 
 test("builder: builds, disbands and the payload", function()
@@ -969,6 +971,44 @@ test("narrate: a dislodge, and dependent fights in order", function()
 	local sc = Narrate.scenes(map, { resolution = d })
 	eq(sc[1].focus[1], "STN")
 	eq(sc[2].focus[1], "HMR")
+end)
+
+local Pacts = require("../src/shared/Core/Pacts")
+
+test("pacts: attacking a peace partner's unit or fort is a betrayal", function()
+	local cards = { { id = 1, from = "VEL", to = "SUN", template = "peace" } }
+	local units = { HMR = { faction = "VEL", kind = "army" }, STN = { faction = "SUN", kind = "army" } }
+	eq(#Pacts.checkBetrayals(cards, units, {}, { { unit = "HMR", type = "move", to = "PIN" } }), 0)
+	local b = Pacts.checkBetrayals(cards, units, { MOR = "SUN" }, { { unit = "HMR", type = "move", to = "MOR" } })
+	eq(#b, 1)
+	eq(b[1].by, "VEL")
+	eq(b[1].against, "SUN")
+	eq(b[1].kind, "peace")
+end)
+
+test("pacts: supporting an attack on your ally counts; stay-out binds the one who accepted", function()
+	local units = { HMR = { faction = "VEL", kind = "army" }, STN = { faction = "SUN", kind = "army" }, BRP = { faction = "TAR", kind = "army" } }
+	local ally = { { id = 2, from = "SUN", to = "VEL", template = "ally", arg = "KES" } }
+	eq(#Pacts.checkBetrayals(ally, units, {}, { { unit = "HMR", type = "support", target = "BRP", to = "STN" } }), 1)
+	local keep = { { id = 3, from = "SUN", to = "VEL", template = "keepout", arg = "PIN" } }
+	eq(#Pacts.checkBetrayals(keep, units, {}, { { unit = "HMR", type = "move", to = "PIN" } }), 1)
+	eq(#Pacts.checkBetrayals(keep, units, {}, { { unit = "STN", type = "move", to = "PIN" } }), 0)
+	-- one card breaks once, however many orders hit it
+	local cards = { { id = 4, from = "VEL", to = "SUN", template = "peace" } }
+	eq(#Pacts.checkBetrayals(cards, units, {}, { { unit = "HMR", type = "move", to = "STN" }, { unit = "HMR", type = "support", target = "BRP", to = "STN" } }), 1)
+end)
+
+test("narrate: a broken pact gets its own scene", function()
+	local d = run({ VHA = "VEL A" }, { "VHA - HMR" })
+	local sc = Narrate.scenes(map, { resolution = d, betrayals = { { by = "VEL", against = "SUN", kind = "peace", at = "HMR", pact = 1 } } })
+	local found = false
+	for _, x in sc do
+		if x.kind == "betrayal" then
+			found = true
+			assert(string.find(x.text, "broke the peace"), x.text)
+		end
+	end
+	assert(found)
 end)
 
 print(string.format("%d passed, %d failed", passed, failed))

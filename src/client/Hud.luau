@@ -4,6 +4,7 @@
 
 local TweenService = game:GetService("TweenService")
 local Ui = require(script.Parent:WaitForChild("Ui"))
+local Sounds = require(script.Parent:WaitForChild("Sounds"))
 
 local C = Ui.colors
 
@@ -271,14 +272,13 @@ function Hud.new(parent: Instance): Hud
 	Ui.list(help, 6)
 	Ui.heading(help, "How to play", 0)
 	for i, line in {
-		"<b>Drag</b> a unit onto a glowing province to move or attack.",
-		"Drag onto a province your unit is attacking to <b>support</b> it.",
-		"Drag onto your own unit to support it <b>holding</b>.",
-		"Drag an army to a far coast to <b>ferry</b> it across your fleets.",
-		"Drop it back on itself to <b>hold</b>. Tap an order in the panel to cancel it.",
-		"Own more strongholds than units? Place <b>builds</b> from the panel.",
-		"Press <b>Ready</b> when you're done. Your <b>War/Peace</b> switch is secret.",
-		"Pan: WASD or right-drag. Zoom: mouse wheel. Esc cancels.",
+		"👆  <b>Drag</b> a unit to a glowing space to move.",
+		"🤝  Drag onto a space you're attacking to <b>help</b>.",
+		"🛡️  Drag onto your own unit to help it <b>hold</b>.",
+		"⛵  Drag an army across your fleets to <b>ferry</b>.",
+		"🏗️  Extra forts = <b>new units</b>. Place them from the corner.",
+		"✅  Tap <b>READY</b> when done. Peace vote is secret.",
+		"🖱️  Pan: WASD or right-drag. Zoom: wheel.",
 	} do
 		Ui.text(help, line, { TextSize = 15, LayoutOrder = i })
 	end
@@ -382,6 +382,7 @@ end
 
 -- Big centred title that swells in, holds and fades.
 function Hud.splash(self: Hud, title: string, sub: string?)
+	Sounds.play("swoosh")
 	local t, st = self.splashTitle, self.splashSub
 	t.Text, st.Text = title, sub or ""
 	t.TextSize = 40

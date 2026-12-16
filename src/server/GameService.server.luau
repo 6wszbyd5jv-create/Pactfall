@@ -15,6 +15,7 @@ local Map = require(Core:WaitForChild("Map"))
 local Adjudicator = require(Core:WaitForChild("Adjudicator"))
 local Phases = require(Core:WaitForChild("Phases"))
 local Blitz = require(Core:WaitForChild("Blitz"))
+local Pacts = require(Core:WaitForChild("Pacts"))
 local Registry = require(ReplicatedStorage.Shared:WaitForChild("Maps"):WaitForChild("Registry"))
 local Negotiation = require(script.Parent:WaitForChild("Negotiation"))
 
@@ -267,10 +268,31 @@ SetPeace.OnServerEvent:Connect(function(player: Player, peace: any)
 	end
 end)
 
+-- Pacts ------------------------------------------------------------------------------
+-- The pact cards themselves are run by the war room's pact server. If it publishes a
+-- PactfallAcceptedPacts BindableFunction in ServerStorage, its accepted cards are checked
+-- for betrayals after each round, so the replay can call them out.
+local function acceptedPacts(): { any }
+	local fn = game:GetService("ServerStorage"):FindFirstChild("PactfallAcceptedPacts")
+	if fn and fn:IsA("BindableFunction") then
+		local ok, list = pcall(function()
+			return fn:Invoke()
+		end)
+		if ok and type(list) == "table" then
+			return list
+		end
+	end
+	return {}
+end
+
 -- Seating ---------------------------------------------------------------------------
 local function seat(player: Player)
 	local existing = factionOf(player)
 	if existing then -- rejoining: restore their seat and channels
+		local def = map.factions[existing]
+		if def then
+			player:SetAttribute("FactionColor", Color3.fromRGB(def.color.r, def.color.g, def.color.b))
+		end
 		player:SetAttribute("Faction", existing)
 		task.spawn(Negotiation.onSeated, player, existing, match.seats)
 		return
@@ -278,6 +300,7 @@ local function seat(player: Player)
 	for _, f in map.def.factions do
 		if match.seats[f.id] == nil then
 			match.seats[f.id] = player.UserId
+			player:SetAttribute("FactionColor", Color3.fromRGB(f.color.r, f.color.g, f.color.b))
 			player:SetAttribute("Faction", f.id)
 			log("seated", player.Name, "as", f.id)
 			task.spawn(Negotiation.onSeated, player, f.id, match.seats)
@@ -414,7 +437,20 @@ local function runBlitz()
 		for _, fac in map.def.factions do
 			subs[fac.id] = { orders = match.pending[fac.id], builds = match.builds[fac.id], disbands = match.disbands[fac.id] }
 		end
+		local startUnits, startOwners = table.clone(g.units), table.clone(g.owners)
+		local accepted = acceptedPacts()
 		local report = Blitz.resolveRound(g, subs)
+		local allOrders = {}
+		for _, sub in subs do
+			for _, o in sub.orders or {} do
+				table.insert(allOrders, o)
+			end
+		end
+		local betrayals = Pacts.checkBetrayals(accepted, startUnits :: any, startOwners, allOrders)
+		report.betrayals = betrayals
+		for _, b in betrayals do
+			log("  betrayal", b.by, "broke a", b.kind, "with", b.against, "at", b.at)
+		end
 		for _, b in report.builds do
 			log("  build", b.faction, b.kind, b.at, if b.auto then "(auto)" else "")
 		end
