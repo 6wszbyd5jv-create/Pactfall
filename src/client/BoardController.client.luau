@@ -112,6 +112,9 @@ local Ui = require(script.Parent:WaitForChild("Ui"))
 local Hud = require(script.Parent:WaitForChild("Hud"))
 local C = Ui.colors
 local hud = Hud.new(player:WaitForChild("PlayerGui"))
+local Coach = require(script.Parent:WaitForChild("Coach"))
+local Characters = require(Shared:WaitForChild("Characters"))
+local coach = Coach.new(hud.gui)
 local caption = hud.caption
 local captionText = hud.captionText
 local chipLabel = hud.chip
@@ -339,6 +342,125 @@ local function renderFooter()
 	end
 end
 
+-- Reminders and the first-round tour -------------------------------------------------------
+local tourDone = false
+local function plural(n: number, one: string, many: string): string
+	return if n == 1 then one else many
+end
+
+local function updateCoach()
+	local you = state.you
+	if revealing or not boardActive() or you == nil or map.factions[you] == nil or coach.touring then
+		Coach.nudge(coach, nil)
+		if not coach.touring then
+			view:attention({})
+		end
+		return
+	end
+	local left = (state.deadline or 0) - workspace:GetServerTimeNow()
+	local ready = state.ready and state.ready[you]
+	if state.phase == "retreats" then
+		local need: { string } = {}
+		for at in myRetreats() do
+			if retreatPicks[at] == nil then
+				table.insert(need, at)
+			end
+		end
+		if #need > 0 then
+			Coach.nudge(coach, "retreat" .. #need, "🏃", string.format("%d of your units %s knocked out! Tap a glowing space to retreat.", #need, plural(#need, "was", "were")))
+			view:attention(need)
+			return
+		end
+	elseif state.phase == "orders" then
+		if blitz then
+			local n = myAllowance()
+			local placed = countOf(builder.builds)
+			local sites = buildSites()
+			if n > 0 and placed < n and #sites > 0 then
+				local more = math.min(n - placed, #sites)
+				Coach.nudge(coach, "build" .. placed, "🏗️", string.format("You can build %d new unit%s! Pick Army or Fleet in the panel, then tap a glowing fort.", more, plural(more, "", "s")))
+				view:attention(sites)
+				return
+			end
+			if n < 0 and countOf(builder.disbands) < -n then
+				Coach.nudge(coach, "disband", "📦", string.format("Too few forts for your army: pick %d unit%s to send home.", -n, plural(-n, "", "s")))
+				view:attention({})
+				return
+			end
+		end
+		local idle: { string } = {}
+		for at, u in state.units or {} do
+			if u.faction == you and builder.orders[at] == nil then
+				table.insert(idle, at)
+			end
+		end
+		if not ready then
+			if left > 0 and left <= 30 then
+				Coach.nudge(coach, "time", "⏰", "30 seconds left! Press READY when you're done.")
+				view:attention(idle)
+				return
+			end
+			if #idle > 0 then
+				Coach.nudge(coach, "idle" .. #idle, "👉", string.format("%d of your units %s no orders. Drag one to a glowing space, or onto itself to hold.", #idle, plural(#idle, "has", "have")))
+				view:attention(idle)
+				return
+			end
+			Coach.nudge(coach, "ready", "✅", "All orders in! Press READY when you're done talking.")
+			view:attention({})
+			return
+		end
+		Coach.nudge(coach, "waiting", "⏳", "You're ready. Waiting for the others...")
+		view:attention({})
+		return
+	end
+	Coach.nudge(coach, nil)
+	view:attention({})
+end
+
+local function startTour()
+	local you = state.you
+	if you == nil or map.factions[you] == nil then
+		return
+	end
+	local ch = Characters.get(you)
+	local mine: { string } = {}
+	local homes: { string } = {}
+	for at, u in state.units or {} do
+		if u.faction == you then
+			table.insert(mine, at)
+		end
+	end
+	for id, p in map.provinces do
+		if p.home == you then
+			table.insert(homes, id)
+		end
+	end
+	local power = "<font color=\"" .. hex(factionColors[you] or C.text) .. "\">" .. fname(you) .. "</font>"
+	Coach.nudge(coach, nil)
+	Coach.tour(coach, {
+		{ icon = "👋", title = "Welcome, commander of " .. power .. "!", body = "<i>\"" .. ch.motto .. "\"</i>\nHold the most forts when the last round ends, and you win.", onShow = function()
+			view:attention(homes)
+		end },
+		{ icon = "🪖", title = "These are your units", body = "Your little squads are armies and your ships are fleets. Each one can move one space a round.", onShow = function()
+			view:attention(mine)
+		end },
+		{ icon = "👆", title = "Drag to give orders", body = "Drag a unit onto a glowing space to move there. Drop it back on itself to hold still.", onShow = function()
+			view:attention({})
+		end },
+		{ icon = "🤝", title = "Two beats one", body = "Drag a second unit onto the space your first one is attacking, and it helps. The side with more help wins." },
+		{ icon = "🏰", title = "Forts make units", body = "After each round you build a new unit at a home fort for every extra fort you hold. Lose forts and you'll have to send units home." },
+		{ icon = "💬", title = "Talk, then press READY", body = "Everyone moves at the same time. Make deals, then press READY. When everyone is ready, the round ends early." },
+		{ icon = "🎬", title = "Watch it play out", body = "Then every move plays back one at a time, so you can see who went where." },
+	}, function()
+		tourDone = true
+		updateCoach()
+	end)
+end
+Ui.button(hud.help, "▶  Play the tutorial", "primary", function()
+	hud.help.Visible = false
+	startTour()
+end, { Size = UDim2.new(1, 0, 0, 40), TextSize = 15, LayoutOrder = 99 })
+
 refresh = function()
 	Hud.clear(hud.panel)
 	cardOrder = 0
@@ -532,6 +654,7 @@ refresh = function()
 	view:highlight(highlights, builder.selected or hoverId)
 	view:setOrders(builder:list())
 	view:setUnits(boardUnits(), factionColors)
+	updateCoach()
 end
 
 sendOrders = function()
@@ -1048,6 +1171,10 @@ task.spawn(function()
 	while true do
 		renderTop()
 		applyBoardOpen()
+		if not tourDone and not coach.touring and not revealing and boardActive() and state.phase == "orders" and state.you and map.factions[state.you] then
+			startTour()
+		end
+		updateCoach()
 		task.wait(0.5)
 	end
 end)

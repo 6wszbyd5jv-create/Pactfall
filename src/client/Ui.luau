@@ -7,21 +7,22 @@ local TweenService = game:GetService("TweenService")
 local Ui = {}
 
 Ui.colors = {
-	bg = Color3.fromRGB(16, 18, 24),
-	card = Color3.fromRGB(28, 31, 41),
-	cardHi = Color3.fromRGB(38, 42, 55),
+	-- bright, toy-box colours on a deep indigo base
+	bg = Color3.fromRGB(32, 36, 78),
+	card = Color3.fromRGB(46, 52, 104),
+	cardHi = Color3.fromRGB(60, 68, 128),
 	line = Color3.fromRGB(255, 255, 255),
-	text = Color3.fromRGB(240, 238, 230),
-	muted = Color3.fromRGB(150, 156, 170),
-	brass = Color3.fromRGB(226, 184, 92),
-	good = Color3.fromRGB(64, 160, 96),
-	bad = Color3.fromRGB(184, 66, 60),
-	calm = Color3.fromRGB(64, 128, 176),
-	neutral = Color3.fromRGB(58, 64, 82),
+	text = Color3.fromRGB(250, 248, 240),
+	muted = Color3.fromRGB(178, 184, 220),
+	brass = Color3.fromRGB(255, 202, 72),
+	good = Color3.fromRGB(70, 196, 110),
+	bad = Color3.fromRGB(236, 84, 72),
+	calm = Color3.fromRGB(72, 160, 236),
+	neutral = Color3.fromRGB(78, 88, 148),
 }
 
 Ui.fonts = {
-	title = Enum.Font.GothamBlack,
+	title = Enum.Font.FredokaOne,
 	bold = Enum.Font.GothamBold,
 	medium = Enum.Font.GothamMedium,
 	body = Enum.Font.Gotham,

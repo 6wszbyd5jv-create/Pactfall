@@ -12,10 +12,10 @@ local Characters = require(Shared:WaitForChild("Characters"))
 local LAND_Y, SEA_Y = 1.0, 0.0
 local THICK = 1.0
 
-local SEA_COLOR = Color3.fromRGB(38, 78, 116)
-local LAND_COLOR = Color3.fromRGB(214, 198, 160)
+local SEA_COLOR = Color3.fromRGB(56, 132, 196)
+local LAND_COLOR = Color3.fromRGB(236, 220, 172)
 local BORDER_COLOR = Color3.fromRGB(46, 36, 26)
-local SEA_BORDER_COLOR = Color3.fromRGB(92, 140, 182)
+local SEA_BORDER_COLOR = Color3.fromRGB(130, 186, 232)
 
 -- A gentle per-province shade so neighbouring provinces read apart.
 local function shade(base: Color3, id: string, amount: number): Color3
@@ -245,8 +245,8 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		text.Font = if p.kind == "sea" then Enum.Font.GothamMedium else Enum.Font.GothamBold
 		text.TextScaled = true
 		text.Text = if p.kind == "sea" then string.upper(p.name or id) else (p.name or id)
-		text.TextColor3 = if p.kind == "sea" then Color3.fromRGB(190, 215, 240) else Color3.fromRGB(44, 34, 24)
-		text.TextStrokeColor3 = if p.kind == "sea" then Color3.fromRGB(20, 40, 64) else Color3.fromRGB(240, 230, 205)
+		text.TextColor3 = if p.kind == "sea" then Color3.fromRGB(240, 248, 255) else Color3.fromRGB(44, 34, 24)
+		text.TextStrokeColor3 = if p.kind == "sea" then Color3.fromRGB(24, 70, 120) else Color3.fromRGB(240, 230, 205)
 		text.TextStrokeTransparency = 0.4
 		text.TextTransparency = if p.kind == "sea" then 0.15 else 0
 		text.Parent = gui
@@ -380,6 +380,57 @@ function BoardView.animateMove(self: View, from: string, to: string, seconds: nu
 		piece:PivotTo(start + delta * eased + Vector3.new(0, bob, 0))
 		if t >= 1 then
 			conn:Disconnect()
+		end
+	end)
+end
+
+-- Pulsing gold rings that point at provinces needing the player's attention (idle units,
+-- free build sites). Pass an empty list to clear them.
+local attentionFolder: Folder? = nil
+local attentionKey = ""
+function BoardView.attention(self: View, ids: { string })
+	table.sort(ids)
+	local key = table.concat(ids, ",")
+	if key == attentionKey then
+		return
+	end
+	attentionKey = key
+	if attentionFolder then
+		attentionFolder:Destroy()
+		attentionFolder = nil
+	end
+	if #ids == 0 then
+		return
+	end
+	local folder = Instance.new("Folder")
+	folder.Name = "Attention"
+	folder.Parent = self.root
+	attentionFolder = folder
+	local rings: { BasePart } = {}
+	for _, id in ids do
+		local c = self.centers[id]
+		if c then
+			local r = Instance.new("Part")
+			r.Shape = Enum.PartType.Cylinder
+			r.Anchored, r.CanCollide, r.CanQuery, r.CastShadow = true, false, false, false
+			r.Material = Enum.Material.Neon
+			r.Color = Color3.fromRGB(255, 214, 92)
+			r.Size = Vector3.new(0.15, 7.5, 7.5)
+			r.CFrame = CFrame.new(c + Vector3.new(0, 0.12, 0)) * CFrame.Angles(0, 0, math.rad(90))
+			r.Parent = folder
+			table.insert(rings, r)
+		end
+	end
+	task.spawn(function()
+		local t0 = os.clock()
+		while folder.Parent do
+			local t = ((os.clock() - t0) * 0.9) % 1
+			for _, r in rings do
+				local d = 6.5 + t * 4
+				r.Size = Vector3.new(0.15, d, d)
+				r.Transparency = 0.15 + t * 0.85
+			end
+			task.wait()
 		end
 	end)
 end
