@@ -266,6 +266,16 @@ function Narrate.scenes(map: MapLike, report: any): { Scene }
 		})
 	end
 
+	-- broken pacts: the drama of the round
+	for _, b in report.betrayals or {} do
+		table.insert(scenes, {
+			kind = "betrayal",
+			focus = { b.at },
+			text = "Betrayal! " .. fname(map, b.by) .. " broke its " .. b.kind .. " with " .. fname(map, b.against) .. ".",
+			chip = "💔",
+		})
+	end
+
 	local captured: { string } = {}
 	for at in report.captured or {} do
 		table.insert(captured, at)

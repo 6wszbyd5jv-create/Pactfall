@@ -15,6 +15,7 @@ local Map = require(Core:WaitForChild("Map"))
 local Adjudicator = require(Core:WaitForChild("Adjudicator"))
 local Phases = require(Core:WaitForChild("Phases"))
 local Blitz = require(Core:WaitForChild("Blitz"))
+local Pacts = require(Core:WaitForChild("Pacts"))
 local Registry = require(ReplicatedStorage.Shared:WaitForChild("Maps"):WaitForChild("Registry"))
 local Negotiation = require(script.Parent:WaitForChild("Negotiation"))
 
@@ -55,6 +56,12 @@ SetPeace.Parent = remotes
 local StateChanged = Instance.new("RemoteEvent")
 StateChanged.Name = "StateChanged"
 StateChanged.Parent = remotes
+local PactEvent = Instance.new("RemoteEvent") -- client -> server: offer / respond / cancel
+PactEvent.Name = "Pact"
+PactEvent.Parent = remotes
+local PactsChanged = Instance.new("RemoteEvent") -- server -> each player: their pacts only
+PactsChanged.Name = "PactsChanged"
+PactsChanged.Parent = remotes
 local GetState = Instance.new("RemoteFunction")
 GetState.Name = "GetState"
 GetState.Parent = remotes
@@ -84,6 +91,8 @@ local match = {
 	disbands = {} :: { [string]: any }, -- faction -> units picked to disband
 	lastReport = nil :: any, -- Blitz.RoundReport of the last round (builds, explain, retreats)
 }
+
+local pactBook = Pacts.new()
 
 local function factionOf(player: Player): string?
 	if player == nil then
@@ -158,6 +167,7 @@ GetState.OnServerInvoke = function(player: Player)
 		s.yourBuilds = match.builds[s.you]
 		s.yourDisbands = match.disbands[s.you]
 		s.yourPeace = match.game.peace[s.you] == true
+		s.yourPacts = Pacts.visibleTo(pactBook, s.you)
 		s.buildSites = Blitz.buildSites(match.game, s.you)
 	end
 	return s
@@ -261,6 +271,55 @@ SetPeace.OnServerEvent:Connect(function(player: Player, peace: any)
 		Blitz.setPeace(match.game, f, peace == true)
 		-- private: nobody else learns the switch, so no broadcast
 	end
+end)
+
+-- Pacts ------------------------------------------------------------------------------
+-- Private between the two powers: each player only ever receives their own pacts.
+local function sendPacts(f: string)
+	local uid = match.seats[f]
+	local player = uid and Players:GetPlayerByUserId(uid)
+	if player then
+		PactsChanged:FireClient(player, Pacts.visibleTo(pactBook, f))
+	end
+end
+
+local function sendAllPacts()
+	for f in match.seats do
+		sendPacts(f)
+	end
+end
+
+PactEvent.OnServerEvent:Connect(function(player: Player, action: any, a: any, b: any)
+	local f = factionOf(player)
+	local g = match.game
+	if f == nil or g == nil or g.over or match.phase ~= "orders" then
+		return
+	end
+	local ok, err = false, nil :: string?
+	if action == "offer" and type(a) == "string" and type(b) == "string" and map.factions[a] then
+		local p
+		p, err = Pacts.offer(pactBook, f, a, b, g.round)
+		ok = p ~= nil
+		if ok then
+			sendPacts(a)
+		end
+	elseif action == "respond" and type(a) == "number" then
+		local p = Pacts.find(pactBook, a)
+		ok, err = Pacts.respond(pactBook, a, f, b == true, g.round)
+		if ok and p then
+			sendPacts(p.from)
+		end
+	elseif action == "cancel" and type(a) == "number" then
+		local p = Pacts.find(pactBook, a)
+		ok, err = Pacts.cancel(pactBook, a, f)
+		if ok and p then
+			sendPacts(if p.from == f then p.to else p.from)
+		end
+	end
+	if not ok and err then
+		log("pact refused for", f, err)
+	end
+	sendPacts(f)
 end)
 
 -- Seating ---------------------------------------------------------------------------
@@ -414,7 +473,19 @@ local function runBlitz()
 		for _, fac in map.def.factions do
 			subs[fac.id] = { orders = match.pending[fac.id], builds = match.builds[fac.id], disbands = match.disbands[fac.id] }
 		end
+		local startUnits, startOwners = table.clone(g.units), table.clone(g.owners)
 		local report = Blitz.resolveRound(g, subs)
+		local allOrders = {}
+		for _, sub in subs do
+			for _, o in sub.orders or {} do
+				table.insert(allOrders, o)
+			end
+		end
+		local betrayals = Pacts.checkBetrayals(pactBook, startUnits :: any, startOwners, allOrders)
+		report.betrayals = betrayals
+		for _, b in betrayals do
+			log("  betrayal", b.by, "broke a", b.kind, "with", b.against, "at", b.at)
+		end
 		for _, b in report.builds do
 			log("  build", b.faction, b.kind, b.at, if b.auto then "(auto)" else "")
 		end
@@ -446,8 +517,10 @@ local function runBlitz()
 				end
 			end
 		end
+		Pacts.endRound(pactBook, g.round)
 		Blitz.finishRound(g, choices)
 		match.units, match.owners = g.units, g.owners
+		sendAllPacts()
 		match.dislodged, match.retreatOptions = {}, {}
 	end
 	match.winner = table.concat(g.winners or {}, ",")

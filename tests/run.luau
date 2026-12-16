@@ -1026,6 +1026,19 @@ test("pacts: supporting an attack on your ally breaks it; ending openly does not
 	eq(#Pacts.checkBetrayals(book, units, {}, { { unit = "HMR", type = "move", to = "STN" } }), 0)
 end)
 
+test("narrate: a broken pact gets its own scene", function()
+	local d = run({ VHA = "VEL A" }, { "VHA - HMR" })
+	local sc = Narrate.scenes(map, { resolution = d, betrayals = { { by = "VEL", against = "SUN", kind = "truce", at = "HMR", pact = 1 } } })
+	local found = false
+	for _, x in sc do
+		if x.kind == "betrayal" then
+			found = true
+			assert(string.find(x.text, "broke its truce"), x.text)
+		end
+	end
+	assert(found)
+end)
+
 print(string.format("%d passed, %d failed", passed, failed))
 if failed > 0 then
 	error("tests failed")
