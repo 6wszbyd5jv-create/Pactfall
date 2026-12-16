@@ -489,6 +489,528 @@ test("europe: a first-turn game resolves", function()
 	assert(ok(r, "PAR") and ok(r, "MOS") and ok(r, "CON"))
 end)
 
+-- Explain output (narrated playback) ----------------------------------------------------
+test("explain: supported attack lists the supports that counted", function()
+	local r = run({ HMR = "VEL A", FRG = "VEL A", STN = "SUN A" }, { "HMR - STN", "FRG S HMR - STN" })
+	local b = r.explain.battles.STN
+	eq(b.outcome, "dislodged")
+	eq(b.winner, "HMR")
+	eq(b.attackers[1].strength, 2)
+	eq(table.concat(b.attackers[1].supports, ","), "FRG")
+	eq(b.defender.unit, "STN")
+	eq(b.defender.strength, 1)
+	eq(r.explain.supports.FRG.status, "counted")
+end)
+
+test("explain: a cut support names the unit that cut it", function()
+	local r = run(
+		{ HMR = "VEL A", FRG = "VEL A", STN = "SUN A", BRP = "SUN A" },
+		{ "HMR - STN", "FRG S HMR - STN", "BRP - FRG" }
+	)
+	eq(r.explain.supports.FRG.status, "cut")
+	eq(r.explain.supports.FRG.cutBy, "BRP")
+	eq(r.results.FRG.by, "BRP")
+	eq(r.explain.battles.STN.outcome, "held")
+	eq(#r.explain.battles.STN.attackers[1].supports, 0)
+	eq(r.explain.battles.FRG.outcome, "held")
+end)
+
+test("explain: dislodged and void supports are told apart", function()
+	local r = run(
+		{ HMR = "VEL A", FRG = "VEL A", STN = "SUN A", BRP = "SUN A", SUP = "SUN A" },
+		{ "HMR - STN", "FRG S HMR - STN", "STN - FRG", "BRP S STN - FRG" }
+	)
+	eq(r.explain.supports.FRG.status, "dislodged")
+	eq(r.explain.supports.FRG.cutBy, "STN")
+	local v = run({ HMR = "VEL A", FRG = "VEL A", STN = "SUN A" }, { "HMR - PIN", "FRG S HMR - STN" })
+	eq(v.explain.supports.FRG.status, "void")
+	eq(v.explain.supports.FRG.cutBy, nil)
+end)
+
+test("explain: bounce, uncontested moves and support from the defender's side", function()
+	local r = run({ HMR = "VEL A", AMB = "SUN A", VHA = "VEL F" }, { "HMR - STN", "AMB - STN", "VHA - NGS" })
+	eq(r.explain.battles.STN.outcome, "bounced")
+	eq(#r.explain.battles.STN.attackers, 2)
+	eq(r.explain.uncontested.VHA, "NGS")
+	eq(r.explain.battles.NGS, nil)
+	local u = run({ HMR = "VEL A", FRG = "SUN A", STN = "SUN A" }, { "HMR - STN", "FRG S HMR - STN" })
+	eq(u.explain.supports.FRG.status, "unused")
+	eq(u.explain.battles.STN.attackers[1].strength, 1)
+end)
+
+test("explain: ferry routes report whether they held", function()
+	local r = run(
+		{ VHA = "VEL A", NGS = "VEL F", HDP = "VEL F" },
+		{ "VHA - HOL", "NGS F VHA - HOL", "HDP F VHA - HOL" }
+	)
+	eq(r.explain.ferries.VHA.held, true)
+	eq(table.concat(r.explain.ferries.VHA.fleets, ","), "HDP,NGS")
+	local b = run({ VHA = "VEL A", NGS = "VEL F" }, { "VHA - HOL", "NGS F VHA - HOL" })
+	eq(b.explain.ferries.VHA.held, false)
+end)
+
+-- Blitz rules -------------------------------------------------------------------------
+local Blitz = require("../src/shared/Core/Blitz")
+
+-- owners: { VHA = "VEL", ... }; units in the board() spec format
+local function blitzGame(unitSpec, owners, config)
+	return Blitz.newGame(map, { units = board(unitSpec), owners = owners }, config)
+end
+
+local function sub(orderList, builds, disbands)
+	return { orders = orders(orderList or {}), builds = builds, disbands = disbands }
+end
+
+-- VEL owns 4 (3 homes + WOL) with 3 units, so it has 1 build; HMR is its free home.
+-- SUN can hit HMR from STN with support from PIN.
+local function buildScene()
+	return blitzGame(
+		{ FRG = "VEL A", VHA = "VEL F", WOL = "VEL A", STN = "SUN A", PIN = "SUN A", DUN = "SUN F" },
+		{ VHA = "VEL", FRG = "VEL", HMR = "VEL", WOL = "VEL", SUP = "SUN", DUN = "SUN", AMB = "SUN" }
+	)
+end
+
+test("blitz: a fresh build holds and can't be ordered", function()
+	local g = buildScene()
+	eq(Blitz.allowance(g).VEL, 1)
+	local rep = Blitz.resolveRound(g, { VEL = sub({ "HMR - STN" }, { { at = "HMR", kind = "army" } }) })
+	eq(#rep.builds, 1)
+	eq(rep.builds[1].auto, false)
+	eq(rep.resolution.results.HMR.order.type, "hold")
+	eq(g.units.HMR.faction, "VEL")
+end)
+
+test("blitz: a supported attack dislodges a fresh build", function()
+	local g = buildScene()
+	local rep = Blitz.resolveRound(g, {
+		VEL = sub({}, { { at = "HMR", kind = "army" } }),
+		SUN = sub({ "STN - HMR", "PIN S STN - HMR" }),
+	})
+	eq(rep.resolution.dislodged.HMR.by, "STN")
+	eq(g.stage, "retreats")
+	eq(g.units.HMR.faction, "SUN")
+end)
+
+test("blitz: other units can support a fresh build in the same round", function()
+	local g = buildScene()
+	local rep = Blitz.resolveRound(g, {
+		VEL = sub({ "FRG S HMR" }, { { at = "HMR", kind = "army" } }),
+		SUN = sub({ "STN - HMR", "PIN S STN - HMR" }),
+	})
+	eq(rep.resolution.dislodged.HMR, nil)
+	local b = rep.resolution.explain.battles.HMR
+	eq(b.outcome, "held")
+	eq(b.defender.strength, 2)
+	eq(table.concat(b.defender.supports, ","), "FRG")
+	eq(g.units.HMR.faction, "VEL")
+end)
+
+test("blitz: missed builds land as armies in free homes; a home your unit leaves isn't free", function()
+	-- VEL: 5 strongholds, 2 units (one standing on home FRG) -> 3 builds, but only VHA and HMR are free
+	local g = blitzGame({ FRG = "VEL A", WOL = "VEL A" }, { VHA = "VEL", FRG = "VEL", HMR = "VEL", WOL = "VEL", BRP = "VEL" })
+	local rep = Blitz.resolveRound(g, { VEL = sub({ "FRG - STN" }) })
+	eq(#rep.builds, 2)
+	assert(rep.builds[1].auto and rep.builds[2].auto)
+	eq(g.units.HMR.kind, "army")
+	eq(g.units.VHA.kind, "army")
+	eq(rep.lostBuilds.VEL, 1)
+	eq(g.units.STN.faction, "VEL", "the leaving unit still moves")
+end)
+
+test("blitz: build rules (owned, empty, home, coast for fleets, capped) and build-anywhere", function()
+	local g = blitzGame({ FRG = "VEL A" }, { VHA = "VEL", FRG = "VEL", HMR = "VEL", WOL = "VEL" })
+	eq(Blitz.allowance(g).VEL, 3)
+	eq(table.concat(Blitz.buildSites(g, "VEL"), ","), "HMR,VHA")
+	local ok1 = Blitz.validBuilds(g, "VEL", {
+		{ at = "HMR", kind = "fleet" }, -- inland fleet
+		{ at = "WOL", kind = "army" }, -- not a home
+		{ at = "FRG", kind = "army" }, -- occupied
+		{ at = "SUP", kind = "army" }, -- not owned
+		{ at = "VHA", kind = "fleet" },
+		{ at = "VHA", kind = "army" }, -- duplicate site
+	})
+	eq(#ok1, 1)
+	eq(ok1[1].at, "VHA")
+	local any = blitzGame({ FRG = "VEL A" }, { VHA = "VEL", FRG = "VEL", HMR = "VEL", WOL = "VEL" }, { buildAnywhere = true })
+	eq(table.concat(Blitz.buildSites(any, "VEL"), ","), "HMR,VHA,WOL")
+	local capped = Blitz.validBuilds(any, "VEL", {
+		{ at = "WOL", kind = "fleet" }, { at = "VHA", kind = "army" }, { at = "HMR", kind = "army" }, { at = "VHA", kind = "fleet" },
+	})
+	eq(#capped, 3)
+end)
+
+test("blitz: disbands use the player's picks, then the units farthest from home", function()
+	-- VEL: 1 stronghold, 4 units -> 3 disbands; picks HMR, then the farthest two go
+	local g = blitzGame({ HMR = "VEL A", FRG = "VEL A", MIR = "VEL A", ASH = "VEL A" }, { VHA = "VEL" })
+	eq(Blitz.allowance(g).VEL, -3)
+	local rep = Blitz.resolveRound(g, { VEL = sub({ "MIR - MOR", "HMR - STN" }, nil, { "HMR" }) })
+	eq(#rep.disbands, 3)
+	eq(rep.disbands[1].at, "HMR")
+	eq(rep.disbands[1].auto, false)
+	local gone = {}
+	for _, d in rep.disbands do
+		gone[d.at] = true
+	end
+	assert(gone.MIR and gone.ASH, "the two units farthest from home go")
+	eq(g.units.STN, nil, "a disbanded unit's order is dropped")
+	eq(g.units.MOR, nil)
+	eq(g.units.FRG.faction, "VEL")
+end)
+
+test("blitz: ferries only through your own fleets, along a full chain", function()
+	local g = blitzGame(
+		{ VHA = "VEL A", NGS = "VEL F", HDP = "VEL F", WOL = "KES A" },
+		{ VHA = "VEL", FRG = "VEL", HMR = "VEL", KES = "KES" }
+	)
+	local rep = Blitz.resolveRound(g, {
+		VEL = sub({ "VHA - HOL", "NGS F VHA - HOL", "HDP F VHA - HOL" }),
+		KES = sub({ "WOL - FRG" }),
+	})
+	eq(rep.resolution.moved.VHA, "HOL")
+	-- a VEL fleet cannot carry a KES army
+	local g2 = blitzGame({ WOL = "KES A", NGS = "VEL F" }, { KES = "KES", VHA = "VEL" })
+	local rep2 = Blitz.resolveRound(g2, {
+		KES = sub({ "WOL - FRG" }),
+		VEL = sub({ "NGS F WOL - FRG" }),
+	})
+	eq(rep2.resolution.results.NGS.order.type, "hold")
+	eq(rep2.resolution.results.WOL.order.type, "hold")
+	eq(g2.units.WOL.faction, "KES")
+end)
+
+test("blitz: retreats use the player's choice, else a random legal one, else disband", function()
+	local g = blitzGame(
+		{ HMR = "VEL A", FRG = "VEL A", STN = "SUN A", DUN = "SUN F", MIR = "SUN A", MOR = "VEL A", TAB = "VEL A" },
+		{ SUP = "SUN", AMB = "SUN", DUN = "SUN", VHA = "VEL", FRG = "VEL", HMR = "VEL", WOL = "VEL" }
+	)
+	local rep = Blitz.resolveRound(g, {
+		VEL = sub({ "HMR - STN", "FRG S HMR - STN", "MOR - MIR", "TAB S MOR - MIR" }),
+	})
+	eq(g.stage, "retreats")
+	local need = Blitz.retreatsNeeded(g)
+	eq(table.concat(need.STN, ","), "AMB,BRP,SUP")
+	-- no choice for STN -> rng picks option 2 (BRP); MIR's only exits are blocked or taken
+	local fin = Blitz.finishRound(g, { STN = "HMR" }, function(n)
+		return math.min(2, n)
+	end)
+	local byFrom = {}
+	for _, e in fin.retreats do
+		byFrom[e.from] = e
+	end
+	eq(byFrom.STN.to, "BRP")
+	eq(byFrom.STN.random, true)
+	eq(byFrom.MIR.to, nil, "MIR has nowhere to go and disbands")
+	eq(g.units.MIR.faction, "VEL")
+	eq(g.units.BRP.faction, "SUN")
+	eq(g.stage, "orders")
+	eq(g.round, 2)
+	local g3 = blitzGame({ HMR = "VEL A", FRG = "VEL A", STN = "SUN A" }, { VHA = "VEL", FRG = "VEL", HMR = "VEL", SUP = "SUN" })
+	Blitz.resolveRound(g3, { VEL = sub({ "HMR - STN", "FRG S HMR - STN" }) })
+	local fin3 = Blitz.finishRound(g3, { STN = "SUP" })
+	eq(fin3.retreats[1].to, "SUP")
+	eq(fin3.retreats[1].random, false)
+end)
+
+test("blitz: strongholds change hands every round", function()
+	local g = blitzGame({ VHA = "VEL F", HMR = "VEL A" }, { VHA = "VEL", HMR = "VEL" })
+	Blitz.resolveRound(g, { VEL = sub({ "HMR - PIN", "VHA - WOL" }) })
+	local rep = Blitz.finishRound(g)
+	eq(g.owners.WOL, "VEL")
+	eq(rep.captured.WOL.to, "VEL")
+	eq(rep.captured.WOL.from, nil)
+	eq(Blitz.strongholdCounts(g).VEL, 3)
+end)
+
+local function quietGame(config)
+	-- all four Emberreach powers alive; VEL leads with an extra stronghold
+	local s = Map.initialState(map)
+	s.owners.WOL = "VEL"
+	s.units.WOL = { faction = "VEL", kind = "army" }
+	return Blitz.newGame(map, s, config)
+end
+
+test("blitz: the game ends when a majority of survivors is on peace; most strongholds wins", function()
+	local g = quietGame()
+	Blitz.setPeace(g, "SUN", true)
+	Blitz.setPeace(g, "TAR", true)
+	Blitz.resolveRound(g, {})
+	Blitz.finishRound(g)
+	eq(g.over, false, "2 of 4 is not a majority")
+	Blitz.setPeace(g, "KES", true)
+	Blitz.resolveRound(g, {})
+	Blitz.finishRound(g)
+	eq(g.over, true)
+	eq(g.endReason, "peace")
+	eq(table.concat(g.winners, ","), "VEL")
+	eq(g.round, 2)
+end)
+
+test("blitz: eliminated players' switches don't count", function()
+	-- KES has nothing left; SUN on peace is 1 of 3 survivors
+	local g = blitzGame(
+		{ VHA = "VEL F", SUP = "SUN A", TAB = "TAR A" },
+		{ VHA = "VEL", SUP = "SUN", TAB = "TAR" }
+	)
+	Blitz.setPeace(g, "KES", true)
+	Blitz.setPeace(g, "SUN", true)
+	eq(Blitz.peaceMajority(g), false)
+	Blitz.setPeace(g, "TAR", true)
+	eq(Blitz.peaceMajority(g), true)
+end)
+
+test("blitz: after the last round the most strongholds wins, and ties share", function()
+	local g = Blitz.newGame(map, Map.initialState(map), { maxRounds = 2 })
+	eq(Blitz.isFinalRound(g), false)
+	Blitz.resolveRound(g, {})
+	Blitz.finishRound(g)
+	eq(Blitz.isFinalRound(g), true)
+	Blitz.resolveRound(g, {})
+	Blitz.finishRound(g)
+	eq(g.over, true)
+	eq(g.endReason, "rounds")
+	eq(table.concat(g.winners, ","), "VEL,SUN,TAR,KES")
+	eq(#g.history, 2)
+end)
+
+test("blitz: last player standing wins", function()
+	local g = blitzGame({ HMR = "VEL A", FRG = "VEL A", STN = "SUN A" }, { HMR = "VEL", FRG = "VEL", SUP = "SUN" })
+	Blitz.resolveRound(g, { VEL = sub({ "HMR - STN", "FRG S HMR - STN" }) })
+	Blitz.finishRound(g, {}, function()
+		return 1
+	end)
+	eq(g.units.AMB.faction, "SUN", "SUN's army retreated, so SUN survives")
+	eq(g.over, false)
+	-- SUN with no strongholds must disband its last unit, leaving VEL alone
+	local g2 = blitzGame({ HMR = "VEL A", FRG = "VEL A", STN = "SUN A" }, { HMR = "VEL", FRG = "VEL" })
+	local rep2 = Blitz.resolveRound(g2, {})
+	eq(rep2.disbands[1].at, "STN")
+	Blitz.finishRound(g2)
+	eq(g2.over, true)
+	eq(g2.endReason, "last standing")
+	eq(table.concat(g2.winners, ","), "VEL")
+end)
+
+test("blitz clock: everyone ready starts a countdown; changing orders cancels it", function()
+	local c = Blitz.newClock(100, 300, 5)
+	local active = { "VEL", "SUN" }
+	Blitz.setReady(c, "VEL", true, 110, active)
+	eq(c.endsAt, 400)
+	Blitz.setReady(c, "SUN", true, 120, active)
+	eq(c.endsAt, 125)
+	eq(Blitz.clockDone(c, 124), false)
+	Blitz.ordersChanged(c, "VEL", 122, active)
+	eq(c.endsAt, 400)
+	eq(c.ready.VEL, nil)
+	eq(Blitz.clockDone(c, 400), true)
+	local late = Blitz.newClock(0, 10, 5)
+	Blitz.setReady(late, "VEL", true, 8, { "VEL" })
+	eq(late.endsAt, 10, "countdown never runs past the deadline")
+end)
+
+test("blitz: a 10-round Europe game with random moves runs to the end", function()
+	math.randomseed(7)
+	local g = Blitz.newGame(europe, Map.initialState(europe))
+	while not g.over do
+		local subs = {}
+		for at, u in g.units do
+			local adj = if u.kind == "army" then europe.armyAdj[at] else europe.fleetAdj[at]
+			local opts = {}
+			for to in adj do
+				table.insert(opts, to)
+			end
+			table.sort(opts)
+			subs[u.faction] = subs[u.faction] or { orders = {}, builds = {} }
+			table.insert(subs[u.faction].orders, { unit = at, type = "move", to = opts[math.random(#opts)] })
+		end
+		Blitz.resolveRound(g, subs)
+		Blitz.finishRound(g)
+		for at in g.units do
+			assert(europe.provinces[at], at)
+		end
+	end
+	eq(g.endReason, "rounds")
+	eq(#g.history, 10)
+	assert(#g.winners >= 1)
+end)
+
+-- Drag-to-order --------------------------------------------------------------------------
+local function orderOf(b, at)
+	local o = b.orders[at]
+	if o == nil then
+		return nil
+	end
+	return o.type .. " " .. tostring(o.target or "") .. ">" .. tostring(o.to or "")
+end
+
+test("drag: drop on itself holds, on an empty neighbour moves", function()
+	local b = OrderBuilder.new(map, board({ HMR = "VEL A", FRG = "VEL A" }), "VEL")
+	assert(b:drop("HMR", "HMR"))
+	eq(orderOf(b, "HMR"), "hold >")
+	assert(b:drop("HMR", "STN"))
+	eq(orderOf(b, "HMR"), "move >STN")
+end)
+
+test("drag: dropping where your unit attacks supports it; on your holding unit supports the hold", function()
+	local b = OrderBuilder.new(map, board({ HMR = "VEL A", FRG = "VEL A", VHA = "VEL F" }), "VEL")
+	b:drop("HMR", "STN")
+	assert(b:drop("FRG", "STN"))
+	eq(orderOf(b, "FRG"), "support HMR>STN")
+	assert(b:drop("VHA", "FRG"))
+	eq(orderOf(b, "VHA"), "support FRG>")
+end)
+
+test("drag: dropping on your unit that is leaving follows it in", function()
+	local b = OrderBuilder.new(map, board({ HMR = "VEL A", VHA = "VEL A" }), "VEL")
+	b:drop("HMR", "STN")
+	assert(b:drop("VHA", "HMR"))
+	eq(orderOf(b, "VHA"), "move >HMR")
+end)
+
+test("drag: attack or support? when another player could also enter", function()
+	local b = OrderBuilder.new(map, board({ HMR = "VEL A", STN = "SUN A", BRP = "SUN A", MOR = "TAR A" }), "VEL")
+	eq(b:drop("HMR", "STN"), false)
+	eq(#b.choices, 3)
+	local function nm(id: string): string return (map.provinces[id] :: any).name end
+	local sun = (map.factions :: any).SUN.name
+	eq(b.choices[1].label, "Attack " .. nm("STN"))
+	eq(b.choices[2].label, "Support " .. sun .. " " .. nm("BRP") .. " into " .. nm("STN"))
+	eq(b.choices[3].label, "Support " .. sun .. " " .. nm("STN") .. " holding")
+	assert(b:choose(2))
+	eq(orderOf(b, "HMR"), "support BRP>STN")
+	eq(b.choices, nil)
+	-- an enemy unit alone in the target, with nobody else around, is just attacked
+	local c = OrderBuilder.new(map, board({ HMR = "VEL A", PIN = "SUN A" }), "VEL")
+	assert(c:drop("HMR", "PIN"))
+	eq(orderOf(c, "HMR"), "move >PIN")
+end)
+
+test("drag: a ferry across a chain of your own fleets", function()
+	local b = OrderBuilder.new(map, board({ VHA = "VEL A", NGS = "VEL F", HDP = "VEL F" }), "VEL")
+	b:drop("HDP", "SGS")
+	assert(b:drop("VHA", "HOL"))
+	eq(orderOf(b, "VHA"), "move >HOL")
+	assert(b.orders.VHA.viaFerry)
+	eq(orderOf(b, "NGS"), "ferry VHA>HOL")
+	eq(orderOf(b, "HDP"), "ferry VHA>HOL")
+	assert(string.find(b.message, (map.provinces.HDP :: any).name .. " dropped its old order", 1, true), b.message)
+	local r = Adj.resolve(map, b.units, b:list(), { ownFerriesOnly = true })
+	eq(r.moved.VHA, "HOL")
+	local c = OrderBuilder.new(map, board({ VHA = "VEL A", NGS = "KES F", HDP = "VEL F" }), "VEL")
+	eq(c:drop("VHA", "HOL"), false)
+	eq(c.message, "No chain of your fleets reaches " .. (map.provinces.HOL :: any).name .. ".")
+end)
+
+test("builder: builds, disbands and the payload", function()
+	local b = OrderBuilder.new(map, board({ FRG = "VEL A", HOL = "VEL A" }), "VEL")
+	local sites = { "HMR", "VHA" }
+	eq(b:toggleBuild("HMR", "fleet", sites, 2), false, "no fleets inland")
+	assert(b:toggleBuild("HMR", "army", sites, 2))
+	eq(b:toggleBuild("WOL", "army", sites, 2), false, "not a site")
+	assert(b:toggleBuild("VHA", "fleet", sites, 2))
+	assert(b:toggleBuild("HMR", "army", sites, 2), "second tap removes it")
+	assert(b:toggleDisband("HOL", 1))
+	eq(b:toggleDisband("FRG", 1), false, "only one needed")
+	b:drop("FRG", "STN")
+	local p = b:payload()
+	eq(#p.builds, 1)
+	eq(p.builds[1].at, "VHA")
+	eq(p.builds[1].kind, "fleet")
+	eq(table.concat(p.disbands, ","), "HOL")
+	eq(#p.orders, 1)
+end)
+
+test("drag: drop targets include neighbours and coasts across your own fleets", function()
+	local b = OrderBuilder.new(map, board({ VHA = "VEL A", NGS = "VEL F", HDP = "VEL F", EGS = "KES F" }), "VEL")
+	local t = b:dropTargets("VHA")
+	assert(t.VHA and t.WOL and t.FRG and t.PIN and t.HMR, "itself and neighbours")
+	assert(t.HOL and t.BRP, "coasts along the chain")
+	eq(t.SUP, nil, "not through another player's fleet")
+	eq(t.NGS, nil, "armies can't stop at sea")
+	eq(next(b:dropTargets("EGS")), nil, "not your unit")
+end)
+
+-- Narrated playback ------------------------------------------------------------------------
+local Narrate = require("../src/shared/Core/Narrate")
+
+test("narrate: builds first, then the battle with its supports and strength chip", function()
+	local g = buildScene()
+	local rep = Blitz.resolveRound(g, {
+		VEL = sub({ "FRG S HMR" }, { { at = "HMR", kind = "army" } }),
+		SUN = sub({ "STN - HMR", "PIN S STN - HMR" }),
+	})
+	local scenes = Narrate.scenes(map, rep)
+	eq(scenes[1].kind, "build")
+	eq(scenes[1].text, "Vellmark builds an army in Highmoor.")
+	local battle
+	for _, sc in scenes do
+		if sc.kind == "battle" then
+			battle = sc
+		end
+	end
+	eq(battle.text, "Vellmark holds Highmoor against Sunhold, supported from Frostgate.")
+	eq(battle.chip, "2 vs 2")
+end)
+
+test("narrate: cut supports come before battles and name who cut them", function()
+	local r = run(
+		{ HMR = "VEL A", FRG = "VEL A", STN = "SUN A", BRP = "SUN A" },
+		{ "HMR - STN", "FRG S HMR - STN", "BRP - FRG" }
+	)
+	local scenes = Narrate.scenes(map, { builds = {}, disbands = {}, resolution = r })
+	eq(scenes[1].kind, "cut")
+	eq(scenes[1].text, "Vellmark tries to support the move from Highmoor into Stonereach from Frostgate, but Sunhold's attack from Brightpass cuts the support.")
+end)
+
+test("narrate: a dislodge, and dependent fights in order", function()
+	local r = run({ HMR = "VEL A", FRG = "VEL A", STN = "SUN A" }, { "HMR - STN", "FRG S HMR - STN" })
+	local scenes = Narrate.scenes(map, { resolution = r })
+	eq(scenes[1].text, "The Vellmark army from Highmoor takes Stonereach from Sunhold, supported from Frostgate.")
+	eq(scenes[1].chip, "2 vs 1")
+	-- HMR's defender tried to move to STN, so the STN fight is shown first
+	local d = run({ VHA = "VEL A", HMR = "SUN A", STN = "TAR A" }, { "VHA - HMR", "HMR - STN" })
+	local sc = Narrate.scenes(map, { resolution = d })
+	eq(sc[1].focus[1], "STN")
+	eq(sc[2].focus[1], "HMR")
+end)
+
+local Pacts = require("../src/shared/Core/Pacts")
+
+test("pacts: attacking a peace partner's unit or fort is a betrayal", function()
+	local cards = { { id = 1, from = "VEL", to = "SUN", template = "peace" } }
+	local units = { HMR = { faction = "VEL", kind = "army" }, STN = { faction = "SUN", kind = "army" } }
+	eq(#Pacts.checkBetrayals(cards, units, {}, { { unit = "HMR", type = "move", to = "PIN" } }), 0)
+	local b = Pacts.checkBetrayals(cards, units, { MOR = "SUN" }, { { unit = "HMR", type = "move", to = "MOR" } })
+	eq(#b, 1)
+	eq(b[1].by, "VEL")
+	eq(b[1].against, "SUN")
+	eq(b[1].kind, "peace")
+end)
+
+test("pacts: supporting an attack on your ally counts; stay-out binds the one who accepted", function()
+	local units = { HMR = { faction = "VEL", kind = "army" }, STN = { faction = "SUN", kind = "army" }, BRP = { faction = "TAR", kind = "army" } }
+	local ally = { { id = 2, from = "SUN", to = "VEL", template = "ally", arg = "KES" } }
+	eq(#Pacts.checkBetrayals(ally, units, {}, { { unit = "HMR", type = "support", target = "BRP", to = "STN" } }), 1)
+	local keep = { { id = 3, from = "SUN", to = "VEL", template = "keepout", arg = "PIN" } }
+	eq(#Pacts.checkBetrayals(keep, units, {}, { { unit = "HMR", type = "move", to = "PIN" } }), 1)
+	eq(#Pacts.checkBetrayals(keep, units, {}, { { unit = "STN", type = "move", to = "PIN" } }), 0)
+	-- one card breaks once, however many orders hit it
+	local cards = { { id = 4, from = "VEL", to = "SUN", template = "peace" } }
+	eq(#Pacts.checkBetrayals(cards, units, {}, { { unit = "HMR", type = "move", to = "STN" }, { unit = "HMR", type = "support", target = "BRP", to = "STN" } }), 1)
+end)
+
+test("narrate: a broken pact gets its own scene", function()
+	local d = run({ VHA = "VEL A" }, { "VHA - HMR" })
+	local sc = Narrate.scenes(map, { resolution = d, betrayals = { { by = "VEL", against = "SUN", kind = "peace", at = "HMR", pact = 1 } } })
+	local found = false
+	for _, x in sc do
+		if x.kind == "betrayal" then
+			found = true
+			assert(string.find(x.text, "broke the peace"), x.text)
+		end
+	end
+	assert(found)
+end)
+
 print(string.format("%d passed, %d failed", passed, failed))
 if failed > 0 then
 	error("tests failed")

@@ -1,12 +1,14 @@
 --!strict
--- The player's view: a 3D board, a top-down camera and click-to-order.
---   Left click: select your unit / pick a province.   H hold, M move, S support, F ferry, Esc cancel.
+-- The player's view: a 3D board, a top-down camera, orders, builds, the HUD and playback.
+--   Drag one of your units onto a province to order it (see OrderBuilder.drop), or click a
+--   unit and then a province. H hold, M move, S support, F ferry, Esc cancel.
 --   WASD or arrow keys pan, mouse wheel zooms, right-drag pans.
--- Orders are sent to the server after every change; press Ready to end the turn early.
+-- Orders are sent to the server after every change; press Ready to end the round early.
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
 local function log(...)
@@ -17,6 +19,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Core = Shared:WaitForChild("Core")
 local Map = require(Core:WaitForChild("Map"))
 local OrderBuilder = require(Core:WaitForChild("OrderBuilder"))
+local Narrate = require(Core:WaitForChild("Narrate"))
 local Registry = require(Shared:WaitForChild("Maps"):WaitForChild("Registry"))
 local BoardView = require(script.Parent:WaitForChild("BoardView"))
 
@@ -25,10 +28,11 @@ local SubmitOrders = remotes:WaitForChild("SubmitOrders") :: RemoteFunction
 local SetReady = remotes:WaitForChild("SetReady") :: RemoteEvent
 local StateChanged = remotes:WaitForChild("StateChanged") :: RemoteEvent
 local GetState = remotes:WaitForChild("GetState") :: RemoteFunction
+local SetPeace = remotes:WaitForChild("SetPeace", 5) :: RemoteEvent?
 
 local player = Players.LocalPlayer
 local state: any = GetState:InvokeServer()
-log("joined; faction =", state.you, "phase =", state.phase, "map =", state.mapName)
+log("joined; faction =", state.you, "phase =", state.phase, "map =", state.mapName, "mode =", state.mode)
 
 local entry = Registry.get(state.mapName)
 local map = Map.build(entry.def)
@@ -41,16 +45,45 @@ local view = BoardView.new(map, entry.geometry, factionColors)
 view.root.Parent = workspace
 local builder = OrderBuilder.new(map, state.units, state.you)
 
+local blitz = state.mode == "blitz"
+local peaceOn = state.yourPeace == true
+local buildKind: string? = nil -- "army" / "fleet" while placing builds
+local buildDragMoved = false
+local startBuildDrag: (kind: string, pos: Vector2) -> ()
+local renderBuildDock: () -> ()
+local confirmReady: (text: string) -> ()
+local updateCoach: () -> ()
+local disbandMode = false
+local retreatPicks: { [string]: string } = {}
+
 -- Camera ---------------------------------------------------------------------------------
 local camera = workspace.CurrentCamera
 local focus = Vector3.new(0, 0, 0)
 local zoom = 170
+local cameraTarget: Vector3? = nil -- playback pans here
+local revealing = false -- playback is drawing the board
+
+-- In the war room the board is only "open" while the player is at the map table
+-- (WarRoomController sets the BoardOpen attribute) or while playback runs.
+local function boardActive(): boolean
+	if workspace:GetAttribute("WarRoom") ~= true then
+		return true
+	end
+	return player:GetAttribute("BoardOpen") == true or revealing
+end
 local function updateCamera()
 	camera.CameraType = Enum.CameraType.Scriptable
 	local eye = focus + Vector3.new(0, zoom, zoom * 0.45)
 	camera.CFrame = CFrame.lookAt(eye, focus)
 end
 RunService.RenderStepped:Connect(function(dt)
+	if not boardActive() then
+		-- CameraHeld: the war room is tweening the camera itself; leave it alone
+		if camera.CameraType == Enum.CameraType.Scriptable and player:GetAttribute("CameraHeld") ~= true then
+			camera.CameraType = Enum.CameraType.Custom
+		end
+		return
+	end
 	local speed = zoom * 0.9 * dt
 	local move = Vector3.zero
 	if not UserInputService:GetFocusedTextBox() then
@@ -70,172 +103,939 @@ RunService.RenderStepped:Connect(function(dt)
 			move += Vector3.new(1, 0, 0)
 		end
 	end
+	if move.Magnitude > 0 then
+		cameraTarget = nil
+	end
 	focus += move * speed
+	if cameraTarget then
+		focus = focus:Lerp(cameraTarget, math.min(1, dt * 4))
+	end
 	updateCamera()
 end)
 
 -- HUD -------------------------------------------------------------------------------------
-local gui = Instance.new("ScreenGui")
-gui.Name = "PactfallHud"
-gui.ResetOnSpawn = false
-gui.Parent = player:WaitForChild("PlayerGui")
-
-local top = Instance.new("TextLabel")
-top.Size = UDim2.new(1, 0, 0, 34)
-top.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
-top.BackgroundTransparency = 0.2
-top.TextColor3 = Color3.new(1, 1, 1)
-top.Font = Enum.Font.GothamBold
-top.TextSize = 20
-top.Parent = gui
-
-local hint = Instance.new("TextLabel")
-hint.Size = UDim2.new(1, 0, 0, 28)
-hint.Position = UDim2.fromOffset(0, 34)
-hint.BackgroundTransparency = 0.4
-hint.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
-hint.TextColor3 = Color3.fromRGB(255, 235, 150)
-hint.Font = Enum.Font.Gotham
-hint.TextSize = 18
-hint.Parent = gui
-
-local panel = Instance.new("ScrollingFrame")
-panel.Size = UDim2.new(0, 280, 1, -80)
-panel.Position = UDim2.new(1, -290, 0, 70)
-panel.BackgroundColor3 = Color3.fromRGB(28, 30, 38)
-panel.BackgroundTransparency = 0.15
-panel.AutomaticCanvasSize = Enum.AutomaticSize.Y
-panel.CanvasSize = UDim2.new()
-panel.ScrollBarThickness = 6
-panel.Parent = gui
-local layout = Instance.new("UIListLayout")
-layout.Padding = UDim.new(0, 4)
-layout.SortOrder = Enum.SortOrder.LayoutOrder
-layout.Parent = panel
-local pad = Instance.new("UIPadding")
-pad.PaddingLeft, pad.PaddingRight, pad.PaddingTop = UDim.new(0, 8), UDim.new(0, 8), UDim.new(0, 8)
-pad.Parent = panel
-
-local order = 0
-local function label(text: string, color: Color3?)
-	order += 1
-	local l = Instance.new("TextLabel")
-	l.LayoutOrder = order
-	l.Size = UDim2.new(1, 0, 0, 0)
-	l.AutomaticSize = Enum.AutomaticSize.Y
-	l.BackgroundTransparency = 1
-	l.TextWrapped = true
-	l.TextXAlignment = Enum.TextXAlignment.Left
-	l.Font = Enum.Font.Gotham
-	l.TextSize = 16
-	l.TextColor3 = color or Color3.new(1, 1, 1)
-	l.Text = text
-	l.Parent = panel
-end
-local function button(text: string, fn: () -> (), color: Color3?)
-	order += 1
-	local b = Instance.new("TextButton")
-	b.LayoutOrder = order
-	b.Size = UDim2.new(1, 0, 0, 32)
-	b.Font = Enum.Font.GothamBold
-	b.TextSize = 16
-	b.Text = text
-	b.BackgroundColor3 = color or Color3.fromRGB(70, 80, 100)
-	b.TextColor3 = Color3.new(1, 1, 1)
-	b.Parent = panel
-	b.Activated:Connect(fn)
-end
+local Ui = require(script.Parent:WaitForChild("Ui"))
+local Hud = require(script.Parent:WaitForChild("Hud"))
+local C = Ui.colors
+local hud = Hud.new(player:WaitForChild("PlayerGui"))
+local Coach = require(script.Parent:WaitForChild("Coach"))
+local Sounds = require(script.Parent:WaitForChild("Sounds"))
+local Figures = require(Shared:WaitForChild("Figures"))
+local Characters = require(Shared:WaitForChild("Characters"))
+local coach = Coach.new(hud.gui)
+local caption = hud.caption
+local captionText = hud.captionText
+local chipLabel = hud.chip
+local skipButton = hud.skipButton
+local speedButton = hud.speedButton
 
 local sendOrders: () -> ()
 local refresh: () -> ()
+local playReport: (any, boolean?) -> ()
+local reportStart: { [number]: any } = {} -- round -> units at the start of that round
+local lastToast = ""
+local lastHighlights: { [string]: boolean } = {}
+local hoverId: string? = nil
 
-refresh = function()
-	for _, c in panel:GetChildren() do
-		if c:IsA("GuiObject") then
-			c:Destroy()
+-- A little post-processing so the neon arrows glow and the board colours pop.
+do
+	local Lighting = game:GetService("Lighting")
+	if not Lighting:FindFirstChild("PactfallBloom") then
+		local bloom = Instance.new("BloomEffect")
+		bloom.Name = "PactfallBloom"
+		bloom.Intensity, bloom.Size, bloom.Threshold = 0.6, 18, 1.6
+		bloom.Parent = Lighting
+		local grade = Instance.new("ColorCorrectionEffect")
+		grade.Name = "PactfallGrade"
+		grade.Saturation, grade.Contrast, grade.Brightness = 0.12, 0.08, 0.02
+		grade.Parent = Lighting
+	end
+end
+
+local function toast(text: string?)
+	if text and text ~= lastToast then
+		lastToast = text
+		Hud.toast(hud, text)
+	end
+end
+
+local function pname(id: string): string
+	local p = map.provinces[id]
+	return if p then p.name else id
+end
+
+local function fname(f: string): string
+	return if map.factions[f] then map.factions[f].name else f
+end
+
+local function hex(c: Color3): string
+	return string.format("#%02X%02X%02X", math.floor(c.R * 255), math.floor(c.G * 255), math.floor(c.B * 255))
+end
+
+local function myAllowance(): number
+	return if state.allowance and state.you then (state.allowance[state.you] or 0) else 0
+end
+
+local function buildSites(): { string }
+	local out: { string } = {}
+	local you = state.you
+	for at, owner in state.owners or {} do
+		local p = map.provinces[at]
+		if owner == you and state.units[at] == nil and (state.buildAnywhere or p.home == you) then
+			table.insert(out, at)
 		end
 	end
-	order = 0
+	table.sort(out)
+	return out
+end
+
+local function myRetreats(): { [string]: { string } }
+	local out: { [string]: { string } } = {}
+	for at, f in state.dislodgedBy or {} do
+		if f == state.you then
+			out[at] = (state.retreatOptions or {})[at] or {}
+		end
+	end
+	return out
+end
+
+local function countOf(t: { [any]: any }): number
+	local n = 0
+	for _ in t do
+		n += 1
+	end
+	return n
+end
+
+local function boardUnits()
+	local shown = table.clone(state.units or {})
+	for at, kind in builder.builds do
+		shown[at] = { faction = state.you, kind = kind, ghost = true }
+	end
+	return shown
+end
+
+-- Plain-words order line, with province names.
+local function describe(o: any): string
+	if o.type == "hold" then
+		return pname(o.unit) .. " holds"
+	elseif o.type == "move" then
+		return pname(o.unit) .. "  →  " .. pname(o.to) .. (if o.viaFerry then "  (ferry)" else "")
+	elseif o.type == "support" then
+		return pname(o.unit) .. " supports " .. pname(o.target) .. (if o.to then " → " .. pname(o.to) else " holding")
+	elseif o.type == "ferry" then
+		return pname(o.unit) .. " ferries " .. pname(o.target) .. " → " .. pname(o.to)
+	end
+	return o.unit
+end
+
+local cardOrder = 0
+local function card(title: string?): Frame
+	cardOrder += 1
+	local f = Ui.card(hud.panel, { LayoutOrder = cardOrder })
+	Ui.padding(f, 12)
+	Ui.list(f, 6)
+	if title then
+		Ui.heading(f, title, 0)
+	end
+	return f
+end
+
+local function renderSheet()
+	local sheet = hud.sheet
+	Hud.clear(sheet)
+	local choices = builder.choices
+	sheet.Visible = choices ~= nil
+	if choices == nil then
+		return
+	end
+	Ui.text(sheet, "Attack or support?", { Font = Ui.fonts.title, TextSize = 20, LayoutOrder = 0 })
+	Ui.text(sheet, "Someone else could also move here.", { TextColor3 = C.muted, TextSize = 14, LayoutOrder = 1 })
+	for i, c in choices do
+		Ui.button(sheet, c.label, if i == 1 then "bad" else "primary", function()
+			builder:choose(i)
+			sendOrders()
+		end, { LayoutOrder = 1 + i, Size = UDim2.new(1, 0, 0, 44), TextSize = 16 })
+	end
+	Ui.button(sheet, "Cancel", "ghost", function()
+		builder:cancel()
+		refresh()
+	end, { LayoutOrder = 99 })
+end
+
+local function renderFactions()
+	local counts: { [string]: number } = {}
+	local alive: { [string]: boolean } = {}
+	for at, f in state.owners or {} do
+		counts[f] = (counts[f] or 0) + 1
+		alive[f] = true
+	end
+	for _, u in state.units or {} do
+		alive[u.faction] = true
+	end
+	local winners: { [string]: boolean } = {}
+	for _, f in state.winners or {} do
+		winners[f] = true
+	end
+	local rows = {}
+	for _, f in map.def.factions do
+		local seat = state.seatInfo and state.seatInfo[f.id]
+		local tag = if seat == nil then ""
+			elseif seat.autopilot then " 🤖"
+			elseif seat.bot then " 🤖"
+			elseif seat.away then " 💤"
+			else ""
+		table.insert(rows, {
+			name = f.name .. tag,
+			color = factionColors[f.id],
+			count = counts[f.id] or 0,
+			you = f.id == state.you,
+			out = not alive[f.id],
+			winner = winners[f.id] == true,
+		})
+	end
+	Hud.setFactions(hud, rows)
+end
+
+-- READY check: before ending your turn, say what's still undone.
+local function readyWarning(): string?
 	local you = state.you
-	local fname = if you and map.factions[you] then map.factions[you].name else "Spectator"
-	label("You are: " .. fname, if you then factionColors[you] else nil)
+	if you == nil then
+		return nil
+	end
+	local idle = 0
+	for at, u in state.units or {} do
+		if u.faction == you and builder.orders[at] == nil then
+			idle += 1
+		end
+	end
+	local buildsLeft = 0
+	if blitz then
+		buildsLeft = math.max(0, math.min(myAllowance(), #buildSites()) - countOf(builder.builds))
+	end
+	local parts: { string } = {}
+	if idle > 0 then
+		table.insert(parts, string.format("🪖 <b>%d unit%s</b> without orders (will hold)", idle, if idle == 1 then "" else "s"))
+	end
+	if buildsLeft > 0 then
+		table.insert(parts, string.format("🏗️ <b>%d new unit%s</b> not placed (auto-placed)", buildsLeft, if buildsLeft == 1 then "" else "s"))
+	end
+	return if #parts > 0 then table.concat(parts, "\n") else nil
+end
+
+local confirmFrame = Ui.card(hud.gui, {
+	Name = "ReadyCheck",
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.new(0.5, -160, 0.5, 0),
+	Size = UDim2.fromOffset(400, 0),
+	BackgroundColor3 = C.bg,
+	Visible = false,
+	ZIndex = 20,
+})
+Ui.padding(confirmFrame, 22, 18)
+Ui.list(confirmFrame, 12).HorizontalAlignment = Enum.HorizontalAlignment.Center
+Ui.text(confirmFrame, "✋ Not done yet!", { Font = Ui.fonts.button, TextSize = 28, TextColor3 = C.brass, TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 1 })
+local confirmText = Ui.text(confirmFrame, "", { TextSize = 16, TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 2 })
+local confirmRow = Instance.new("Frame")
+confirmRow.BackgroundTransparency = 1
+confirmRow.Size = UDim2.new(1, 0, 0, 46)
+confirmRow.LayoutOrder = 3
+Ui.list(confirmRow, 10, true).HorizontalAlignment = Enum.HorizontalAlignment.Center
+confirmRow.Parent = confirmFrame
+Ui.button(confirmRow, "Go back", "primary", function()
+	confirmFrame.Visible = false
+	updateCoach()
+end, { Size = UDim2.new(0.5, -5, 1, 0) })
+Ui.button(confirmRow, "Ready anyway", "neutral", function()
+	confirmFrame.Visible = false
+	Sounds.play("ready")
+	SetReady:FireServer(true)
+end, { Size = UDim2.new(0.5, -5, 1, 0) })
+
+confirmReady = function(text: string)
+	confirmText.Text = text
+	confirmFrame.Visible = true
+	local sc = confirmFrame:FindFirstChildOfClass("UIScale") or Instance.new("UIScale")
+	sc.Parent = confirmFrame
+	sc.Scale = 0.8
+	TweenService:Create(sc, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+end
+
+local function renderFooter()
+	local footer = hud.footer
+	Hud.clear(footer)
+	local you = state.you
+	if you and (state.phase == "orders" or state.phase == "retreats") then
+		local ready = state.ready and state.ready[you]
+		local waiting = 0
+		for f, isReady in state.ready or {} do
+			if isReady then
+				waiting += 1
+			end
+		end
+		Ui.button(footer, if ready then "✓  READY!" else "READY", if ready then "good" else "primary", function()
+			if not ready and state.phase == "orders" then
+				local warn = readyWarning()
+				if warn then
+					confirmReady(warn)
+					return
+				end
+			end
+			if not ready then
+				Sounds.play("ready")
+			end
+			SetReady:FireServer(not ready)
+		end, { Size = UDim2.new(1, 0, 0, 48), TextSize = 17, LayoutOrder = 1 })
+		local todo = 0
+		if not ready and state.phase == "orders" then
+			for at, u in state.units or {} do
+				if u.faction == you and builder.orders[at] == nil then
+					todo += 1
+				end
+			end
+			if blitz then
+				todo += math.max(0, math.min(myAllowance(), #buildSites()) - countOf(builder.builds))
+			end
+		end
+		local readyButton = footer:FindFirstChildWhichIsA("TextButton")
+		if readyButton and todo > 0 then
+			-- a red count badge, like an app icon
+			local badge = Ui.text(readyButton, tostring(todo), {
+				AnchorPoint = Vector2.new(0.5, 0.5),
+				Position = UDim2.new(1, -8, 0, 6),
+				Size = UDim2.fromOffset(28, 28),
+				AutomaticSize = Enum.AutomaticSize.None,
+				BackgroundTransparency = 0,
+				BackgroundColor3 = C.bad,
+				Font = Ui.fonts.button,
+				TextSize = 17,
+				TextXAlignment = Enum.TextXAlignment.Center,
+				ZIndex = 3,
+			})
+			Ui.corner(badge, 14)
+			Ui.stroke(badge, Color3.new(1, 1, 1), 0, 2)
+		end
+		Ui.text(footer, if ready then "Change an order to un-ready." else "All ready = round ends early.", {
+			TextSize = 12,
+			TextColor3 = C.muted,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			LayoutOrder = 2,
+		})
+	end
+	if blitz and you and SetPeace and state.phase ~= "over" and state.phase ~= "lobby" then
+		-- two-segment secret switch
+		local row = Instance.new("Frame")
+		row.LayoutOrder = 3
+		row.Size = UDim2.new(1, 0, 0, 40)
+		row.BackgroundColor3 = C.card
+		Ui.corner(row, 20)
+		Ui.stroke(row)
+		Ui.padding(row, 4)
+		local list = Ui.list(row, 4, true)
+		list.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		row.Parent = footer
+		local function side(text: string, on: boolean, style: string, value: boolean)
+			local b = Ui.button(row, text, if on then style else "ghost", function()
+				if peaceOn ~= value then
+					peaceOn = value
+					;(SetPeace :: RemoteEvent):FireServer(peaceOn)
+					toast(if peaceOn then "You're on peace. Nobody else can see this." else "You're on war.")
+					refresh()
+				end
+			end, { Size = UDim2.new(0.5, -2, 1, 0), TextSize = 14 })
+			Ui.corner(b, 16)
+			if not on then
+				b.TextColor3 = C.muted
+			end
+		end
+		side("⚔  WAR", not peaceOn, "bad", false)
+		side("☮  PEACE", peaceOn, "calm", true)
+		Ui.text(footer, "Secret vote. Most on peace = game ends.", {
+			TextSize = 12,
+			TextColor3 = C.muted,
+			TextXAlignment = Enum.TextXAlignment.Center,
+			LayoutOrder = 4,
+		})
+	end
+end
+
+-- Reminders and the first-round tour -------------------------------------------------------
+
+updateCoach = function()
+	local you = state.you
+	if revealing or not boardActive() or you == nil or map.factions[you] == nil or coach.touring then
+		Coach.list(coach, {})
+		if not coach.touring then
+			view:attention({})
+		end
+		return
+	end
+	local function s(n: number): string
+		return if n == 1 then "" else "s"
+	end
+	local items: { Coach.Item } = {}
+	local point: { string } = {}
+	local left = (state.deadline or 0) - workspace:GetServerTimeNow()
+	local ready = state.ready and state.ready[you]
+	if state.phase == "retreats" then
+		local need: { string } = {}
+		for at in myRetreats() do
+			if retreatPicks[at] == nil then
+				table.insert(need, at)
+			end
+		end
+		if #need > 0 then
+			table.insert(items, { key = "retreat", icon = "🏃", text = string.format("Pick %d retreat%s", #need, s(#need)) })
+			point = need
+		end
+	elseif state.phase == "orders" then
+		local seat = state.seatInfo and state.seatInfo[you]
+		if seat and seat.autopilot then
+			table.insert(items, { key = "autopilot", icon = "🤖", text = "Autopilot on: move to take over" })
+		end
+		if not ready and left > 0 and left <= 30 then
+			if coach.key ~= "time" then
+				Sounds.play("bell")
+				coach.key = "time"
+			end
+			table.insert(items, { key = "time", icon = "⏰", text = string.format("%ds left!", math.ceil(left)) })
+		end
+		if blitz then
+			local n = myAllowance()
+			local sites = buildSites()
+			local more = math.min(n, #sites) - countOf(builder.builds)
+			if n > 0 and more > 0 then
+				table.insert(items, { key = "build", icon = "🏗️", text = string.format("Place %d new unit%s", more, s(more)) })
+				for _, at in sites do
+					if builder.builds[at] == nil then
+						table.insert(point, at)
+					end
+				end
+			elseif n < 0 and countOf(builder.disbands) < -n then
+				local k = -n - countOf(builder.disbands)
+				table.insert(items, { key = "disband", icon = "📦", text = string.format("Disband %d unit%s", k, s(k)) })
+			end
+		end
+		local idle: { string } = {}
+		for at, u in state.units or {} do
+			if u.faction == you and builder.orders[at] == nil then
+				table.insert(idle, at)
+			end
+		end
+		-- tips only for newer players (GamesPlayed comes from the launch server, if present)
+		local played = player:GetAttribute("GamesPlayed")
+		local early = (state.round or 1) <= 2 and (type(played) ~= "number" or played < 3)
+		local supported = false
+		for _, o in builder.orders do
+			if o.type == "support" then
+				supported = true
+			end
+		end
+		if not ready and #idle > 0 then
+			table.insert(items, { key = "idle", icon = "🪖", text = string.format("%d unit%s need%s orders", #idle, s(#idle), if #idle == 1 then "s" else "") })
+			if #point == 0 then
+				point = idle
+			end
+			-- early rounds: one short tip at the moment it helps
+			if early and countOf(builder.orders) == 0 then
+				table.insert(items, { key = "tip-drag", icon = "👆", text = "Drag a unit to move it" })
+			elseif early and not supported then
+				table.insert(items, { key = "tip-support", icon = "🤝", text = "Tip: 2 units beat 1" })
+			end
+		end
+		if #items == 0 or (#items == 1 and items[1].key == "time") then
+			if ready then
+				table.insert(items, { key = "waiting", icon = "⏳", text = "Waiting for others..." })
+			else
+				table.insert(items, { key = "ready", icon = "✅", text = "All set! Tap READY" })
+			end
+		end
+		if left > 30 and coach.key == "time" then
+			coach.key = nil
+		end
+	end
+	Coach.list(coach, items)
+	view:attention(point)
+end
+
+local function startTour()
+	local you = state.you
+	if you == nil or map.factions[you] == nil then
+		return
+	end
+	local ch = Characters.get(you)
+	local mine: { string } = {}
+	local homes: { string } = {}
+	for at, u in state.units or {} do
+		if u.faction == you then
+			table.insert(mine, at)
+		end
+	end
+	for id, p in map.provinces do
+		if p.home == you then
+			table.insert(homes, id)
+		end
+	end
+	local power = "<font color=\"" .. hex(factionColors[you] or C.text) .. "\">" .. fname(you) .. "</font>"
+	Coach.nudge(coach, nil)
+	Coach.tour(coach, {
+		{ icon = "👋", title = "Welcome, commander of " .. power .. "!", body = "<i>\"" .. ch.motto .. "\"</i>\nHold the most forts when the last round ends, and you win.", onShow = function()
+			view:attention(homes)
+		end },
+		{ icon = "🪖", title = "These are your units", body = "Your little squads are armies and your ships are fleets. Each one can move one space a round.", onShow = function()
+			view:attention(mine)
+		end },
+		{ icon = "👆", title = "Drag to give orders", body = "Drag a unit onto a glowing space to move there. Drop it back on itself to hold still.", onShow = function()
+			view:attention({})
+		end },
+		{ icon = "🤝", title = "Two beats one", body = "Drag a second unit onto the space your first one is attacking, and it helps. The side with more help wins." },
+		{ icon = "🏰", title = "Forts make units", body = "After each round you build a new unit at a home fort for every extra fort you hold. Lose forts and you'll have to send units home." },
+		{ icon = "💬", title = "Talk, then press READY", body = "Everyone moves at the same time. Make deals, then press READY. When everyone is ready, the round ends early." },
+		{ icon = "🎬", title = "Watch it play out", body = "Then every move plays back one at a time, so you can see who went where." },
+	}, function()
+		updateCoach()
+	end)
+end
+Ui.button(hud.help, "▶  Quick tour (optional)", "primary", function()
+	hud.help.Visible = false
+	startTour()
+end, { Size = UDim2.new(1, 0, 0, 40), TextSize = 15, LayoutOrder = 99 })
+
+refresh = function()
+	Hud.clear(hud.panel)
+	cardOrder = 0
+	local you = state.you
+
+	-- Who you are
+	do
+		local c = card(nil)
+		local color = if you then factionColors[you] else C.muted
+		local units, strongholds = 0, 0
+		for _, u in state.units or {} do
+			if u.faction == you then
+				units += 1
+			end
+		end
+		for _, f in state.owners or {} do
+			if f == you then
+				strongholds += 1
+			end
+		end
+		Ui.text(c, "YOU COMMAND", { Font = Ui.fonts.bold, TextSize = 12, TextColor3 = C.muted, LayoutOrder = 1 })
+		Ui.text(c, if you then fname(you) else "Spectating", {
+			Font = Ui.fonts.title,
+			TextSize = 24,
+			TextColor3 = color,
+			LayoutOrder = 2,
+		})
+		if you then
+			Ui.text(c, string.format("%d forts · %d units", strongholds, units), { TextColor3 = C.muted, LayoutOrder = 3 })
+			local motto = if map.factions[you] then Characters.get(you).motto else ""
+			if motto ~= "" then
+				Ui.text(c, "<i>\"" .. motto .. "\"</i>", { TextSize = 13, TextColor3 = color:Lerp(Color3.new(1, 1, 1), 0.4), LayoutOrder = 4 })
+			end
+		end
+	end
+
+	-- Lobby: who you are and how to win, while the game gets ready
+	if state.phase == "lobby" then
+		local c = card("How to win")
+		for i, line in {
+			"🏰  Hold the <b>most forts</b> when the last round ends.",
+			"👆  <b>Drag</b> your units to move. Everyone moves at the same time.",
+			"🤝  Make deals. <b>Two units beat one</b>, so help each other.",
+			"✅  Press <b>READY</b> when you're done. If everyone is ready, the round ends early.",
+		} do
+			Ui.text(c, line, { TextSize = 15, LayoutOrder = i })
+		end
+		Ui.button(c, "▶  Quick tour (optional)", "ghost", function()
+			startTour()
+		end, { LayoutOrder = 10 })
+	end
+
 	if state.phase == "orders" and you then
-		if builder.selected then
-			label("Selected: " .. builder.selected .. " (" .. builder.mode .. ")")
-			button("Hold (H)", function()
+		local n = myAllowance()
+		if blitz and n > 0 then
+			-- builds live in the build dock (bottom left)
+		elseif blitz and n < 0 then
+			local c = card("Disbands")
+			Ui.text(c, string.format("Too few forts: disband <b>%d</b>. %d picked. Any you don't pick are chosen for you, farthest from home first.", -n, countOf(builder.disbands)), { LayoutOrder = 1 })
+			Ui.button(c, if disbandMode then "✓ Picking units" else "Pick units to disband", if disbandMode then "good" else "neutral", function()
+				disbandMode = not disbandMode
+				buildKind = nil
+				refresh()
+			end, { LayoutOrder = 2 })
+		end
+
+		if builder.selected and not builder.choices then
+			local c = card(pname(builder.selected :: string))
+			Ui.text(c, builder.mode == "move" and "Drag or click where it should go." or builder.message, { TextColor3 = C.muted, LayoutOrder = 1 })
+			local row = Instance.new("Frame")
+			row.LayoutOrder = 2
+			row.Size = UDim2.new(1, 0, 0, 34)
+			row.BackgroundTransparency = 1
+			Ui.list(row, 4, true)
+			row.Parent = c
+			local function act(text: string, fn: () -> ())
+				Ui.button(row, text, "neutral", fn, { Size = UDim2.new(0.25, -3, 1, 0), TextSize = 13 })
+			end
+			act("Hold", function()
 				builder:holdSelected()
 				sendOrders()
 			end)
-			button("Move (M)", function()
-				builder:setMode("move")
-				refresh()
-			end)
-			button("Support (S)", function()
+			act("Support", function()
 				builder:setMode("support")
 				refresh()
 			end)
-			button("Ferry (F)", function()
+			act("Ferry", function()
 				builder:setMode("ferry")
 				refresh()
 			end)
-			button("Cancel (Esc)", function()
+			act("Cancel", function()
 				builder:cancel()
 				refresh()
 			end)
 		end
-		label("Your orders (units without one hold):", Color3.fromRGB(180, 200, 255))
-		for _, o in builder:list() do
-			label("  " .. OrderBuilder.describe(o))
+
+		local c = card("Your orders")
+		local list = builder:list()
+		if #list == 0 then
+			Ui.text(c, "Drag a unit to give it an order. Units without one hold.", { TextColor3 = C.muted, LayoutOrder = 1 })
 		end
-		local ready = state.ready and state.ready[you]
-		button(if ready then "Ready! (click to undo)" else "Ready - end my turn", function()
-			SetReady:FireServer(not ready)
-		end, if ready then Color3.fromRGB(60, 150, 80) else Color3.fromRGB(150, 110, 40))
+		for i, o in list do
+			Ui.button(c, describe(o) .. "", "ghost", function()
+				builder:clearOrder(o.unit)
+				sendOrders()
+			end, {
+				LayoutOrder = i,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextSize = 14,
+				Size = UDim2.new(1, 0, 0, 32),
+			})
+		end
+		if #list > 0 then
+			Ui.text(c, "Tap an order to cancel it.", { TextColor3 = C.muted, TextSize = 12, LayoutOrder = 999 })
+		end
+		for at in builder.disbands do
+			Ui.text(c, "✕ disband " .. pname(at), { TextColor3 = C.bad, LayoutOrder = 1000 })
+		end
+	elseif state.phase == "retreats" and you then
+		local mine = myRetreats()
+		local c = card("Retreats")
+		if next(mine) then
+			Ui.text(c, "Pick where each dislodged unit goes. If you don't, one is picked at random.", { LayoutOrder = 0 })
+			for at, opts in mine do
+				Ui.text(c, "<b>" .. pname(at) .. "</b>", { LayoutOrder = 1 })
+				if #opts == 0 then
+					Ui.text(c, "Nowhere to go: it will be disbanded.", { TextColor3 = C.bad, LayoutOrder = 1 })
+				end
+				for _, to in opts do
+					local picked = retreatPicks[at] == to
+					Ui.button(c, (if picked then "✓  " else "→  ") .. pname(to), if picked then "good" else "neutral", function()
+						retreatPicks[at] = to
+						sendOrders()
+					end, { LayoutOrder = 1 })
+				end
+			end
+		else
+			Ui.text(c, "Other players are choosing retreats.", { TextColor3 = C.muted })
+		end
 	elseif state.phase == "lobby" then
-		label("Waiting for players to join...")
+		local c = card("Lobby")
+		Ui.text(c, "Waiting for players to join…", { TextColor3 = C.muted })
 	end
-	if state.lastResolution then
-		label("Last turn:", Color3.fromRGB(180, 200, 255))
-		local lines = {}
-		for _, r in state.lastResolution.results do
-			if r.order.type ~= "hold" or not r.success then
-				table.insert(lines, "  " .. OrderBuilder.describe(r.order) .. (if r.success then "" else "  [" .. tostring(r.reason) .. "]"))
+
+	if state.lastReport then
+		local c = card("Last round")
+		Ui.button(c, "▶  Replay round " .. tostring(state.lastReport.round), "neutral", function()
+			playReport(state.lastReport, true)
+		end, { LayoutOrder = 1 })
+	end
+
+	renderFooter()
+	renderFactions()
+
+	-- Highlights and the toast line
+	local highlights: { [string]: boolean } = {}
+	if state.phase == "orders" then
+		if buildKind then
+			for _, at in buildSites() do
+				highlights[at] = true
+			end
+			toast("Tap a glowing fort to build a " .. buildKind .. ". Click it again to remove.")
+		elseif disbandMode then
+			for at, u in state.units do
+				if u.faction == you then
+					highlights[at] = true
+				end
+			end
+			toast("Click your units to disband them.")
+		else
+			highlights = builder:candidates()
+			toast(builder.message)
+		end
+	elseif state.phase == "retreats" then
+		for _, opts in myRetreats() do
+			for _, to in opts do
+				highlights[to] = true
 			end
 		end
-		table.sort(lines)
-		for _, l in lines do
-			label(l)
-		end
 	end
-	hint.Text = builder.message
-	view:highlight(if state.phase == "orders" then builder:candidates() else {}, builder.selected)
+	renderSheet()
+	if revealing then
+		return -- playback owns the board until it ends
+	end
+	lastHighlights = highlights
+	view:highlight(highlights, builder.selected or hoverId)
 	view:setOrders(builder:list())
+	view:setUnits(boardUnits(), factionColors)
+	updateCoach()
+	renderBuildDock()
 end
 
 sendOrders = function()
 	refresh()
-	local ok, err = SubmitOrders:InvokeServer(builder:list())
+	local payload: any
+	if state.phase == "retreats" then
+		payload = retreatPicks
+	elseif blitz then
+		payload = builder:payload()
+	else
+		payload = builder:list()
+	end
+	local ok, err = SubmitOrders:InvokeServer(payload)
 	if not ok then
 		log("server refused orders:", err)
-		hint.Text = "Server refused orders: " .. tostring(err)
+		toast("Server refused orders: " .. tostring(err))
 	end
 end
 
+local PHASE_NAMES = {
+	orders = "Orders & talks",
+	retreats = "Retreats",
+	lobby = "Lobby",
+	muster = "Builds",
+	over = "Game over",
+}
+
+local shownGameOver = false
 local function renderTop()
-	local left = math.max(0, math.floor((state.deadline or 0) - workspace:GetServerTimeNow()))
-	if state.winner then
-		top.Text = map.factions[state.winner].name .. " wins!"
-	elseif state.phase == "lobby" then
-		top.Text = "Lobby - starting soon"
-	else
-		top.Text = string.format("%s %d  |  %s  |  %d s left", state.season, 1900 + state.year, state.phase, left)
+	local left = (state.deadline or 0) - workspace:GetServerTimeNow()
+	if state.phase ~= "over" and shownGameOver then
+		-- a new game started on this server
+		shownGameOver = false
+		hud.overlay.Visible = false
 	end
+	if state.phase == "over" then
+		local names = {}
+		for _, f in state.winners or {} do
+			table.insert(names, "<font color=\"" .. hex(factionColors[f] or C.text) .. "\">" .. fname(f) .. "</font>")
+		end
+		if #names == 0 and state.winner and map.factions[state.winner] then
+			table.insert(names, fname(state.winner))
+		end
+		local why = if state.endReason == "peace" then "Peace was agreed."
+			elseif state.endReason == "last standing" then "Only one power is left."
+			else "The final round is over."
+		Hud.setTop(hud, "GAME OVER", "", nil, false)
+		if not shownGameOver then
+			shownGameOver = true
+			hud.overlayTitle.Text = if #names > 1 then "A shared victory" else "Victory"
+			local body = why .. "\n" .. table.concat(names, " & ") .. (if #names > 1 then " share the win" else " wins") .. " with the most forts."
+			local res = state.results
+			if res and res.places then
+				-- standings, with rating changes in ranked games
+				local order: { string } = {}
+				for f in res.places do
+					table.insert(order, f)
+				end
+				table.sort(order, function(a: string, b: string): boolean
+					return (res.places[a] or 99) < (res.places[b] or 99)
+				end)
+				local lines: { string } = {}
+				for _, f in order do
+					local ch = res.changes and res.changes[f]
+					local delta = if res.ranked and ch then (if ch >= 0 then "  <font color=\"#46C46E\">+" .. ch .. "</font>" else "  <font color=\"#EC5448\">" .. ch .. "</font>") else ""
+					local me = if f == state.you then "  <b>(you)</b>" else ""
+					table.insert(lines, string.format("%d. <font color=\"%s\">%s</font>%s%s", res.places[f], hex(factionColors[f] or C.text), fname(f), delta, me))
+				end
+				body ..= "\n\n" .. table.concat(lines, "\n")
+				if not res.ranked then
+					body ..= "\n<font size=\"13\" color=\"#B2B8DC\">Unranked: ranked games need 2+ people.</font>"
+				end
+			end
+			hud.overlayBody.Text = body
+			hud.overlay.Visible = true
+		end
+	elseif state.phase == "lobby" then
+		Hud.setTop(hud, "PACTFALL", "Waiting for players", math.max(0, left), false)
+	elseif blitz and state.round then
+		Hud.setTop(hud, string.format("ROUND %d / %d", state.round, state.maxRounds), PHASE_NAMES[state.phase] or state.phase, left, state.finalRound == true)
+	else
+		Hud.setTop(hud, string.format("%s %d", string.upper(state.season), 1900 + state.year), PHASE_NAMES[state.phase] or state.phase, left, false)
+	end
+end
+
+-- Playback ------------------------------------------------------------------------------------
+local playing = 0 -- playback id; a new playback or Skip stops the old one
+local speed = 1
+skipButton.Activated:Connect(function()
+	playing += 1
+	revealing = false
+	caption.Visible = false
+	cameraTarget = nil
+	refresh()
+end)
+speedButton.Activated:Connect(function()
+	speed = if speed == 1 then 2 else 1
+	speedButton.Text = if speed == 1 then "2x speed" else "1x speed"
+end)
+local mineOnly = false
+hud.mineButton.Activated:Connect(function()
+	mineOnly = not mineOnly
+	hud.mineButton.Text = if mineOnly then "All battles" else "Only my battles"
+end)
+
+local lastPlayed = -1
+
+-- Every order of the round, coloured by its owner, for the reveal.
+local function revealOrders(report: any, startUnits: any, skip: { [string]: boolean }): { any }
+	local out = {}
+	for at, r in report.resolution.results do
+		local u = startUnits[at]
+		if r.order.type ~= "hold" and not skip[at] then
+			local o = table.clone(r.order)
+			o.color = if u and r.order.type == "move" then factionColors[u.faction] else nil
+			table.insert(out, o)
+		end
+	end
+	return out
+end
+
+local function endReveal()
+	revealing = false
+	caption.Visible = false
+	cameraTarget = nil
+	refresh()
+	if state.phase == "orders" and blitz and state.round then
+		Hud.splash(hud, if state.finalRound then "FINAL ROUND" else "ROUND " .. state.round, "Talk, then give your orders")
+	end
+end
+
+playReport = function(report: any, force: boolean?)
+	if report == nil or report.resolution == nil or (not force and report.round == lastPlayed) then
+		return
+	end
+	lastPlayed = report.round
+	local scenes = Narrate.scenes(map, report)
+	local startUnits = reportStart[report.round]
+	playing += 1
+	local id = playing
+	local res = report.resolution
+	task.spawn(function()
+		revealing = startUnits ~= nil
+		caption.Visible = true
+		local done: { [string]: boolean } = {} -- units whose arrows are finished
+		local board = if startUnits then table.clone(startUnits) else nil
+		local function redraw()
+			if board then
+				view:setUnits(board, factionColors)
+				view:setOrders(revealOrders(report, board, done))
+			end
+		end
+		-- 1. the reveal: everyone's arrows on the board as it stood
+		if board then
+			view:highlight({}, nil)
+			redraw()
+			Hud.splash(hud, "ORDERS REVEALED", "Round " .. report.round)
+			hud.captionStep.Text = string.format("ROUND %d  ·  ORDERS REVEALED", report.round)
+			captionText.Text = "Every player's orders, as they were given."
+			chipLabel.Visible = false
+			task.wait(2 / speed)
+		end
+		for i, sc in scenes do
+			if playing ~= id then
+				return
+			end
+			local mine = false
+			for _, at in sc.focus do
+				local u = board and board[at]
+				if (u and u.faction == state.you) or (state.owners and state.owners[at] == state.you) then
+					mine = true
+				end
+			end
+			local quick = mineOnly and not mine -- still animate, but without stopping
+			local pace = if quick then speed * 8 else speed
+			if not quick then
+				hud.captionStep.Text = string.format("ROUND %d  ·  %d OF %d", report.round, i, #scenes)
+				captionText.Text = sc.text
+				chipLabel.Text = sc.chip or ""
+				chipLabel.Visible = sc.chip ~= nil
+			end
+			local sum, n = Vector3.zero, 0
+			local set: { [string]: boolean } = {}
+			for _, at in sc.focus do
+				local c = view:centerOf(at)
+				if c then
+					sum += c
+					n += 1
+				end
+				set[at] = true
+			end
+			if n > 0 and not quick then
+				cameraTarget = sum / n
+			end
+			if not quick then
+				view:highlight(set, sc.focus[1])
+			end
+			local speed = pace
+			if board then
+				task.wait(0.9 / speed)
+				if sc.kind == "build" then
+					for _, b in report.builds do
+						if table.find(sc.focus, b.at) then
+							board[b.at] = { faction = b.faction, kind = b.kind }
+						end
+					end
+					redraw()
+					for _, at in sc.focus do
+						if board[at] then
+							task.delay(0.45 / speed, Sounds.play, "pop")
+							view:popIn(at, 0.9 / speed)
+						end
+					end
+				elseif sc.kind == "disband" then
+					view:removeUnit(sc.focus[1], 0.5 / speed)
+					board[sc.focus[1]] = nil
+				elseif sc.kind == "battle" or sc.kind == "moves" then
+					local province = sc.focus[1]
+					if sc.kind == "battle" and res.dislodged[province] then
+						view:removeUnit(province, 0.5 / speed)
+					end
+					for _, at in sc.focus do
+						local to = res.moved[at]
+						if to and (sc.kind == "moves" or to == province) and not done[at] then
+							view:animateMove(at, to, 0.8 / speed)
+						end
+						done[at] = true
+					end
+					view:setOrders(revealOrders(report, board, done))
+				end
+				task.wait(1.6 / speed)
+			else
+				task.wait(2.5 / speed)
+			end
+		end
+		if playing == id then
+			endReveal()
+		end
+	end)
 end
 
 -- Input -----------------------------------------------------------------------------------
-local function provinceUnderMouse(): string?
-	local pos = UserInputService:GetMouseLocation()
-	local ray = camera:ViewportPointToRay(pos.X, pos.Y)
+local function provinceUnderMouse(pos: Vector2?): string?
+	local at = pos or UserInputService:GetMouseLocation()
+	local ray = camera:ViewportPointToRay(at.X, at.Y)
 	local params = RaycastParams.new()
 	params.FilterType = Enum.RaycastFilterType.Include
 	params.FilterDescendantsInstances = { view.root:FindFirstChild("Provinces") :: Instance }
@@ -246,33 +1046,340 @@ local function provinceUnderMouse(): string?
 	return nil
 end
 
-local dragging = false
-UserInputService.InputBegan:Connect(function(input, processed)
-	if processed then
+local function clickProvince(id: string)
+	if state.phase == "retreats" then
+		for at, opts in myRetreats() do
+			if table.find(opts, id) then
+				retreatPicks[at] = id
+				sendOrders()
+				return
+			end
+		end
+		toast(pname(id))
 		return
 	end
-	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
-		local id = provinceUnderMouse()
-		log("click", id, "phase", state.phase, "selected", builder.selected, "mode", builder.mode)
-		if id == nil then
-			return
+	if state.phase ~= "orders" then
+		toast(pname(id) .. " (orders open during the round)")
+		return
+	end
+	-- Build mode only handles build sites and placed builds; anything else (such as one of
+	-- your units) leaves build mode and is treated as a normal order click.
+	if (buildKind and table.find(buildSites(), id)) or builder.builds[id] then
+		if builder:toggleBuild(id, buildKind or builder.builds[id], buildSites(), myAllowance()) then
+			Sounds.play(if builder.builds[id] then "drop" else "click")
+			if countOf(builder.builds) >= myAllowance() then
+				buildKind = nil -- all builds placed: back to orders
+			end
+			sendOrders()
+		else
+			refresh()
+			toast(builder.message)
 		end
-		if state.phase ~= "orders" then
-			hint.Text = id .. ": " .. map.provinces[id].name .. " (orders open during the order phase)"
-			return
-		end
-		if builder:click(id) then
-			if builder.selected == nil then
+		return
+	end
+	buildKind = nil
+	if disbandMode then
+		local u = state.units[id]
+		if u and u.faction == state.you then
+			if builder:toggleDisband(id, -myAllowance()) then
+				if countOf(builder.disbands) >= -myAllowance() then
+					disbandMode = false
+				end
 				sendOrders()
 			else
 				refresh()
+				toast(builder.message)
 			end
+			return
+		end
+		disbandMode = false
+	end
+	if builder.choices then
+		builder:cancel()
+	end
+	if builder:click(id) then
+		if builder.selected == nil then
+			sendOrders()
 		else
 			refresh()
 		end
+	else
+		refresh()
+	end
+end
+
+-- Where a drag would land. On touch the point is lifted above the finger so the finger
+-- doesn't hide the province, and any drop snaps to the nearest legal target on screen.
+local TOUCH_LIFT = 70
+local SNAP_PIXELS = 70
+local function landing(from: string, pos: Vector2?, touch: boolean): string?
+	local point = pos or UserInputService:GetMouseLocation()
+	if touch then
+		point -= Vector2.new(0, TOUCH_LIFT)
+	end
+	local targets = builder:dropTargets(from)
+	local over = provinceUnderMouse(point)
+	if over and targets[over] then
+		return over
+	end
+	local best, bestDist = nil, SNAP_PIXELS
+	for id in targets do
+		local c = view:centerOf(id)
+		if c and id ~= from then
+			local v, onScreen = camera:WorldToViewportPoint(c)
+			if onScreen then
+				local d = (Vector2.new(v.X, v.Y) - point).Magnitude
+				if d < bestDist then
+					best, bestDist = id, d
+				end
+			end
+		end
+	end
+	return best
+end
+
+-- Drag-to-build: drag an Army or Fleet token from the panel onto a glowing fort.
+local buildDrag: string? = nil
+local buildDragStart: Vector2? = nil
+local buildGhost = Ui.text(hud.gui, "", {
+	Size = UDim2.fromOffset(120, 44),
+	AutomaticSize = Enum.AutomaticSize.None,
+	AnchorPoint = Vector2.new(0.5, 1.2),
+	BackgroundTransparency = 0,
+	BackgroundColor3 = C.brass,
+	TextColor3 = Color3.fromRGB(60, 36, 8),
+	Font = Ui.fonts.button,
+	TextSize = 20,
+	TextXAlignment = Enum.TextXAlignment.Center,
+	Visible = false,
+	ZIndex = 50,
+})
+Ui.corner(buildGhost, 14)
+Ui.stroke(buildGhost, Color3.new(1, 1, 1), 0, 3)
+
+startBuildDrag = function(kind: string, pos: Vector2)
+	buildDrag, buildDragStart, buildDragMoved = kind, pos, false
+	buildGhost.Text = if kind == "army" then "🪖 Army" else "⛵ Fleet"
+	local sites: { [string]: boolean } = {}
+	for _, at in buildSites() do
+		sites[at] = true
+	end
+	view:highlight(sites, nil)
+	Sounds.play("pick")
+end
+
+RunService.RenderStepped:Connect(function()
+	if buildDrag == nil then
+		return
+	end
+	local m = UserInputService:GetMouseLocation()
+	if buildDragStart and (m - (buildDragStart :: Vector2)).Magnitude > 10 then
+		buildDragMoved = true
+		buildGhost.Visible = true
+	end
+	buildGhost.Position = UDim2.fromOffset(m.X, m.Y)
+end)
+
+UserInputService.InputEnded:Connect(function(input: InputObject)
+	if buildDrag == nil then
+		return
+	end
+	if input.UserInputType ~= Enum.UserInputType.MouseButton1 and input.UserInputType ~= Enum.UserInputType.Touch then
+		return
+	end
+	local kind = buildDrag :: string
+	buildDrag = nil
+	buildGhost.Visible = false
+	if not buildDragMoved then
+		return -- a tap: the button's own click handles it
+	end
+	local pos = if input.UserInputType == Enum.UserInputType.Touch then Vector2.new(input.Position.X, input.Position.Y) else nil
+	local at = provinceUnderMouse(pos)
+	if at and table.find(buildSites(), at) then
+		builder.builds[at] = nil -- dropping on a placed build swaps its kind
+		if builder:toggleBuild(at, kind, buildSites(), myAllowance()) then
+			Sounds.play("drop")
+			buildKind = nil
+			sendOrders()
+		else
+			toast(builder.message)
+			refresh()
+		end
+	else
+		toast("Drop it on one of your glowing forts.")
+		refresh()
+	end
+	task.defer(function()
+		buildDragMoved = false
+	end)
+end)
+
+-- Build dock: a big corner panel with the build count and a 3D army and fleet to pick or drag.
+local dock = Ui.card(hud.gui, {
+	Name = "BuildDock",
+	AnchorPoint = Vector2.new(0, 1),
+	Position = UDim2.new(0, 16, 1, -16),
+	Size = UDim2.fromOffset(300, 0),
+	BackgroundColor3 = C.bg,
+	Visible = false,
+})
+Ui.padding(dock, 14, 12)
+Ui.list(dock, 8)
+local dockTitle = Ui.text(dock, "", { Font = Ui.fonts.button, TextSize = 22, TextColor3 = C.brass, LayoutOrder = 1 })
+local dockCount = Ui.text(dock, "", {
+	Font = Ui.fonts.button,
+	TextSize = 54,
+	TextXAlignment = Enum.TextXAlignment.Center,
+	TextStrokeTransparency = 0.5,
+	LayoutOrder = 2,
+})
+local countScale = Instance.new("UIScale")
+countScale.Parent = dockCount
+local tokenRow = Instance.new("Frame")
+tokenRow.BackgroundTransparency = 1
+tokenRow.Size = UDim2.new(1, 0, 0, 132)
+tokenRow.LayoutOrder = 3
+Ui.list(tokenRow, 10, true).HorizontalAlignment = Enum.HorizontalAlignment.Center
+tokenRow.Parent = dock
+local dockHint = Ui.text(dock, "", { TextSize = 13, TextColor3 = C.muted, TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 4 })
+
+type Token = { button: TextButton, viewport: ViewportFrame, kind: string, faction: string? }
+local tokens: { Token } = {}
+for i, kind in { "army", "fleet" } do
+	local b = Ui.button(tokenRow, "", "ghost", function()
+		if buildDragMoved then
+			return
+		end
+		buildKind = if buildKind == kind then nil else kind
+		disbandMode = false
+		refresh()
+	end, { Size = UDim2.fromOffset(128, 128), LayoutOrder = i })
+	local vp = Instance.new("ViewportFrame")
+	vp.BackgroundTransparency = 1
+	vp.Size = UDim2.new(1, 0, 1, -26)
+	vp.Ambient = Color3.fromRGB(200, 200, 200)
+	vp.LightColor = Color3.new(1, 1, 1)
+	vp.LightDirection = Vector3.new(-1, -2, -1)
+	vp.Parent = b
+	local label = Ui.text(b, if kind == "army" then "ARMY" else "FLEET", {
+		Font = Ui.fonts.button,
+		TextSize = 18,
+		TextXAlignment = Enum.TextXAlignment.Center,
+		AnchorPoint = Vector2.new(0, 1),
+		Position = UDim2.new(0, 0, 1, -4),
+		Size = UDim2.new(1, 0, 0, 22),
+		AutomaticSize = Enum.AutomaticSize.None,
+	})
+	label.ZIndex = 2
+	b.InputBegan:Connect(function(input: InputObject)
+		if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+			startBuildDrag(kind, Vector2.new(input.Position.X, input.Position.Y))
+		end
+	end)
+	table.insert(tokens, { button = b, viewport = vp, kind = kind, faction = nil })
+end
+
+-- slowly turn the little models so they feel alive
+RunService.RenderStepped:Connect(function()
+	if not dock.Visible then
+		return
+	end
+	local t = os.clock()
+	for _, tk in tokens do
+		local cam = tk.viewport.CurrentCamera
+		if cam then
+			local a = t * 0.6
+			cam.CFrame = CFrame.lookAt(Vector3.new(math.sin(a) * 15, 9, math.cos(a) * 15), Vector3.new(0, 2.6, 0))
+		end
+	end
+end)
+
+local lastCount = -1
+renderBuildDock = function()
+	local you = state.you
+	local n = myAllowance()
+	local show = blitz and you ~= nil and state.phase == "orders" and n > 0 and boardActive() and not revealing
+	dock.Visible = show
+	if not show then
+		lastCount = -1
+		return
+	end
+	local sites = buildSites()
+	local placed = countOf(builder.builds)
+	local left = math.max(0, math.min(n, #sites) - placed) -- sites still include placed builds
+	dockTitle.Text = if left > 0 then "NEW UNITS" else "ALL PLACED ✓"
+	dockCount.Text = tostring(left)
+	dockCount.TextColor3 = if left > 0 then C.text else C.good
+	if lastCount >= 0 and left ~= lastCount then
+		countScale.Scale = 1.5
+		TweenService:Create(countScale, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+	end
+	lastCount = left
+	for _, tk in tokens do
+		if tk.faction ~= you then
+			-- build the 3D token in this player's colours
+			tk.viewport:ClearAllChildren()
+			local color = factionColors[you :: string] or Color3.new(1, 1, 1)
+			local model = if tk.kind == "fleet" then Figures.fleet(you :: string, color, Vector3.zero, math.rad(200)) else Figures.army(you :: string, color, Vector3.zero)
+			model.Parent = tk.viewport
+			local cam = Instance.new("Camera")
+			cam.FieldOfView = 40
+			cam.Parent = tk.viewport
+			tk.viewport.CurrentCamera = cam
+			tk.faction = you
+		end
+		local on = buildKind == tk.kind
+		tk.button.BackgroundColor3 = if on then C.good else C.cardHi
+		local fleetOk = tk.kind ~= "fleet"
+		if not fleetOk then
+			for _, at in sites do
+				if map.provinces[at].kind == "coast" then
+					fleetOk = true
+				end
+			end
+		end
+		tk.button.Visible = left > 0 and fleetOk
+	end
+	dockHint.Text = if left == 0 then "Tap a new unit to take it back"
+		elseif buildKind then "Tap a glowing fort"
+		else "Drag one onto a glowing fort"
+end
+
+local panning = false
+local dragFrom: string? = nil
+local dragStart: Vector2? = nil
+local DRAG_PIXELS = 10
+
+UserInputService.InputBegan:Connect(function(input, processed)
+	if processed or not boardActive() then
+		return
+	end
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		local pos = Vector2.new(input.Position.X, input.Position.Y)
+		local id = provinceUnderMouse(if input.UserInputType == Enum.UserInputType.Touch then pos else nil)
+		dragFrom, dragStart = nil, nil
+		local isBuildClick = buildKind ~= nil and id ~= nil and (builder.builds[id] ~= nil or table.find(buildSites(), id) ~= nil)
+		if id and state.phase == "orders" and not isBuildClick and not disbandMode then
+			buildKind = nil -- dragging a unit leaves build mode
+			local u = state.units[id]
+			if u and u.faction == state.you then
+				dragFrom = id
+				dragStart = UserInputService:GetMouseLocation()
+				if input.UserInputType == Enum.UserInputType.Touch then
+					dragStart = pos
+				end
+				-- show where it can go while dragging
+				view:highlight(builder:dropTargets(id), id)
+				Sounds.play("pick")
+			end
+		end
+		if dragFrom == nil and id then
+			clickProvince(id)
+		end
 	elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
-		dragging = true
+		panning = true
 	elseif input.KeyCode == Enum.KeyCode.Escape then
+		buildKind, disbandMode = nil, false
 		builder:cancel()
 		refresh()
 	elseif builder.selected and state.phase == "orders" then
@@ -291,16 +1398,62 @@ UserInputService.InputBegan:Connect(function(input, processed)
 		end
 	end
 end)
+
 UserInputService.InputEnded:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton2 then
-		dragging = false
+		panning = false
+	elseif (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) and dragFrom then
+		local from = dragFrom :: string
+		local pos = if input.UserInputType == Enum.UserInputType.Touch
+			then Vector2.new(input.Position.X, input.Position.Y)
+			else UserInputService:GetMouseLocation()
+		local moved = dragStart ~= nil and (pos - (dragStart :: Vector2)).Magnitude > DRAG_PIXELS
+		dragFrom, dragStart = nil, nil
+		local touch = input.UserInputType == Enum.UserInputType.Touch
+		local to = landing(from, if touch then pos else nil, touch)
+		if moved and to then
+			if builder:drop(from, to) then
+				Sounds.play("drop")
+				sendOrders()
+			else
+				refresh()
+			end
+		else
+			clickProvince(from) -- a tap: select, then tap the target
+		end
 	end
 end)
+
 UserInputService.InputChanged:Connect(function(input, processed)
+	if not boardActive() then
+		return
+	end
 	if input.UserInputType == Enum.UserInputType.MouseWheel and not processed then
 		zoom = math.clamp(zoom - input.Position.Z * zoom * 0.12, 25, 400)
-	elseif input.UserInputType == Enum.UserInputType.MouseMovement and dragging then
+	elseif input.UserInputType == Enum.UserInputType.MouseMovement and panning then
+		cameraTarget = nil
 		focus -= Vector3.new(input.Delta.X, 0, input.Delta.Y) * zoom * 0.003
+	end
+	-- idle hover: brighten the province under the mouse
+	if not dragFrom and not revealing and input.UserInputType == Enum.UserInputType.MouseMovement then
+		local over = provinceUnderMouse(nil)
+		if over ~= hoverId then
+			hoverId = over
+			view:highlight(lastHighlights, builder.selected or hoverId)
+		end
+	end
+	-- while dragging: light up legal targets, the one under the cursor brightest, with a live arrow
+	if dragFrom and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+		local from = dragFrom :: string
+		local pos = if input.UserInputType == Enum.UserInputType.Touch then Vector2.new(input.Position.X, input.Position.Y) else nil
+		local over = landing(from, pos, pos ~= nil)
+		local targets = builder:dropTargets(from)
+		local preview = builder:list()
+		if over and targets[over] and over ~= from then
+			table.insert(preview, { unit = from, type = "move", to = over })
+		end
+		view:highlight(targets, if over and targets[over] then over else from)
+		view:setOrders(preview)
 	end
 end)
 
@@ -308,6 +1461,9 @@ end)
 local lastPhaseKey = ""
 local function applyState(s: any)
 	local you = state.you
+	if s.lastReport and s.lastReport.round ~= lastPlayed and reportStart[s.lastReport.round] == nil then
+		reportStart[s.lastReport.round] = state.units -- the board before this round resolved
+	end
 	state = s
 	if state.you == nil then
 		state.you = you
@@ -316,26 +1472,86 @@ local function applyState(s: any)
 	if state.you == nil and typeof(faction) == "string" and faction ~= "spectator" then
 		state.you = faction
 	end
+	blitz = state.mode == "blitz"
 	local key = tostring(s.phase) .. tostring(s.season) .. tostring(s.year)
 	if key ~= lastPhaseKey then
 		lastPhaseKey = key
 		builder:reset(s.units, state.you)
+		buildKind, disbandMode = nil, false
+		retreatPicks = {}
+		if s.phase == "orders" and blitz and s.round then
+			local sub = "Talk, then move"
+			if s.round == 1 and state.you and map.factions[state.you] then
+				sub = "You are " .. fname(state.you) .. ". Most forts wins!"
+			end
+			Hud.splash(hud, if s.finalRound then "FINAL ROUND" else "ROUND " .. s.round, sub)
+		elseif s.phase == "retreats" and next(myRetreats()) then
+			Hud.splash(hud, "RETREAT!", "Pick where your units flee")
+		end
 		log("phase", s.phase, s.season, s.year, "you =", state.you)
 	else
 		builder.units = s.units
 	end
 	view:setOwners(s.owners, factionColors)
-	view:setUnits(s.units, factionColors)
 	refresh()
 	renderTop()
+	if s.lastReport then
+		playReport(s.lastReport)
+	end
 end
 
 StateChanged.OnClientEvent:Connect(applyState)
 applyState(state)
 
+-- Side panel and sheet only while the board is open (always, outside the war room).
+local function applyBoardOpen()
+	local open = boardActive()
+	local side = hud.panel.Parent :: GuiObject
+	side.Visible = open
+	if not open then
+		hud.sheet.Visible = false
+	end
+end
+-- Frame the whole board (used when the board opens, so the cut matches the table miniature).
+local function frameBoard()
+	local minX: number, maxX: number, minZ: number, maxZ: number = math.huge, -math.huge, math.huge, -math.huge
+	for id in map.provinces do
+		local c = view:centerOf(id)
+		if c then
+			minX, maxX = math.min(minX, c.X), math.max(maxX, c.X)
+			minZ, maxZ = math.min(minZ, c.Z), math.max(maxZ, c.Z)
+		end
+	end
+	if minX == math.huge then
+		return
+	end
+	focus = Vector3.new((minX + maxX) / 2, 0, (minZ + maxZ) / 2)
+	cameraTarget = nil
+	local view2 = camera.ViewportSize
+	local aspect = if view2.Y > 0 then view2.X / view2.Y else 16 / 9
+	local spanZ, spanX = maxZ - minZ + 30, maxX - minX + 30
+	-- visible depth at this tilt is about 1.3 x zoom
+	zoom = math.clamp(math.max(spanZ / 1.3, spanX / (1.3 * aspect)), 25, 400)
+end
+
+local wasOpen = boardActive()
+player:GetAttributeChangedSignal("BoardOpen"):Connect(function()
+	local open = boardActive()
+	if open and not wasOpen then
+		frameBoard()
+	end
+	wasOpen = open
+end)
+player:GetAttributeChangedSignal("BoardOpen"):Connect(applyBoardOpen)
+workspace:GetAttributeChangedSignal("WarRoom"):Connect(applyBoardOpen)
+applyBoardOpen()
+
 task.spawn(function()
 	while true do
 		renderTop()
+		applyBoardOpen()
+		updateCoach()
+		renderBuildDock()
 		task.wait(0.5)
 	end
 end)
