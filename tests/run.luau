@@ -951,6 +951,18 @@ test("narrate: builds first, then the battle with its supports and strength chip
 	eq(battle.chip, "2 vs 2")
 end)
 
+test("narrate: the replay estimate counts every scene, so the clock can wait for it", function()
+	local g = buildScene()
+	local rep = Blitz.resolveRound(g, {
+		VEL = sub({ "FRG S HMR" }, { { at = "HMR", kind = "army" } }),
+		SUN = sub({ "STN - HMR", "PIN S STN - HMR" }),
+	})
+	local scenes = Narrate.scenes(map, rep)
+	local secs = Narrate.playbackSeconds(map, rep)
+	assert(secs >= Narrate.PACE.intro + #scenes * (Narrate.PACE.arrive + Narrate.PACE.other) - 1e-6, "too short: " .. secs)
+	assert(secs <= 75, "capped")
+end)
+
 test("narrate: cut supports come before battles and name who cut them", function()
 	local r = run(
 		{ HMR = "VEL A", FRG = "VEL A", STN = "SUN A", BRP = "SUN A" },

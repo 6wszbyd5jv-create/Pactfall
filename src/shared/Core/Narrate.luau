@@ -124,6 +124,27 @@ end
 
 local CATEGORY = { held = 1, moved = 1, bounced = 2, dislodged = 3 }
 
+-- How long the client's replay takes, scene by scene, at normal speed (BoardController uses
+-- the same numbers). The server holds the next round's clock this long so nobody loses
+-- order time to watching the replay.
+Narrate.PACE = {
+	intro = 1.7, -- "ORDERS REVEALED" over the whole board
+	arrive = 0.5, -- camera travel before each scene
+	battle = 2.7,
+	moves = 1.8,
+	other = 1.4,
+	walk = 2.0, -- a contested walk; quiet moves walk 1.45
+}
+
+function Narrate.playbackSeconds(map: MapLike, report: any): number
+	local P = Narrate.PACE
+	local total = P.intro
+	for _, sc in Narrate.scenes(map, report) do
+		total += P.arrive + ((P :: any)[sc.kind] or P.other)
+	end
+	return math.min(total, 75)
+end
+
 function Narrate.scenes(map: MapLike, report: any): { Scene }
 	local scenes: { Scene } = {}
 	local res = report.resolution

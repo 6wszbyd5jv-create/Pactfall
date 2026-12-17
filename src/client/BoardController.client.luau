@@ -1,8 +1,8 @@
 --!strict
 -- The player's view: a 3D board, a top-down camera, orders, builds, the HUD and playback.
 --   Drag one of your units onto a province to order it (see OrderBuilder.drop), or click a
---   unit and then a province. H hold, M move, S support, F ferry, Esc cancel.
---   WASD or arrow keys pan, mouse wheel zooms, drag pans, right-drag turns and tilts.
+--   unit (its arrow follows the cursor) and then a province. Right-click cancels, clicking
+--   the unit again holds. H hold, F ferry, Esc cancel. WASD or drag pans, the wheel zooms.
 -- Orders are sent to the server after every change; press Ready to end the round early.
 
 local Players = game:GetService("Players")
@@ -63,8 +63,6 @@ local zoom = 170
 local cameraTarget: Vector3? = nil -- playback pans here
 local zoomTarget: number? = nil -- playback zooms here
 local savedZoom: number? = nil -- the player's zoom before playback, restored after
-local yaw = 0 -- camera turn around the focus (right-drag)
-local tilt = 0 -- extra pitch on top of the zoom-based tilt (right-drag up/down)
 local revealing = false -- playback is drawing the board
 
 -- In the war room the board is only "open" while the player is at the map table
@@ -77,12 +75,10 @@ local function boardActive(): boolean
 end
 local function updateCamera()
 	camera.CameraType = Enum.CameraType.Scriptable
-	-- Tilt with zoom: a near-overhead map when zoomed out, a low side view of the little
-	-- soldiers and forts when zoomed in (like most board-war games).
-	local pitch = math.rad(math.clamp(40 + 22 * math.clamp((zoom - 50) / 200, 0, 1) + tilt, 22, 85))
-	local dist = zoom * 1.1
-	local eye = focus + CFrame.Angles(0, yaw, 0) * Vector3.new(0, math.sin(pitch) * dist, math.cos(pitch) * dist)
-	camera.CFrame = CFrame.lookAt(eye, focus)
+	-- Straight top-down, north up, like a map on a table. (Figures and forts lean back toward
+	-- the camera so they still read from above; see BoardView.)
+	local eye = focus + Vector3.new(0, zoom * 1.1, 0)
+	camera.CFrame = CFrame.lookAt(eye, focus, Vector3.new(0, 0, -1))
 end
 RunService.RenderStepped:Connect(function(dt)
 	if not boardActive() then
@@ -98,11 +94,8 @@ RunService.RenderStepped:Connect(function(dt)
 		if UserInputService:IsKeyDown(Enum.KeyCode.W) or UserInputService:IsKeyDown(Enum.KeyCode.Up) then
 			move += Vector3.new(0, 0, -1)
 		end
-		if UserInputService:IsKeyDown(Enum.KeyCode.S) and not UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) or UserInputService:IsKeyDown(Enum.KeyCode.Down) then
-			-- plain S is "support" when a unit is selected
-			if builder.selected == nil or UserInputService:IsKeyDown(Enum.KeyCode.Down) then
-				move += Vector3.new(0, 0, 1)
-			end
+		if UserInputService:IsKeyDown(Enum.KeyCode.S) or UserInputService:IsKeyDown(Enum.KeyCode.Down) then
+			move += Vector3.new(0, 0, 1)
 		end
 		if UserInputService:IsKeyDown(Enum.KeyCode.A) or UserInputService:IsKeyDown(Enum.KeyCode.Left) then
 			move += Vector3.new(-1, 0, 0)
@@ -114,7 +107,7 @@ RunService.RenderStepped:Connect(function(dt)
 	if move.Magnitude > 0 then
 		cameraTarget = nil
 	end
-	focus += CFrame.Angles(0, yaw, 0) * move * speed
+	focus += move * speed
 	if cameraTarget then
 		focus = focus:Lerp(cameraTarget, math.min(1, dt * 3))
 	end
@@ -567,25 +560,10 @@ updateCoach = function()
 				table.insert(idle, at)
 			end
 		end
-		-- tips only for newer players (GamesPlayed comes from the launch server, if present)
-		local played = player:GetAttribute("GamesPlayed")
-		local early = (state.round or 1) <= 2 and (type(played) ~= "number" or played < 3)
-		local supported = false
-		for _, o in builder.orders do
-			if o.type == "support" then
-				supported = true
-			end
-		end
 		if not ready and #idle > 0 then
 			table.insert(items, { key = "idle", icon = "🪖", text = string.format("%d unit%s need%s orders", #idle, s(#idle), if #idle == 1 then "s" else "") })
 			if #point == 0 then
 				point = idle
-			end
-			-- early rounds: one short tip at the moment it helps
-			if early and countOf(builder.orders) == 0 then
-				table.insert(items, { key = "tip-drag", icon = "👆", text = "Drag a unit to move it" })
-			elseif early and not supported then
-				table.insert(items, { key = "tip-support", icon = "🤝", text = "Tip: 2 units beat 1" })
 			end
 		end
 		if #items == 0 or (#items == 1 and items[1].key == "time") then
@@ -785,7 +763,7 @@ refresh = function()
 	end
 	lastHighlights = highlights
 	view:highlight(highlights, builder.selected or hoverId)
-	view:setOrders(builder:list())
+	view:setOrders(builder:list(), if state.you then factionColors[state.you] else nil)
 	view:setUnits(boardUnits(), factionColors)
 	updateCoach()
 	renderBuildDock()
@@ -868,7 +846,13 @@ local function renderTop()
 	elseif state.phase == "lobby" then
 		Hud.setTop(hud, "PACTFALL", "Waiting for players", math.max(0, left), false)
 	elseif blitz and state.round then
-		Hud.setTop(hud, string.format("ROUND %d / %d", state.round, state.maxRounds), PHASE_NAMES[state.phase] or state.phase, left, state.finalRound == true)
+		-- during the replay the clock shows the full round, standing still
+		local now = workspace:GetServerTimeNow()
+		local replaying = type(state.replayUntil) == "number" and now < state.replayUntil
+		if replaying and left then
+			left = (state.deadline or 0) - state.replayUntil
+		end
+		Hud.setTop(hud, string.format("ROUND %d / %d", state.round, state.maxRounds), if replaying then "Replay" else (PHASE_NAMES[state.phase] or state.phase), left, state.finalRound == true)
 	else
 		Hud.setTop(hud, string.format("%s %d", string.upper(state.season), 1900 + state.year), PHASE_NAMES[state.phase] or state.phase, left, false)
 	end
@@ -903,7 +887,7 @@ local function revealOrders(report: any, startUnits: any, skip: { [string]: bool
 		local u = startUnits[at]
 		if r.order.type ~= "hold" and not skip[at] then
 			local o = table.clone(r.order)
-			o.color = if u and r.order.type == "move" then factionColors[u.faction] else nil
+			o.color = if u then factionColors[u.faction] else nil
 			table.insert(out, o)
 		end
 	end
@@ -956,7 +940,7 @@ playReport = function(report: any, force: boolean?)
 			hud.captionStep.Text = string.format("ROUND %d  ·  ORDERS REVEALED", report.round)
 			captionText.Text = "Every player's orders, as they were given."
 			chipLabel.Visible = false
-			task.wait(2 / speed)
+			task.wait(Narrate.PACE.intro / speed)
 		end
 		for i, sc in scenes do
 			if playing ~= id then
@@ -1011,7 +995,7 @@ playReport = function(report: any, force: boolean?)
 					waited += dt
 					local ct, zt = cameraTarget, zoomTarget
 					local there = (ct == nil or (focus - ct).Magnitude < 4) and (zt == nil or math.abs(zoom - zt) < 10)
-				until (there and waited > 0.35 / speed) or waited > 1.6 / speed or quick
+				until (there and waited > 0.3 / speed) or waited > 1.4 / speed or quick
 				if sc.kind == "build" then
 					for _, b in report.builds do
 						if table.find(sc.focus, b.at) then
@@ -1032,7 +1016,7 @@ playReport = function(report: any, force: boolean?)
 					-- Everyone ordered into this territory walks at once: winners arrive,
 					-- the others get to the border, stagger and walk back.
 					local province = sc.focus[1]
-					local walkT = (if sc.kind == "moves" then 1.7 else 2.4) / speed
+					local walkT = (if sc.kind == "moves" then 1.45 else Narrate.PACE.walk) / speed
 					local anyBounce = false
 					for _, at in sc.focus do
 						local r = res.results[at]
@@ -1054,7 +1038,7 @@ playReport = function(report: any, force: boolean?)
 					end
 					view:setOrders(revealOrders(report, board, done))
 				end
-				task.wait((if sc.kind == "battle" then 3.2 elseif sc.kind == "moves" then 2.1 else 1.6) / speed)
+				task.wait((if sc.kind == "battle" then Narrate.PACE.battle elseif sc.kind == "moves" then Narrate.PACE.moves else Narrate.PACE.other) / speed)
 			else
 				task.wait(2.5 / speed)
 			end
@@ -1129,6 +1113,20 @@ local function clickProvince(id: string)
 	end
 	if builder.choices then
 		builder:cancel()
+	end
+	-- aiming: a glowing target takes the order just like a drag would (attack, help, or the
+	-- attack-or-support question), clicking the unit again holds it
+	local sel = builder.selected
+	if sel and builder.mode == "move" and id ~= sel and builder:dropTargets(sel)[id] then
+		view:aim(nil, nil)
+		if builder:drop(sel, id) then
+			Sounds.play("drop")
+			builder:cancel()
+			sendOrders()
+		else
+			refresh()
+		end
+		return
 	end
 	if builder:click(id) then
 		if builder.selected == nil then
@@ -1379,7 +1377,6 @@ renderBuildDock = function()
 end
 
 local panning = false -- middle-drag, or left-drag that started off your units
-local turning = false -- right-drag
 local pressAt: string? = nil -- province pressed (not one of your units): a tap clicks it on release
 local pressPos: Vector2? = nil
 local dragFrom: string? = nil
@@ -1395,7 +1392,8 @@ UserInputService.InputBegan:Connect(function(input, processed)
 		local id = provinceUnderMouse(if input.UserInputType == Enum.UserInputType.Touch then pos else nil)
 		dragFrom, dragStart = nil, nil
 		local isBuildClick = buildKind ~= nil and id ~= nil and (builder.builds[id] ~= nil or table.find(buildSites(), id) ~= nil)
-		if id and state.phase == "orders" and not isBuildClick and not disbandMode then
+		local aiming = builder.selected ~= nil and builder.mode == "move"
+		if id and state.phase == "orders" and not isBuildClick and not disbandMode and not aiming then
 			buildKind = nil -- dragging a unit leaves build mode
 			local u = state.units[id]
 			if u and u.faction == state.you then
@@ -1414,7 +1412,12 @@ UserInputService.InputBegan:Connect(function(input, processed)
 			pressAt, pressPos = id, pos
 		end
 	elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
-		turning = true
+		-- right-click lets go of the aimed arrow
+		if builder.selected then
+			builder:cancel()
+			view:aim(nil, nil)
+			refresh()
+		end
 	elseif input.UserInputType == Enum.UserInputType.MouseButton3 then
 		panning = true
 	elseif input.KeyCode == Enum.KeyCode.Escape then
@@ -1428,9 +1431,6 @@ UserInputService.InputBegan:Connect(function(input, processed)
 		elseif input.KeyCode == Enum.KeyCode.M then
 			builder:setMode("move")
 			refresh()
-		elseif input.KeyCode == Enum.KeyCode.S then
-			builder:setMode("support")
-			refresh()
 		elseif input.KeyCode == Enum.KeyCode.F then
 			builder:setMode("ferry")
 			refresh()
@@ -1439,9 +1439,7 @@ UserInputService.InputBegan:Connect(function(input, processed)
 end)
 
 UserInputService.InputEnded:Connect(function(input)
-	if input.UserInputType == Enum.UserInputType.MouseButton2 then
-		turning = false
-	elseif input.UserInputType == Enum.UserInputType.MouseButton3 then
+	if input.UserInputType == Enum.UserInputType.MouseButton3 then
 		panning = false
 	elseif (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) and pressPos then
 		local wasPan = panning
@@ -1485,13 +1483,9 @@ UserInputService.InputChanged:Connect(function(input, processed)
 		if (pos - (pressPos :: Vector2)).Magnitude > DRAG_PIXELS then
 			panning = true
 		end
-	elseif input.UserInputType == Enum.UserInputType.MouseMovement and turning then
-		cameraTarget = nil
-		yaw -= input.Delta.X * 0.008
-		tilt = math.clamp(tilt + input.Delta.Y * 0.25, -25, 30)
 	elseif (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) and panning then
 		cameraTarget = nil
-		focus -= CFrame.Angles(0, yaw, 0) * Vector3.new(input.Delta.X, 0, input.Delta.Y) * zoom * 0.003
+		focus -= Vector3.new(input.Delta.X, 0, input.Delta.Y) * zoom * 0.0023
 	end
 	-- idle hover: brighten the province under the mouse
 	if not dragFrom and not revealing and input.UserInputType == Enum.UserInputType.MouseMovement then
@@ -1507,12 +1501,37 @@ UserInputService.InputChanged:Connect(function(input, processed)
 		local pos = if input.UserInputType == Enum.UserInputType.Touch then Vector2.new(input.Position.X, input.Position.Y) else nil
 		local over = landing(from, pos, pos ~= nil)
 		local targets = builder:dropTargets(from)
-		local preview = builder:list()
-		if over and targets[over] and over ~= from then
-			table.insert(preview, { unit = from, type = "move", to = over })
-		end
+		-- the live arrow itself is drawn by the aim step
 		view:highlight(targets, if over and targets[over] then over else from)
-		view:setOrders(preview)
+	end
+end)
+
+
+-- The aimed arrow: while a unit is picked (or dragged) its arrow's tip follows the cursor,
+-- snapping onto a glowing target.
+RunService.RenderStepped:Connect(function()
+	if not boardActive() then
+		view:aim(nil, nil)
+		return
+	end
+	local sel = builder.selected
+	local from = dragFrom or (if sel and builder.mode == "move" and state.phase == "orders" then sel else nil)
+	if from and not revealing then
+		local m = UserInputService:GetMouseLocation()
+		local over = landing(from, nil, false)
+		local point: Vector3?
+		if over and over ~= from then
+			point = view:centerOf(over)
+		else
+			local ray = camera:ViewportPointToRay(m.X, m.Y)
+			if math.abs(ray.Direction.Y) > 1e-3 then
+				local t = (1.5 - ray.Origin.Y) / ray.Direction.Y
+				point = ray.Origin + ray.Direction * t
+			end
+		end
+		view:aim(from, point, if state.you then factionColors[state.you] else nil, over ~= nil and over ~= from)
+	else
+		view:aim(nil, nil)
 	end
 end)
 
@@ -1592,8 +1611,8 @@ local function frameBoard()
 	local view2 = camera.ViewportSize
 	local aspect = if view2.Y > 0 then view2.X / view2.Y else 16 / 9
 	local spanZ, spanX = maxZ - minZ + 30, maxX - minX + 30
-	-- visible depth at the zoomed-out tilt is about 1.35 x zoom
-	zoom = math.clamp(math.max(spanZ / 1.35, spanX / (1.3 * aspect)), 25, 400)
+	-- straight down with a 70 degree view: the visible depth is about 1.54 x zoom
+	zoom = math.clamp(math.max(spanZ / 1.5, spanX / (1.5 * aspect)), 25, 400)
 end
 
 local wasOpen = boardActive()

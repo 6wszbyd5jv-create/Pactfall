@@ -10,6 +10,12 @@ local Figures = require(Shared:WaitForChild("Figures"))
 local Characters = require(Shared:WaitForChild("Characters"))
 
 local LAND_Y, SEA_Y = 1.0, 0.0
+-- The camera looks straight down, so figures and forts lean back toward it (top toward the
+-- top of the screen) like standees; a fleet leans less.
+local LEAN = { army = math.rad(52), fleet = math.rad(28), fort = math.rad(42) }
+local function leaned(pos: Vector3, lean: number, yaw: number): CFrame
+	return CFrame.new(pos) * CFrame.Angles(-lean, 0, 0) * CFrame.Angles(0, yaw, 0)
+end
 local THICK = 1.0
 
 local SEA_COLOR = Color3.fromRGB(56, 132, 196)
@@ -167,7 +173,8 @@ local function badge(parent: Instance, size: number, fill: Color3, ring: Color3,
 	gui.Size = UDim2.fromOffset(size, size)
 	gui.StudsOffsetWorldSpace = Vector3.new(0, lift, 0)
 	gui.LightInfluence = 0
-	gui.AlwaysOnTop = true
+	-- depth-tested, so order arrows (which arc above) are drawn over the tokens
+	gui.AlwaysOnTop = false
 	gui.Enabled = false
 	gui.Parent = parent
 	local disc = Instance.new("TextLabel")
@@ -379,6 +386,9 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 			local style = fortStyle(id)
 			local fort, cloth = Figures.fort(style, self.centers[id] + Vector3.new(-7.4, 0, -5.2))
 			fort:ScaleTo(1.5)
+			local fortAt = self.centers[id] + Vector3.new(-7.4, 0, -5.2)
+			fort.WorldPivot = CFrame.new(fortAt)
+			fort:PivotTo(leaned(fortAt, LEAN.fort, 0))
 			fort.Name = id .. "_Stronghold"
 			-- a round plinth in the owner's colour under the fort: ownership reads from afar
 			local plinth = Instance.new("Part")
@@ -558,6 +568,11 @@ function BoardView.setUnits(self: View, units: { [string]: { faction: string, ki
 		piece.Name = at
 		piece:SetAttribute("BaseScale", if u.kind == "fleet" then 1.5 else 1)
 		piece:ScaleTo((if u.kind == "fleet" then 1.5 else 1) * self.pieceScale)
+		local yaw0 = if u.kind == "fleet" then math.rad(235) else math.pi
+		local lean = if u.kind == "fleet" then LEAN.fleet else LEAN.army
+		piece:SetAttribute("Yaw", yaw0)
+		piece:SetAttribute("Lean", lean)
+		piece:PivotTo(leaned(c, lean, yaw0))
 		if u.ghost then
 			-- a fresh build: see-through until it lands, with a NEW tag
 			for _, q in piece:GetDescendants() do
@@ -630,7 +645,8 @@ function BoardView.animateMove(self: View, from: string, to: string, seconds: nu
 	local delta = b - a
 	local flat = Vector3.new(delta.X, 0, delta.Z)
 	local face = if flat.Magnitude > 0.01 then math.atan2(-flat.X, -flat.Z) else 0
-	local _, rest, _ = start:ToEulerAnglesYXZ()
+	local rest = piece:GetAttribute("Yaw") :: number? or 0
+	local lean = piece:GetAttribute("Lean") :: number? or 0
 	local limbs: { { part: BasePart, rel: CFrame, hinge: Vector3, swing: number } } = {}
 	for _, q in piece:GetDescendants() do
 		if q:IsA("BasePart") then
@@ -681,7 +697,7 @@ function BoardView.animateMove(self: View, from: string, to: string, seconds: nu
 			end
 		end
 		local pos = start.Position + delta * along + Vector3.new(0, bob, 0) + shake
-		local cf = CFrame.new(pos) * CFrame.Angles(0, yaw, 0)
+		local cf = leaned(pos, lean, yaw)
 		piece:PivotTo(cf)
 		local angle = if striding then math.sin(phase) * math.rad(35) else 0
 		for _, l in limbs do
@@ -841,55 +857,98 @@ function BoardView.removeUnit(self: View, at: string, seconds: number)
 	end)
 end
 
-local ORDER_COLORS = {
-	move = Color3.fromRGB(255, 255, 255),
-	support = Color3.fromRGB(255, 210, 60),
-	ferry = Color3.fromRGB(90, 200, 255),
-	hold = Color3.fromRGB(255, 255, 255),
-}
-
-local LIFT = Vector3.new(0, 3.5, 0)
+local LIFT = Vector3.new(0, 4.5, 0)
 
 -- Centre of a province on the board (for the camera).
 function BoardView.centerOf(self: View, id: string): Vector3?
 	return self.centers[id]
 end
 
-local function neon(parts: { BasePart }, transparency: number?)
-	for _, p in parts do
-		p.Material = Enum.Material.Neon
-		p.CanQuery = false
-		p.CastShadow = false
-		p.Transparency = transparency or 0
-	end
+-- Arrows ----------------------------------------------------------------------------------
+-- Orders are drawn as thick arcs that rise off the board in a low parabola, in the owner's
+-- colour with a dark outline and a soft shadow on the map, and little light pulses flowing
+-- toward the target. Supports arc into the arrow they back, which gets thicker from there on.
+
+local SEGMENTS = 16
+local MERGE_T = 0.55 -- where support arcs join the arrow they back
+local BASE_Y = LIFT.Y
+
+local function arcHeight(a: Vector3, b: Vector3): number
+	return math.clamp((b - a).Magnitude * 0.2, 2.5, 9)
 end
 
--- A flat arrowhead whose tip sits at `tip`, pointing along `dir`.
-local function arrowhead(parent: Instance, tip: Vector3, dir: Vector3, size: number, color: Color3)
-	local flat = Vector3.new(dir.X, 0, dir.Z)
-	if flat.Magnitude < 1e-3 then
-		return
-	end
-	flat = flat.Unit
-	local side = Vector3.new(-flat.Z, 0, flat.X)
-	local base = tip - flat * size * 1.6
-	neon(triangle(parent, tip, base + side * size, base - side * size, color, ""))
+local function arcPoint(a: Vector3, b: Vector3, h: number, t: number): Vector3
+	return a:Lerp(b, t) + Vector3.new(0, 4 * h * t * (1 - t), 0)
 end
 
--- A dashed line (promises: supports and ferries).
-local function dashed(parent: Instance, a: Vector3, b: Vector3, width: number, color: Color3)
+local function brighten(c: Color3): Color3
+	return c:Lerp(Color3.new(1, 1, 1), 0.25)
+end
+
+local function segPart(parent: Instance, color: Color3, material: Enum.Material): Part
+	local q = Instance.new("Part")
+	q.Anchored, q.CanCollide, q.CanQuery, q.CanTouch, q.CastShadow = true, false, false, false, false
+	q.Material = material
+	q.Color = color
+	q.TopSurface, q.BottomSurface = Enum.SurfaceType.Smooth, Enum.SurfaceType.Smooth
+	q.Parent = parent
+	return q
+end
+
+local function place(q: BasePart, a: Vector3, b: Vector3, width: number, height: number)
 	local len = (b - a).Magnitude
-	if len < 0.1 then
+	if len < 1e-3 then
+		q.Transparency = 1
 		return
 	end
-	local dir = (b - a).Unit
-	local dash, gap = 1.6, 1.0
-	local t = 0
-	while t < len do
-		local e = math.min(t + dash, len)
-		bar(parent, a + dir * t, a + dir * e, width, color, Enum.Material.Neon)
-		t = e + gap
+	q.Size = Vector3.new(width, height, len + width * 0.35)
+	q.CFrame = CFrame.lookAt((a + b) / 2, b)
+end
+
+export type Arc = { a: Vector3, b: Vector3, h: number }
+
+-- One arrow, drawn into `parent`: outline, core and shadow segments, and (if `head`) a flat
+-- arrowhead at the end. width(t) gives the core width along the arc. Returns the arc.
+local function drawArc(parent: Instance, a: Vector3, b: Vector3, color: Color3, width: (number) -> number, head: boolean, dashed: boolean?): Arc
+	local h = arcHeight(a, b)
+	local dir = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
+	local flatDir = if dir.Magnitude > 1e-3 then dir.Unit else Vector3.new(0, 0, -1)
+	local headLen = if head then 1.6 + width(1) * 1.1 else 0
+	-- stop the shaft where the head begins
+	local endT = if head then math.max(0.5, 1 - headLen / math.max(dir.Magnitude, 1)) else 1
+	local core = brighten(color)
+	local edge = color:Lerp(Color3.new(0, 0, 0), 0.55)
+	for i = 0, SEGMENTS - 1 do
+		local t0, t1 = i / SEGMENTS * endT, (i + 1) / SEGMENTS * endT
+		if dashed and i % 2 == 1 then
+			continue
+		end
+		local p0, p1 = arcPoint(a, b, h, t0), arcPoint(a, b, h, t1)
+		local w = width((t0 + t1) / 2)
+		place(segPart(parent, edge, Enum.Material.SmoothPlastic), p0 - Vector3.new(0, 0.12, 0), p1 - Vector3.new(0, 0.12, 0), w + 0.55, 0.3)
+		place(segPart(parent, core, Enum.Material.Neon), p0, p1, w, 0.36)
+		-- shadow straight below on the board
+		local s0 = Vector3.new(p0.X, 1.62, p0.Z) + Vector3.new(0.6, 0, 0.6)
+		local s1 = Vector3.new(p1.X, 1.62, p1.Z) + Vector3.new(0.6, 0, 0.6)
+		local sh = segPart(parent, Color3.new(0, 0, 0), Enum.Material.SmoothPlastic)
+		place(sh, s0, s1, w * 0.9, 0.05)
+		sh.Transparency = 0.72
 	end
+	if head then
+		local tip = arcPoint(a, b, h, 1)
+		local back = arcPoint(a, b, h, endT)
+		local side = Vector3.new(-flatDir.Z, 0, flatDir.X)
+		local hw = width(1) * 0.5 + 1.3
+		local y = Vector3.new(0, 0.18, 0)
+		for _, w in triangle(parent, tip + y, back + side * (hw + 0.4) + y - flatDir * 0.3, back - side * (hw + 0.4) + y - flatDir * 0.3, edge, "", 0.3) do
+			w.CanQuery = false
+		end
+		for _, w in triangle(parent, tip - flatDir * 0.35 + y * 2, back + side * hw + y * 2, back - side * hw + y * 2, core, "", 0.32) do
+			w.Material = Enum.Material.Neon
+			w.CanQuery = false
+		end
+	end
+	return { a = a, b = b, h = h }
 end
 
 local function ring(parent: Instance, at: Vector3, radius: number, color: Color3, transparency: number?)
@@ -904,54 +963,134 @@ local function ring(parent: Instance, at: Vector3, radius: number, color: Color3
 	r.Parent = parent
 end
 
--- Draws orders as arrows. A move is a solid arrow (thicker for each support it has); a support
--- is a dashed gold line into the middle of the arrow it backs, or to a shield ring for a hold;
--- a ferry is a dashed blue line with a ring on the fleet; a hold is a ring.
--- An order may carry `color` (e.g. the owner's colour during the reveal).
-function BoardView.setOrders(self: View, orders: { any })
+-- Light pulses that flow along every arrow toward its target.
+local pulses: { { arc: Arc, part: BasePart, phase: number, speed: number, endT: number } } = {}
+local pulseConn: RBXScriptConnection? = nil
+local function addPulses(parent: Instance, arc: Arc, width: number)
+	local dist = (arc.b - arc.a).Magnitude
+	local n = math.clamp(math.floor(dist / 12), 1, 3)
+	for k = 1, n do
+		local q = segPart(parent, Color3.new(1, 1, 1), Enum.Material.Neon)
+		q.Size = Vector3.new(width * 0.7, 0.4, 1.4)
+		q.Transparency = 0.15
+		table.insert(pulses, { arc = arc, part = q, phase = (k - 1) / n, speed = 14 / math.max(dist, 8), endT = 0.86 })
+	end
+	if pulseConn == nil then
+		pulseConn = RunService.RenderStepped:Connect(function()
+			local now = os.clock()
+			for i = #pulses, 1, -1 do
+				local p = pulses[i]
+				if p.part.Parent == nil then
+					table.remove(pulses, i)
+					continue
+				end
+				local t = ((now * p.speed + p.phase) % 1) * p.endT
+				local a = arcPoint(p.arc.a, p.arc.b, p.arc.h, t)
+				local b = arcPoint(p.arc.a, p.arc.b, p.arc.h, math.min(1, t + 0.02))
+				p.part.CFrame = CFrame.lookAt(a + Vector3.new(0, 0.12, 0), b + Vector3.new(0, 0.12, 0))
+				-- fade in and out at the ends
+				p.part.Transparency = 0.15 + 0.85 * math.max(0, math.abs(t / p.endT - 0.5) * 2 - 0.6) / 0.4
+			end
+		end)
+	end
+end
+
+-- Draws orders. A move is a solid arc (thicker past the point where its supports join); a
+-- support arcs into the middle of the arrow it backs, or to a shield ring for a hold; a
+-- ferry is a dashed arc with a ring on the fleet; a hold is a ring. An order may carry
+-- `color` (the owner's colour); otherwise `default` is used (your own colour).
+function BoardView.setOrders(self: View, orders: { any }, default: Color3?)
 	self.arrowFolder:ClearAllChildren()
-	local supportsFor: { [string]: number } = {}
+	local fallback = default or Color3.new(1, 1, 1)
+	local supportsFor: { [string]: { any } } = {}
+	local moves: { [string]: Arc } = {}
 	for _, o in orders do
 		if o.type == "support" and o.to then
 			local key = o.target .. ">" .. o.to
-			supportsFor[key] = (supportsFor[key] or 0) + 1
+			supportsFor[key] = supportsFor[key] or {}
+			table.insert(supportsFor[key], o)
+		end
+	end
+	local function lifted(id: string): Vector3
+		return self.centers[id] + Vector3.new(0, BASE_Y, 0)
+	end
+	-- moves first, so supports can find the arc they join
+	for _, o in orders do
+		if o.type == "move" and self.centers[o.unit] and self.centers[o.to] then
+			local color = o.color or fallback
+			local k = #(supportsFor[o.unit .. ">" .. o.to] or {})
+			local w0, w1 = 1.3, 1.3 + 0.75 * k
+			local arc = drawArc(self.arrowFolder, lifted(o.unit), lifted(o.to), color, function(t: number): number
+				return if t >= MERGE_T then w1 else w0
+			end, true, o.viaFerry)
+			moves[o.unit .. ">" .. o.to] = arc
+			addPulses(self.arrowFolder, arc, w1)
 		end
 	end
 	for _, o in orders do
-		local from = self.centers[o.unit]
-		if from == nil then
+		if self.centers[o.unit] == nil then
 			continue
 		end
-		local color = o.color or ORDER_COLORS[o.type] or Color3.new(1, 1, 1)
-		if o.type == "move" and self.centers[o.to] then
-			local to = self.centers[o.to]
-			local dir = (to - from).Unit
-			local width = 0.6 + 0.3 * (supportsFor[o.unit .. ">" .. o.to] or 0)
-			local tip = to + LIFT - dir * 1.2
-			local size = 1.2 + width * 0.6
-			if o.viaFerry then
-				dashed(self.arrowFolder, from + LIFT, tip - dir * size * 1.4, width, color)
-			else
-				bar(self.arrowFolder, from + LIFT, tip - dir * size * 1.4, width, color, Enum.Material.Neon)
-			end
-			arrowhead(self.arrowFolder, tip, dir, size, color)
-		elseif o.type == "support" and self.centers[o.target] then
-			local target = self.centers[o.target]
+		local color = o.color or fallback
+		if o.type == "support" and self.centers[o.target] then
 			if o.to and self.centers[o.to] then
-				local mid = (target + self.centers[o.to]) / 2
-				dashed(self.arrowFolder, from + LIFT, mid + LIFT, 0.35, color)
-				ring(self.arrowFolder, mid + LIFT, 0.8, color, 0.2)
+				local arc = moves[o.target .. ">" .. o.to]
+				if arc == nil then
+					-- the move it backs isn't shown (someone else's secret order): a faint ghost
+					arc = drawArc(self.arrowFolder, lifted(o.target), lifted(o.to), Color3.fromRGB(200, 200, 210), function()
+						return 0.6
+					end, true, true)
+				end
+				local join = arcPoint(arc.a, arc.b, arc.h, MERGE_T)
+				drawArc(self.arrowFolder, lifted(o.unit), join, color, function(t: number): number
+					return 0.75 + 0.4 * t
+				end, false)
 			else
-				dashed(self.arrowFolder, from + LIFT, target + LIFT, 0.35, color)
-				ring(self.arrowFolder, target + Vector3.new(0, 0.4, 0), 3.4, color)
+				drawArc(self.arrowFolder, lifted(o.unit), lifted(o.target), color, function()
+					return 0.8
+				end, false)
+				ring(self.arrowFolder, self.centers[o.target] + Vector3.new(0, 0.5, 0), 4.2, brighten(color), 0.25)
 			end
 		elseif o.type == "ferry" and self.centers[o.target] then
-			dashed(self.arrowFolder, from + LIFT, self.centers[o.target] + LIFT, 0.35, color)
-			ring(self.arrowFolder, from + Vector3.new(0, 0.4, 0), 3, color)
+			drawArc(self.arrowFolder, lifted(o.unit), lifted(o.target), color, function()
+				return 0.7
+			end, false, true)
+			ring(self.arrowFolder, self.centers[o.unit] + Vector3.new(0, 0.5, 0), 3.8, brighten(color), 0.25)
 		elseif o.type == "hold" then
-			ring(self.arrowFolder, from + Vector3.new(0, 0.3, 0), 3, color, 0.4)
+			ring(self.arrowFolder, self.centers[o.unit] + Vector3.new(0, 0.4, 0), 3.8, brighten(color), 0.35)
 		end
 	end
+end
+
+-- The live aiming arrow while you pick a target: from the unit to `point` (the cursor, or a
+-- target's centre when it snaps). Pass nil to clear it.
+local aimFolder: Folder? = nil
+local aimKey = ""
+function BoardView.aim(self: View, from: string?, point: Vector3?, color: Color3?, snapped: boolean?)
+	local key = if from and point then string.format("%s|%d|%d|%s", from, math.floor(point.X * 3), math.floor(point.Z * 3), tostring(snapped)) else ""
+	if key == aimKey then
+		return
+	end
+	aimKey = key
+	if aimFolder then
+		aimFolder:Destroy()
+		aimFolder = nil
+	end
+	if from == nil or point == nil or self.centers[from] == nil then
+		return
+	end
+	local f = Instance.new("Folder")
+	f.Name = "Aim"
+	f.Parent = self.root
+	aimFolder = f
+	local a = self.centers[from] + Vector3.new(0, BASE_Y, 0)
+	local b = Vector3.new(point.X, BASE_Y + 1.5 + (if snapped then 0 else 0.5), point.Z)
+	if (b - a).Magnitude < 2 then
+		return
+	end
+	drawArc(f, a, b, color or Color3.new(1, 1, 1), function()
+		return if snapped then 1.5 else 1.1
+	end, true, not snapped)
 end
 
 return BoardView
