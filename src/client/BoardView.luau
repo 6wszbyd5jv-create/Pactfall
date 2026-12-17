@@ -714,9 +714,10 @@ end
 -- free build sites). Pass an empty list to clear them.
 local attentionFolder: Folder? = nil
 local attentionKey = ""
-function BoardView.attention(self: View, ids: { string })
+-- icon: what the pins say ("+" a build site, "!" a unit without orders, "↩" a retreat).
+function BoardView.attention(self: View, ids: { string }, icon: string?)
 	table.sort(ids)
-	local key = table.concat(ids, ",")
+	local key = table.concat(ids, ",") .. "|" .. tostring(icon)
 	if key == attentionKey then
 		return
 	end
@@ -732,57 +733,91 @@ function BoardView.attention(self: View, ids: { string })
 	folder.Name = "Attention"
 	folder.Parent = self.root
 	attentionFolder = folder
+	local GOLD = Color3.fromRGB(255, 204, 64)
 	local rings: { BasePart } = {}
-	for _, id in ids do
+	local pins: { { gui: BillboardGui, scale: UIScale, phase: number } } = {}
+	for i, id in ids do
 		local c = self.centers[id]
-		if c then
-			local r = Instance.new("Part")
-			r.Shape = Enum.PartType.Cylinder
-			r.Anchored, r.CanCollide, r.CanQuery, r.CastShadow = true, false, false, false
-			r.Material = Enum.Material.Neon
-			r.Color = Color3.fromRGB(255, 214, 92)
-			r.Size = Vector3.new(0.15, 7.5, 7.5)
-			r.CFrame = CFrame.new(c + Vector3.new(0, 0.12, 0)) * CFrame.Angles(0, 0, math.rad(90))
-			r.Parent = folder
-			table.insert(rings, r)
+		if c == nil then
+			continue
 		end
-	end
-	-- a big bouncing arrow over the first one, so the eye goes straight there
-	local first = self.centers[ids[1]]
-	local arrow: BillboardGui? = nil
-	if first then
+		-- a soft gold ring that ripples outward on the board
+		local r = Instance.new("Part")
+		r.Shape = Enum.PartType.Cylinder
+		r.Anchored, r.CanCollide, r.CanQuery, r.CastShadow = true, false, false, false
+		r.Material = Enum.Material.Neon
+		r.Color = GOLD
+		r.Size = Vector3.new(0.15, 7.5, 7.5)
+		r.CFrame = CFrame.new(c + Vector3.new(0, 0.12, 0)) * CFrame.Angles(0, 0, math.rad(90))
+		r.Parent = folder
+		table.insert(rings, r)
+		-- a map pin: a gold disc with an icon and a pointer, bobbing over the spot
 		local anchor = Instance.new("Part")
 		anchor.Anchored, anchor.CanCollide, anchor.CanQuery, anchor.Transparency = true, false, false, 1
 		anchor.Size = Vector3.new(1, 1, 1)
-		anchor.Position = first + Vector3.new(0, 11, 0)
+		anchor.Position = c + Vector3.new(0, 6, 0)
 		anchor.Parent = folder
 		local gui = Instance.new("BillboardGui")
-		gui.Size = UDim2.new(5, 0, 5, 0)
+		gui.Size = UDim2.fromOffset(46, 60)
 		gui.LightInfluence = 0
 		gui.AlwaysOnTop = true
 		gui.Parent = anchor
-		local label = Instance.new("TextLabel")
-		label.Size = UDim2.fromScale(1, 1)
-		label.BackgroundTransparency = 1
-		label.Text = "▼"
-		label.TextScaled = true
-		label.Font = Enum.Font.FredokaOne
-		label.TextColor3 = Color3.fromRGB(255, 214, 92)
-		label.TextStrokeColor3 = Color3.fromRGB(60, 36, 8)
-		label.TextStrokeTransparency = 0
-		label.Parent = gui
-		arrow = gui
+		local holder = Instance.new("Frame")
+		holder.BackgroundTransparency = 1
+		holder.Size = UDim2.fromScale(1, 1)
+		holder.Parent = gui
+		local sc = Instance.new("UIScale")
+		sc.Parent = holder
+		local tip = Instance.new("Frame") -- the pointer: a turned square peeking out below
+		tip.AnchorPoint = Vector2.new(0.5, 0.5)
+		tip.Position = UDim2.new(0.5, 0, 0, 40)
+		tip.Size = UDim2.fromOffset(20, 20)
+		tip.Rotation = 45
+		tip.BackgroundColor3 = GOLD
+		tip.Parent = holder
+		local tipStroke = Instance.new("UIStroke")
+		tipStroke.Color = Color3.new(1, 1, 1)
+		tipStroke.Thickness = 3
+		tipStroke.Parent = tip
+		local disc = Instance.new("TextLabel")
+		disc.AnchorPoint = Vector2.new(0.5, 0)
+		disc.Position = UDim2.new(0.5, 0, 0, 2)
+		disc.Size = UDim2.fromOffset(40, 40)
+		disc.BackgroundColor3 = GOLD
+		disc.Text = icon or "!"
+		disc.Font = Enum.Font.FredokaOne
+		disc.TextSize = 28
+		disc.TextColor3 = Color3.fromRGB(70, 42, 8)
+		disc.ZIndex = 2
+		disc.Parent = holder
+		local corner = Instance.new("UICorner")
+		corner.CornerRadius = UDim.new(0.5, 0)
+		corner.Parent = disc
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = Color3.new(1, 1, 1)
+		stroke.Thickness = 3
+		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		stroke.Parent = disc
+		local grad = Instance.new("UIGradient") -- a little shine on top
+		grad.Color = ColorSequence.new(Color3.fromRGB(255, 240, 180), GOLD)
+		grad.Rotation = 90
+		grad.Parent = disc
+		table.insert(pins, { gui = gui, scale = sc, phase = i * 0.37 })
 	end
 	task.spawn(function()
 		local t0 = os.clock()
 		while folder.Parent do
-			local a = arrow
-			if a then
-				a.StudsOffsetWorldSpace = Vector3.new(0, math.abs(math.sin((os.clock() - t0) * 4)) * 2, 0)
+			local now = os.clock() - t0
+			for _, p in pins do
+				-- hop up, squash a little on landing
+				local u = (now * 1.6 + p.phase) % 1
+				local hop = math.sin(u * math.pi)
+				p.gui.StudsOffsetWorldSpace = Vector3.new(0, hop * 1.8, 0)
+				p.scale.Scale = if u < 0.12 then 1 - 0.12 * (1 - u / 0.12) else 1
 			end
-			local t = ((os.clock() - t0) * 0.9) % 1
+			local t = (now * 0.9) % 1
 			for _, r in rings do
-				local d = 6.5 + t * 4
+				local d = 6.5 + t * 5
 				r.Size = Vector3.new(0.15, d, d)
 				r.Transparency = 0.15 + t * 0.85
 			end

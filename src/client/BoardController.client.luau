@@ -513,6 +513,7 @@ updateCoach = function()
 	end
 	local items: { Coach.Item } = {}
 	local point: { string } = {}
+	local pointIcon = "!"
 	local left = (state.deadline or 0) - workspace:GetServerTimeNow()
 	local ready = state.ready and state.ready[you]
 	if state.phase == "retreats" then
@@ -525,6 +526,7 @@ updateCoach = function()
 		if #need > 0 then
 			table.insert(items, { key = "retreat", icon = "🏃", text = string.format("Pick %d retreat%s", #need, s(#need)) })
 			point = need
+			pointIcon = "↩"
 		end
 	elseif state.phase == "orders" then
 		local seat = state.seatInfo and state.seatInfo[you]
@@ -544,11 +546,13 @@ updateCoach = function()
 			local more = math.min(n, #sites) - countOf(builder.builds)
 			if n > 0 and more > 0 then
 				table.insert(items, { key = "build", icon = "🏗️", text = string.format("Place %d new unit%s", more, s(more)) })
+				-- a pin over every free site where a new unit can go
 				for _, at in sites do
 					if builder.builds[at] == nil then
 						table.insert(point, at)
 					end
 				end
+				pointIcon = "+"
 			elseif n < 0 and countOf(builder.disbands) < -n then
 				local k = -n - countOf(builder.disbands)
 				table.insert(items, { key = "disband", icon = "📦", text = string.format("Disband %d unit%s", k, s(k)) })
@@ -578,7 +582,7 @@ updateCoach = function()
 		end
 	end
 	Coach.list(coach, items)
-	view:attention(point)
+	view:attention(point, pointIcon)
 end
 
 local function startTour()
@@ -603,7 +607,7 @@ local function startTour()
 	Coach.nudge(coach, nil)
 	Coach.tour(coach, {
 		{ icon = "👋", title = "Welcome, commander of " .. power .. "!", body = "<i>\"" .. ch.motto .. "\"</i>\nHold the most forts when the last round ends, and you win.", onShow = function()
-			view:attention(homes)
+			view:attention(homes, "★")
 		end },
 		{ icon = "🪖", title = "These are your units", body = "Your soldiers are armies and your ships are fleets. Each one can move one space a round.", onShow = function()
 			view:attention(mine)
