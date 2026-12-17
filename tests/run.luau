@@ -607,7 +607,7 @@ end)
 
 test("blitz: missed builds land as armies in free homes; a home your unit leaves isn't free", function()
 	-- VEL: 5 strongholds, 2 units (one standing on home FRG) -> 3 builds, but only VHA and HMR are free
-	local g = blitzGame({ FRG = "VEL A", WOL = "VEL A" }, { VHA = "VEL", FRG = "VEL", HMR = "VEL", WOL = "VEL", BRP = "VEL" })
+	local g = blitzGame({ FRG = "VEL A", WOL = "VEL A" }, { VHA = "VEL", FRG = "VEL", HMR = "VEL", WOL = "VEL", BRP = "VEL" }, { buildAnywhere = false })
 	local rep = Blitz.resolveRound(g, { VEL = sub({ "FRG - STN" }) })
 	eq(#rep.builds, 2)
 	assert(rep.builds[1].auto and rep.builds[2].auto)
@@ -618,7 +618,8 @@ test("blitz: missed builds land as armies in free homes; a home your unit leaves
 end)
 
 test("blitz: build rules (owned, empty, home, coast for fleets, capped) and build-anywhere", function()
-	local g = blitzGame({ FRG = "VEL A" }, { VHA = "VEL", FRG = "VEL", HMR = "VEL", WOL = "VEL" })
+	eq(Blitz.newGame(map, { units = {}, owners = {} }).config.buildAnywhere, true, "build-anywhere is the default")
+	local g = blitzGame({ FRG = "VEL A" }, { VHA = "VEL", FRG = "VEL", HMR = "VEL", WOL = "VEL" }, { buildAnywhere = false })
 	eq(Blitz.allowance(g).VEL, 3)
 	eq(table.concat(Blitz.buildSites(g, "VEL"), ","), "HMR,VHA")
 	local ok1 = Blitz.validBuilds(g, "VEL", {

@@ -799,7 +799,30 @@ function Bot.submission(
 			local j = rng(k)
 			sites[k], sites[j] = sites[j], sites[k]
 		end
+		-- never build where one of our own units is moving in this round (the new unit
+		-- would block it): such sites go last, and using one turns that move into a hold
+		local movingIn: { [string]: string } = {}
+		for _, o in list do
+			if o.type == "move" then
+				movingIn[o.to] = o.unit
+			end
+		end
+		local free, blocked = {}, {}
 		for _, at in sites do
+			table.insert(if movingIn[at] then blocked else free, at)
+		end
+		sites = free
+		for _, at in blocked do
+			table.insert(sites, at)
+		end
+		for _, at in sites do
+			if #builds < n and movingIn[at] then
+				for i, o in list do
+					if o.unit == movingIn[at] then
+						list[i] = { unit = o.unit, type = "hold" }
+					end
+				end
+			end
 			if #builds >= n then
 				break
 			end
@@ -860,6 +883,7 @@ function Bot.playGame(map: any, initial: any, seed: number, config: { [string]: 
 	local rel = Bot.newRelations(map, rng, diplomacy)
 	local eliminated: { [string]: number } = {}
 	local entered: { [string]: number } = {}
+	local selfBounces = 0
 	for at in initial.units do
 		entered[at] = 1 -- starting positions count as used
 	end
@@ -882,6 +906,23 @@ function Bot.playGame(map: any, initial: any, seed: number, config: { [string]: 
 		end
 		local before = { units = game.units, owners = game.owners }
 		local report = Blitz.resolveRound(game, subs)
+		-- self-bounces: a move that failed against the mover's own unit (one that stayed, or a
+		-- fresh build) is a wasted order no player would choose
+		local built: { [string]: string } = {}
+		for _, b in report.builds do
+			built[b.at] = b.faction
+		end
+		for f, sub in subs do
+			for _, o in sub.orders or {} do
+				if o.type == "move" and report.resolution.moved[o.unit] == nil then
+					local there = before.units[o.to]
+					local stays = there and there.faction == f and report.resolution.moved[o.to] == nil
+					if stays or built[o.to] == f then
+						selfBounces += 1
+					end
+				end
+			end
+		end
 		Blitz.finishRound(game, nil, rng)
 		for _, b in report.builds do
 			entered[b.at] = (entered[b.at] or 0) + 1
@@ -921,6 +962,7 @@ function Bot.playGame(map: any, initial: any, seed: number, config: { [string]: 
 		survivors = Blitz.survivors(game),
 		eliminatedRound = eliminated,
 		entered = entered,
+		selfBounces = selfBounces,
 	}
 end
 
@@ -936,6 +978,7 @@ export type BatchReport = {
 	entries: { [string]: number }, -- average entries per game
 	names: { [string]: string }, -- power and province ids -> names, for printing
 	powerNames: { [string]: string },
+	selfBounces: number?, -- per game
 }
 
 function Bot.batch(map: any, initial: any, games: number, seed: number, config: { [string]: any }?): BatchReport
@@ -946,6 +989,7 @@ function Bot.batch(map: any, initial: any, games: number, seed: number, config: 
 		wins[f.id], sole[f.id], alive[f.id], sc[f.id] = 0, 0, 0, 0
 	end
 	local rounds = 0
+	local selfBounces = 0
 	local usage, entries = {}, {}
 	local placeNames, powerNames = {}, {}
 	for id, p in map.provinces do
@@ -974,6 +1018,7 @@ function Bot.batch(map: any, initial: any, games: number, seed: number, config: 
 			usage[id] += 1
 			entries[id] += n
 		end
+		selfBounces += r.selfBounces or 0
 	end
 	for id in usage do
 		usage[id] /= games
@@ -997,6 +1042,7 @@ function Bot.batch(map: any, initial: any, games: number, seed: number, config: 
 		entries = entries,
 		names = placeNames,
 		powerNames = powerNames,
+		selfBounces = selfBounces / games,
 	}
 end
 

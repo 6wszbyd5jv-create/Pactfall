@@ -94,7 +94,7 @@ Blitz.defaults = {
 	roundSeconds = 300,
 	readyCountdown = 5,
 	retreatSeconds = 20,
-	buildAnywhere = false,
+	buildAnywhere = true, -- Noah (2026-12-17): build on any owned fort
 	movesPerYear = 1,
 } :: Config
 
@@ -345,8 +345,10 @@ function Blitz.resolveRound(game: Game, submissions: { [string]: Submission }): 
 				end
 				table.sort(free)
 				for k = 1, math.min(missing, #free) do
-					board[free[k]] = { faction = f, kind = "army" }
-					local ev: BuildEvent = { faction = f, at = free[k], kind = "army", auto = true }
+					-- an army, unless it could never walk anywhere from there (an island fort)
+					local kind = if next(game.map.armyAdj[free[k]] or {}) == nil and game.map.provinces[free[k]].kind == "coast" then "fleet" else "army"
+					board[free[k]] = { faction = f, kind = kind }
+					local ev: BuildEvent = { faction = f, at = free[k], kind = kind, auto = true }
 					table.insert(report.builds, ev)
 				end
 				if missing > #free then

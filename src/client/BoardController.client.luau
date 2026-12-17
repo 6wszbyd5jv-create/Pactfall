@@ -616,7 +616,7 @@ local function startTour()
 			view:attention({})
 		end },
 		{ icon = "🤝", title = "Two beats one", body = "Drag a second unit onto the space your first one is attacking, and it helps. The side with more help wins." },
-		{ icon = "🏰", title = "Forts make units", body = "After each round you build a new unit at a home fort for every extra fort you hold. Lose forts and you'll have to send units home." },
+		{ icon = "🏰", title = "Forts make units", body = "Hold more forts than you have units, and you build a new one on an empty fort you own. Lose forts and you'll have to send units home." },
 		{ icon = "💬", title = "Talk, then press READY", body = "Everyone moves at the same time. Make deals, then press READY at the bottom right. When everyone is ready, the round ends early." },
 		{ icon = "🎬", title = "Watch it play out", body = "Then every move plays back one at a time, so you can see who went where." },
 	}, function()
