@@ -1098,6 +1098,27 @@ local function clickProvince(id: string)
 		end
 		return
 	end
+	-- In build mode, a spot that can't take a new unit says why (your own unit still
+	-- leaves build mode and is picked as usual).
+	local here = state.units[id]
+	if buildKind and not (here and here.faction == state.you) then
+		local p = map.provinces[id]
+		local why: string
+		if not p.stronghold then
+			why = "New units go on forts. Pick a glowing fort."
+		elseif state.owners[id] ~= state.you then
+			why = "You don't own " .. pname(id) .. ". Pick a glowing fort."
+		elseif here then
+			why = pname(id) .. " is occupied. Pick an empty fort."
+		elseif not state.buildAnywhere and p.home ~= state.you then
+			why = "New units go on your home forts only. Pick a glowing one."
+		else
+			why = "You can't build in " .. pname(id) .. "."
+		end
+		toast(why)
+		Sounds.play("click")
+		return
+	end
 	buildKind = nil
 	if disbandMode then
 		local u = state.units[id]
@@ -1241,7 +1262,7 @@ UserInputService.InputEnded:Connect(function(input: InputObject)
 			refresh()
 		end
 	else
-		toast("Drop it on one of your glowing forts.")
+		toast(if state.buildAnywhere then "Drop it on one of your empty, glowing forts." else "New units go on your empty home forts. Drop it on a glowing one.")
 		refresh()
 	end
 	task.defer(function()

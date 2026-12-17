@@ -338,7 +338,8 @@ function Blitz.resolveRound(game: Game, submissions: { [string]: Submission }): 
 			if missing > 0 then
 				local free: { string } = {}
 				for at, owner in game.owners do
-					if owner == f and game.map.provinces[at].home == f and board[at] == nil and startUnits[at] == nil then
+					local p = game.map.provinces[at]
+					if owner == f and (game.config.buildAnywhere or p.home == f) and board[at] == nil and startUnits[at] == nil then
 						table.insert(free, at)
 					end
 				end
