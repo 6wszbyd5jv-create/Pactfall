@@ -56,7 +56,7 @@ SEEDS = [
     ("NHV", "Norhaven", 17, 43, L, True, "NOR"),
     ("SKA", "Skarnes", 38, 50, L, True, "NOR"),
     ("HOL", "Holmvik", 25, 75, L, True, "NOR"),
-    ("KRK", "Kirkby", 41, 98, L, True, None),
+    ("KRK", "Kirkby", 38, 94, L, True, None),
     # The west
     ("WMR", "Westmarch", 111, 42, L, False, None),
     ("OST", "Ostra", 111, 82, L, True, None),
