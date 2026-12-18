@@ -2,9 +2,14 @@
 rivals that share a hinge power.
 
 The map is defined by one seed point per province (plus impassable mountain seeds). A
-Voronoi diagram of the seeds gives every province's shape, and shared borders give the
-adjacency, so the graph and the drawing can never disagree. Borders are then roughened
-with deterministic midpoint displacement so the board doesn't look like a crystal.
+warped Voronoi diagram of the seeds gives every province's shape, and shared borders give
+the adjacency, so the graph and the drawing can never disagree. Coasts get an extra fractal
+field, and open ocean rings the continent (only the OUTER seas may claim it).
+
+Geology behind the shapes: an old core craton in the east (Meridia, Zahrani) with a straight
+faulted coast and a pull-apart basin (the Ember Sea); western terranes docked against it
+later, and the massif marks that suture; the Norhaven isles rifted off the west (The Sound
+is the drowned rift); the south coast is drowned river valleys, so it is deeply indented.
 
     python tools/mapgen/fivefold.py            # writes src/shared/Maps/Fivefold*.luau
     python tools/mapgen/fivefold.py --preview out/fivefold.png
@@ -22,7 +27,7 @@ import shapely
 from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
 from shapely.ops import polygonize, polylabel, unary_union
 
-W, H = 320.0, 240.0  # board size in studs before centring
+W, H = 360.0, 272.0  # board size in studs before centring
 
 # Powers ------------------------------------------------------------------------------
 # id, name, colour. Each power has its own shape on the board:
@@ -40,79 +45,82 @@ POWERS = [
 L, S = "land", "sea"
 SEEDS = [
     # Seas
-    ("WLD", "Wild Sea", 19, 42, S, False, None),
-    ("WON", "The Deep", 2, 124, S, False, None),
-    ("GRS", "Grey Sea", 90, 24, S, False, None),
-    ("CHN", "The Sound", 94, 72, S, False, None),
-    ("MST", "Mist Strait", 68, 134, S, False, None),
-    ("WOC", "Far Ocean", 8, 186, S, False, None),
-    ("OSG", "Ostra Bay", 127, 140, S, False, None),
-    ("SUS", "Sunset Sea", 64, 222, S, False, None),
-    ("NRW", "Cold Sea", 164, 7, S, False, None),
-    ("FRS", "Frost Sea", 298, 2, S, False, None),
-    ("MDW", "Middle Sea", 176, 218, S, False, None),
-    ("MDE", "Ilvar Bay", 256, 230, S, False, None),
-    ("EMB", "Ember Sea", 265, 162, S, False, None),
+    ("WLD", "Wild Sea", 34, 52, S, False, None),
+    ("WON", "The Deep", 13, 129, S, False, None),
+    ("GRS", "Grey Sea", 101, 50, S, False, None),
+    ("CHN", "The Sound", 128, 98, S, False, None),
+    ("MST", "Mist Strait", 85, 142, S, False, None),
+    ("WOC", "Far Ocean", 60, 188, S, False, None),
+    ("OSG", "Ostra Bay", 149, 160, S, False, None),
+    ("SUS", "Sunset Sea", 92, 256, S, False, None),
+    ("NRW", "Cold Sea", 182, 23, S, False, None),
+    ("FRS", "Frost Sea", 317, 13, S, False, None),
+    ("MDW", "Middle Sea", 196, 226, S, False, None),
+    ("MDE", "Ilvar Bay", 274, 246, S, False, None),
+    ("EMB", "Ember Sea", 285, 195, S, False, None),
     # Norhaven: the island
-    ("FEL", "Fellmoor", 64, 40, L, False, None),
-    ("NHV", "Norhaven", 28, 36, L, True, "NOR"),
-    ("SKA", "Skarnes", 48, 61, L, True, "NOR"),
-    ("HOL", "Holmvik", 29, 78, L, True, "NOR"),
-    ("KRK", "Kirkby", 54, 129, L, True, None),
+    ("FEL", "Fellmoor", 73, 55, L, True, None),
+    ("NHV", "Norhaven", 44, 45, L, True, "NOR"),
+    ("SKA", "Skarnes", 83, 69, L, True, "NOR"),
+    ("HOL", "Holmvik", 47, 87, L, True, "NOR"),
+    ("KRK", "Kirkby", 53, 146, L, False, None),
     # The west
-    ("WMR", "Westmarch", 130, 66, L, False, None),
-    ("OST", "Ostra", 127, 86, L, True, None),
-    ("MOR", "Moorland", 162, 60, L, False, None),
-    ("MRW", "Marrowdale", 155, 109, L, False, None),
-    ("ESK", "Eskdale", 130, 114, L, True, None),
-    ("THW", "Thornwick", 142, 131, L, True, None),
+    ("WMR", "Westmarch", 150, 82, L, False, None),
+    ("OST", "Ostra", 147, 102, L, True, None),
+    ("MOR", "Moorland", 180, 80, L, False, None),
+    ("MRW", "Marrowdale", 182, 123, L, False, None),
+    ("ESK", "Eskdale", 153, 124, L, True, None),
+    ("THW", "Thornwick", 162, 145, L, True, None),
     # Aurelia: the peninsula
-    ("SER", "Serra", 82, 237, L, False, None),
-    ("BRE", "Brenmoor", 149, 157, L, False, None),
-    ("CAS", "Castelle", 123, 188, L, True, "AUR"),
-    ("VIN", "Vinara", 138, 178, L, True, "AUR"),
-    ("AUR", "Aurel", 119, 210, L, True, "AUR"),
-    ("SOL", "Solenne", 121, 235, L, True, None),
+    ("SER", "Serra", 108, 203, L, False, None),
+    ("BRE", "Brenmoor", 173, 174, L, False, None),
+    ("CAS", "Castelle", 152, 213, L, True, "AUR"),
+    ("VIN", "Vinara", 152, 192, L, True, "AUR"),
+    ("AUR", "Aurel", 144, 211, L, True, "AUR"),
+    ("SOL", "Solenne", 131, 245, L, True, None),
     # Volskaya: landlocked
-    ("LSK", "Lesk", 224, 133, L, False, None),
-    ("SKR", "Skerra", 173, 55, L, False, None),
-    ("KOR", "Korvet", 205, 28, L, False, None),
-    ("KRA", "Kravets", 170, 63, L, True, "VOL"),
-    ("VOL", "Volsk", 192, 97, L, True, "VOL"),
-    ("ZEM", "Zemlya", 179, 116, L, True, "VOL"),
-    ("DUN", "Dunholm", 179, 139, L, False, None),
+    ("LSK", "Lesk", 252, 152, L, False, None),
+    ("SKR", "Skerra", 197, 73, L, False, None),
+    ("KOR", "Korvet", 225, 39, L, False, None),
+    ("KRA", "Kravets", 186, 76, L, True, "VOL"),
+    ("VOL", "Volsk", 205, 107, L, True, "VOL"),
+    ("ZEM", "Zemlya", 198, 123, L, True, "VOL"),
+    ("DUN", "Dunholm", 196, 156, L, False, None),
     # The north cape
-    ("TRN", "Tarnholm", 226, 28, L, True, None),
-    ("KSR", "Kesra", 237, 62, L, False, None),
+    ("TRN", "Tarnholm", 249, 39, L, False, None),
+    ("KSR", "Kesra", 245, 83, L, True, None),
     # Meridia: the long eastern empire, the hinge
-    ("NPT", "Northport", 257, 32, L, True, "MER"),
-    ("BEL", "Belozem", 303, 87, L, False, None),
-    ("MER", "Meridia", 288, 82, L, True, "MER"),
-    ("EGT", "Eastgate", 242, 108, L, True, "MER"),
-    ("YAR", "Yarvik", 318, 113, L, False, None),
-    ("SPT", "Southport", 253, 122, L, True, "MER"),
+    ("NPT", "Northport", 277, 47, L, True, "MER"),
+    ("BEL", "Belozem", 327, 93, L, False, None),
+    ("MER", "Meridia", 313, 95, L, True, "MER"),
+    ("EGT", "Eastgate", 270, 115, L, True, "MER"),
+    ("YAR", "Yarvik", 337, 133, L, False, None),
+    ("SPT", "Southport", 267, 135, L, True, "MER"),
     # The south
-    ("EMK", "Eastmark", 207, 109, L, False, None),
-    ("VRN", "Varnholt", 198, 121, L, True, None),
-    ("TAV", "Tavrin", 186, 170, L, False, None),
-    ("LWL", "Lowmere", 172, 181, L, False, None),
-    ("GLN", "Glenmouth", 193, 216, L, True, None),
-    ("ILV", "Ilvar", 227, 191, L, True, None),
+    ("EMK", "Eastmark", 229, 121, L, False, None),
+    ("VRN", "Varnholt", 224, 160, L, True, None),
+    ("TAV", "Tavrin", 208, 190, L, False, None),
+    ("LWL", "Lowmere", 191, 197, L, False, None),
+    ("GLN", "Glenmouth", 203, 235, L, True, None),
+    ("ILV", "Ilvar", 232, 183, L, True, None),
     # Zahrani: the safe corner
-    ("RIM", "Rimal", 278, 186, L, False, None),
-    ("TAM", "Tamar", 287, 146, L, False, None),
-    ("HAR", "Harim", 311, 175, L, True, None),
-    ("QAS", "Qasr", 244, 206, L, True, "ZAH"),
-    ("SAF", "Safir", 305, 186, L, True, "ZAH"),
-    ("ZAH", "Zahra", 279, 227, L, True, "ZAH"),
+    ("RIM", "Rimal", 306, 211, L, False, None),
+    ("TAM", "Tamar", 303, 160, L, False, None),
+    ("HAR", "Harim", 330, 189, L, True, None),
+    ("QAS", "Qasr", 280, 228, L, True, "ZAH"),
+    ("SAF", "Safir", 325, 202, L, True, "ZAH"),
+    ("ZAH", "Zahra", 302, 239, L, True, "ZAH"),
 ]
 
-MOUNTAINS = [(161, 123)]  # one massif where the west, Aurelia and Volskaya meet
+# Seas that may spread into the ocean ring around the continent (the rest are inland or enclosed)
+OUTER = {"WLD", "WON", "GRS", "NRW", "FRS", "EOC", "MDE", "MDW", "SUS", "WOC"}
+
+MOUNTAINS = [(168, 126)]  # one massif where the west, Aurelia and Volskaya meet
 
 # Starting units: province -> "army" | "fleet"
 START = {
     "NOR": {"NHV": "fleet", "SKA": "fleet", "HOL": "army"},
-    "AUR": {"CAS": "army", "VIN": "army", "AUR": "fleet"},
+    "AUR": {"CAS": "fleet", "VIN": "army", "AUR": "army"},
     "MER": {"NPT": "fleet", "SPT": "fleet", "MER": "army", "EGT": "army"},
     "ZAH": {"ZAH": "army", "QAS": "fleet", "SAF": "army"},
     "VOL": {"KRA": "army", "VOL": "army", "ZEM": "army"},
@@ -132,9 +140,30 @@ CLEAR_BORDER = 7.0  # every border should be at least this long, so no corner re
 # fixed, and rebuilt into faces, so neighbours always share exactly the same line.
 
 RES = 0.5          # raster step in studs
-WARP = [(70, 7.0), (34, 3.5), (16, 1.4)]  # (wavelength, amplitude) of the noise octaves
+WARP = [(70, 7.0), (34, 3.5), (16, 1.4), (7, 0.7)]  # (wavelength, amplitude) of the noise octaves
+# Coasts are rougher than inland borders: an extra fractal field shifts every land/sea boundary.
+COAST = [(40, 5.0), (20, 3.0), (10, 1.6), (5, 0.8), (2.5, 0.4)]
+# Open ocean rings the continent: within MARGIN studs of the board's edge (give or take the
+# OUTLINE noise) only the OUTER seas may claim the water, so they link up around the coast.
+MARGIN = 16.0
+OUTLINE = [(140, 10.0), (60, 5.0)]
+LOST = []          # seeds whose own spot was taken by a neighbour (a layout error)
+SEA_IDX = set()    # filled by build_graph: indices of sea seeds
+OUTER_IDX = set()  # ... and of seas allowed into the ocean ring
 WARP_SEED = 11
 SIZES = {}         # province id -> weight in studs (bigger = larger cell)
+
+
+def _fbm(xs, ys, octaves, seed):
+    import numpy as np
+    rng = random.Random(seed)
+    out = np.zeros_like(xs)
+    for wave, amp in octaves:
+        for _ in range(3):
+            ang = rng.random() * math.tau
+            k = math.tau / wave
+            out += amp / 2 * np.sin(math.cos(ang) * k * xs + math.sin(ang) * k * ys + rng.random() * math.tau)
+    return out
 
 
 def _warp_field(xs, ys):
@@ -176,13 +205,24 @@ def voronoi(seeds, weights=None):
     best = np.full(xs.shape, np.inf)
     label = np.zeros(xs.shape, dtype=np.int32)
     swx, swy = _warp_field(np.array([q[0] for q in seeds], float), np.array([q[1] for q in seeds], float))
+    coast = _fbm(xs, ys, COAST, WARP_SEED + 1)
+    edge = np.minimum(np.minimum(xs, W - xs), np.minimum(ys, H - ys)) + _fbm(xs, ys, OUTLINE, WARP_SEED + 2)
+    ring = edge < MARGIN
     for i, (sx, sy) in enumerate(seeds):
         w = (weights or {}).get(i, 0.0)
         tx, ty = sx + swx[i], sy + swy[i]  # compare in warped space, so a seed always lies in its own cell
         d = np.sqrt((px - tx) ** 2 + (py - ty) ** 2) - w
+        if i in SEA_IDX:
+            d = d + coast
+        if OUTER_IDX and i not in OUTER_IDX:
+            d = np.where(ring, np.inf, d)
         m = d < best
         best[m] = d[m]
         label[m] = i
+    LOST.clear()
+    for i, (sx, sy) in enumerate(seeds):
+        if label[min(ny - 1, int(sy / RES)), min(nx - 1, int(sx / RES))] != i:
+            LOST.append(i)  # the seed's own spot went to another province (usually the sea)
     # keep each label's component that holds its seed; give stray islands to a neighbour
     boxes = [[] for _ in seeds]
     for r in range(ny):
@@ -203,11 +243,31 @@ def voronoi(seeds, weights=None):
     # one shared line network: simplify and smooth each line between junctions
     net = shapely.line_merge(unary_union([c.boundary for c in raw] + [box(0, 0, W, H).boundary]))
     lines = []
+    sea_label = np.isin(label, list(SEA_IDX)) if SEA_IDX else np.zeros(label.shape, bool)
+
+    def is_coast(ln):
+        # look a little to each side of the line's middle: sea on one side, land on the other
+        n = len(ln.coords)
+        (x0, y0), (x1, y1) = ln.coords[n // 2 - 1 if n > 1 else 0], ln.coords[n // 2]
+        dx, dy = x1 - x0, y1 - y0
+        L = math.hypot(dx, dy) or 1
+        mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+        sides = []
+        for sgn in (1, -1):
+            qx, qy = mx - dy / L * RES * 1.5 * sgn, my + dx / L * RES * 1.5 * sgn
+            c, r = min(nx - 1, max(0, int(qx / RES))), min(ny - 1, max(0, int(qy / RES)))
+            sides.append(bool(sea_label[r, c]))
+        return sides[0] != sides[1]
+
     for ln in getattr(net, "geoms", [net]):
-        sm = ln.simplify(RES * 1.6)
-        coords = list(sm.coords)
+        coords = list(ln.coords)
         on_frame = all(min(abs(x), abs(x - W)) < 1e-6 or min(abs(y), abs(y - H)) < 1e-6 for x, y in coords)
-        lines.append(LineString(coords if on_frame else _chaikin(coords, 3)))
+        if on_frame:
+            lines.append(LineString(list(ln.simplify(RES).coords)))
+        elif is_coast(ln):
+            lines.append(LineString(_chaikin(list(ln.simplify(RES * 0.7).coords), 1)))
+        else:
+            lines.append(LineString(_chaikin(list(ln.simplify(RES * 1.4).coords), 2)))
     faces = list(polygonize(unary_union(lines)))
     out = []
     used = set()
@@ -221,7 +281,12 @@ def voronoi(seeds, weights=None):
     for k, q in enumerate(faces):
         if k in used:
             continue
-        j = max(range(len(out)), key=lambda j: out[j].boundary.intersection(q.boundary).length)
+        rp = q.representative_point()
+        own = int(label[min(ny - 1, int(rp.y / RES)), min(nx - 1, int(rp.x / RES))])
+        sea = own in SEA_IDX
+        cands = [j for j in range(len(out)) if out[j].distance(q) < 1e-6]
+        same = [j for j in cands if (j in SEA_IDX) == sea] or cands or list(range(len(out)))
+        j = own if own in cands else max(same, key=lambda j: out[j].boundary.intersection(q.boundary).length)
         g = unary_union([out[j], q])
         out[j] = g if g.geom_type == "Polygon" else max(g.geoms, key=lambda x: x.area)
     return out
@@ -239,6 +304,13 @@ def build_graph():
     ids = [s[0] for s in SEEDS]
     assert len(set(ids)) == len(ids), "duplicate ids"
     pts = [(s[2], s[3]) for s in SEEDS] + list(MOUNTAINS)
+    SEA_IDX.clear()
+    OUTER_IDX.clear()
+    for i, s in enumerate(SEEDS):
+        if s[4] == "sea":
+            SEA_IDX.add(i)
+            if s[0] in OUTER:
+                OUTER_IDX.add(i)
     cells = voronoi(pts, {i: SIZES[s[0]] for i, s in enumerate(SEEDS) if s[0] in SIZES})
     prov = {s[0]: {"id": s[0], "name": s[1], "x": s[2], "y": s[3], "base": s[4], "sc": s[5], "home": s[6], "cell": cells[i]}
             for i, s in enumerate(SEEDS)}
