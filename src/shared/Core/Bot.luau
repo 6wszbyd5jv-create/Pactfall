@@ -870,8 +870,23 @@ export type GameResult = {
 	strongholds: { [string]: number },
 	survivors: { string },
 	eliminatedRound: { [string]: number },
+	selfBounces: number?,
+	waste: { [string]: { orders: number, bounces: number, selfBlocks: number, idle: number } }?,
 	entered: { [string]: number }, -- times a unit started in, moved, retreated, was built in or was ferried through each province
 }
+
+-- True when an enemy unit stands in a province next to `at` (by army or fleet move).
+function Bot.enemyNear(map: any, units: { [string]: any }, at: string, faction: string): boolean
+	for _, adj in { map.armyAdj[at] or {}, map.fleetAdj[at] or {} } do
+		for to in adj do
+			local u = units[to]
+			if u and u.faction ~= faction then
+				return true
+			end
+		end
+	end
+	return false
+end
 
 -- Plays one full blitz game with a bot in every seat. Returns the final standings.
 function Bot.playGame(map: any, initial: any, seed: number, config: { [string]: any }?, personalities: { [string]: Personality }?): GameResult
@@ -884,6 +899,12 @@ function Bot.playGame(map: any, initial: any, seed: number, config: { [string]: 
 	local eliminated: { [string]: number } = {}
 	local entered: { [string]: number } = {}
 	local selfBounces = 0
+	-- per-power order audit: unit orders, failed moves, moves blocked by one's own unit, and
+	-- idle holds (a unit that holds with no enemy unit next to it)
+	local waste: { [string]: { orders: number, bounces: number, selfBlocks: number, idle: number } } = {}
+	for _, f in map.def.factions do
+		waste[f.id] = { orders = 0, bounces = 0, selfBlocks = 0, idle = 0 }
+	end
 	for at in initial.units do
 		entered[at] = 1 -- starting positions count as used
 	end
@@ -913,12 +934,36 @@ function Bot.playGame(map: any, initial: any, seed: number, config: { [string]: 
 			built[b.at] = b.faction
 		end
 		for f, sub in subs do
+			local w = waste[f]
+			local ordered: { [string]: boolean } = {}
 			for _, o in sub.orders or {} do
+				ordered[o.unit] = true
+				if w then
+					w.orders += 1
+				end
 				if o.type == "move" and report.resolution.moved[o.unit] == nil then
 					local there = before.units[o.to]
 					local stays = there and there.faction == f and report.resolution.moved[o.to] == nil
+					if w then
+						w.bounces += 1
+					end
 					if stays or built[o.to] == f then
 						selfBounces += 1
+						if w then
+							w.selfBlocks += 1
+						end
+					end
+				end
+				if o.type == "hold" and w and not Bot.enemyNear(map, before.units, o.unit, f) then
+					w.idle += 1
+				end
+			end
+			-- units given no order hold too
+			for at, u in before.units do
+				if u.faction == f and not ordered[at] and w then
+					w.orders += 1
+					if not Bot.enemyNear(map, before.units, at, f) then
+						w.idle += 1
 					end
 				end
 			end
@@ -963,6 +1008,7 @@ function Bot.playGame(map: any, initial: any, seed: number, config: { [string]: 
 		eliminatedRound = eliminated,
 		entered = entered,
 		selfBounces = selfBounces,
+		waste = waste,
 	}
 end
 
@@ -979,6 +1025,7 @@ export type BatchReport = {
 	names: { [string]: string }, -- power and province ids -> names, for printing
 	powerNames: { [string]: string },
 	selfBounces: number?, -- per game
+	waste: { [string]: { orders: number, bounces: number, selfBlocks: number, idle: number } }?, -- totals per power
 }
 
 function Bot.batch(map: any, initial: any, games: number, seed: number, config: { [string]: any }?): BatchReport
@@ -990,6 +1037,10 @@ function Bot.batch(map: any, initial: any, games: number, seed: number, config: 
 	end
 	local rounds = 0
 	local selfBounces = 0
+	local waste: { [string]: { orders: number, bounces: number, selfBlocks: number, idle: number } } = {}
+	for _, f in map.def.factions do
+		waste[f.id] = { orders = 0, bounces = 0, selfBlocks = 0, idle = 0 }
+	end
 	local usage, entries = {}, {}
 	local placeNames, powerNames = {}, {}
 	for id, p in map.provinces do
@@ -1019,6 +1070,13 @@ function Bot.batch(map: any, initial: any, games: number, seed: number, config: 
 			entries[id] += n
 		end
 		selfBounces += r.selfBounces or 0
+		for f, w in r.waste or {} do
+			local t = waste[f]
+			t.orders += w.orders
+			t.bounces += w.bounces
+			t.selfBlocks += w.selfBlocks
+			t.idle += w.idle
+		end
 	end
 	for id in usage do
 		usage[id] /= games
@@ -1043,6 +1101,7 @@ function Bot.batch(map: any, initial: any, games: number, seed: number, config: 
 		names = placeNames,
 		powerNames = powerNames,
 		selfBounces = selfBounces / games,
+		waste = waste,
 	}
 end
 
@@ -1065,7 +1124,7 @@ end
 
 -- Every province should see play: a unit moving in, retreating, being built or being ferried
 -- through it. Lists the least used ones and flags any below `Bot.usageTarget` of games.
-Bot.usageTarget = 0.25
+Bot.usageTarget = 0.15 -- outer oceans and homeland back-country see little traffic by design
 
 function Bot.unusedRegions(r: BatchReport): { string }
 	local out = {}

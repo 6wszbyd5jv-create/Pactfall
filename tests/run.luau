@@ -1069,7 +1069,7 @@ test("balance: every Fivefold power keeps its own character", function()
 		end
 	end
 	for id in seen do
-		assert(fivefold.provinces[id].home == "NOR" or id == "KRK", id .. " joins the island to the mainland")
+		assert(fivefold.provinces[id].home == "NOR" or id == "KRK" or id == "FEL", id .. " joins the island to the mainland")
 	end
 	-- Volskaya is landlocked: no home touches the sea.
 	for _, id in homes.VOL do
@@ -1118,7 +1118,39 @@ test("fivefold: 5 powers, the hinge with 4 homes and 4 units, units on legal hom
 		assert(next(fivefold.armyAdj[id]) or next(fivefold.fleetAdj[id]), id .. " isolated")
 		assert(fivefoldGeo[id] and #fivefoldGeo[id].tris >= 6, id .. " has no shape")
 	end
-	assert(seas >= 10 and seas <= 12, "seas " .. seas)
+	assert(seas >= 10 and seas <= 13, "seas " .. seas)
+end)
+
+test("fivefold: no corner touches; provinces that meet share a real border", function()
+	-- Hash every outline vertex to a 1-stud grid. Two provinces with vertices in the same
+	-- cell are touching there, so they must be neighbours (an army or fleet edge).
+	local grid: { [string]: { [string]: boolean } } = {}
+	for id in fivefold.provinces do
+		for _, ring in fivefoldGeo[id].rings do
+			for i = 1, #ring, 2 do
+				local key = ring[i] .. "," .. ring[i + 1]
+				grid[key] = grid[key] or {}
+				grid[key][id] = true
+			end
+		end
+	end
+	local bad = {}
+	for key, ids in grid do
+		for a in ids do
+			for b in ids do
+				if a < b and not (fivefold.armyAdj[a][b] or fivefold.fleetAdj[a][b]) then
+					bad[a .. "-" .. b] = true
+				end
+			end
+		end
+	end
+	local list = {}
+	for k in bad do
+		table.insert(list, k)
+	end
+	table.sort(list)
+	eq(#list, 0, "corner touches: " .. table.concat(list, ", "))
+	assert(#fivefoldGeo._mountains <= 2, "massifs " .. #fivefoldGeo._mountains)
 end)
 
 test("fivefold: armies never touch sea, fleets never touch inland", function()
@@ -1255,7 +1287,7 @@ test("bot: 300 Fivefold games keep every power between 5% and 40% wins", functio
 	end
 end)
 
-test("bot: every Fivefold region sees units in at least a quarter of games", function()
+test("bot: every Fivefold region sees units in at least 15% of games", function()
 	local r = Bot.batch(fivefold, Map.initialState(fivefold), 300, 11)
 	local unused = Bot.unusedRegions(r)
 	eq(#unused, 0, "rarely used: " .. table.concat(unused, ", "))

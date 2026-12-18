@@ -175,15 +175,17 @@ set the place's **max players** to the map's seat count (5 for the Fivefold).
 
 ## Maps
 
-- `Fivefold` (default in blitz): an original 5-power map of 52 provinces (40 land, 12 sea),
-  26 strongholds. Every power has its own shape:
+- `Fivefold` (default in blitz): an original 5-power map of 57 provinces (44 land, 13 sea),
+  26 strongholds. Borders come from a warped Voronoi diagram, so they curve like real ones,
+  and every pair of provinces that touch shares a real border: no corner points. One massif
+  (impassable) sits where the west, Aurelia and Volskaya meet. Homelands have room: Fellmoor,
+  Serra, Lesk and Rimal hold no stronghold. Every power has its own shape:
   - Norhaven, an island in the north-west: safe, but its armies need fleets to reach the
-    continent. Two strongholds within its reach (Kirkby, and Eskdale across the Mist
-    Strait); contests Ostra with Volskaya.
+    continent. One private stronghold (Kirkby); contests Ostra and Eskdale across The Sound.
   - Aurelia, a peninsula in the south-west joined to the continent by one neck (Brenmoor).
     One backyard (Solenne); contests Thornwick and Glenmouth.
   - Volskaya, landlocked in the heart of the continent: armies only, borders everyone's
-    sphere and reaches more neutrals than anyone, but has no backyard of its own.
+    sphere and reaches more neutrals than anyone; Varnholt is the one it reaches first.
   - Meridia, the hinge: a long empire down the east with 4 homes and 4 units, ports on the
     Frost Sea and the Ember Sea, fighting Volskaya for the north cape (Tarnholm) and Zahrani
     in the south.
@@ -209,15 +211,19 @@ luau tools/simulate.luau -a Fivefold 5000   # bot games: win, survival, strongho
 ```
 
 Both take a map name from `src/shared/Maps`, `Emberreach`, or a path from the repo root.
-On the Fivefold, 5,000 bot games over 10 rounds give Norhaven 18%, Aurelia 25%, Meridia 23%,
-Zahrani 17% and Volskaya 17% (largest gap from the 20% average: 23%; target 50% or less).
+On the Fivefold, 5,000 bot games over 10 rounds (builds on any owned fort) give Norhaven 13 to 14%,
+Aurelia 17 to 18%, Meridia 16 to 17%, Zahrani 26% and Volskaya 26 to 27% (largest gap from the
+20% average: 34 to 35%; target 50% or less). It also prints wasted orders per power: failed
+moves, moves blocked by the mover's own unit (0 since the build fix) and idle holds (a unit
+holding with no enemy next to it). The island idles most (about 18%), so the bots likely
+undersell Norhaven.
 The card misses some design targets on purpose: an island and a peninsula have no strong
 neighbours, and the safe corner sees one enemy unit.
 
 `simulate.luau` also lists the least used regions: the share of games in which a unit starts
 in, moves into, retreats to, is built in or is ferried through each one. Every region should
-see play in at least 25% of games (a test checks the Fivefold). The Cold Sea used to be a
-dead-end bay that saw a unit in 12% of games; it now opens onto the Grey Sea (31%).
+see play in at least 15% of games (a test checks the Fivefold). Outer oceans and homeland
+back-country see the least: The Deep and the Cold Sea about 20%.
 
 ### How far to trust the bots
 

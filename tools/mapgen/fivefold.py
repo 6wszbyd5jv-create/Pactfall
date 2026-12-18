@@ -22,7 +22,7 @@ import shapely
 from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
 from shapely.ops import polygonize, polylabel, unary_union
 
-W, H = 280.0, 210.0  # board size in studs before centring
+W, H = 320.0, 240.0  # board size in studs before centring
 
 # Powers ------------------------------------------------------------------------------
 # id, name, colour. Each power has its own shape on the board:
@@ -40,69 +40,74 @@ POWERS = [
 L, S = "land", "sea"
 SEEDS = [
     # Seas
-    ("WON", "The Deep", 7, 99, S, False, None),
-    ("GRS", "Grey Sea", 85, 6, S, False, None),
-    ("CHN", "The Sound", 82, 62, S, False, None),
-    ("MST", "Mist Strait", 59, 123, S, False, None),
-    ("WOC", "Far Ocean", 2, 176, S, False, None),
-    ("OSG", "Ostra Bay", 106, 126, S, False, None),
-    ("SUS", "Sunset Sea", 63, 200, S, False, None),
-    ("NRW", "Cold Sea", 150, 2, S, False, None),
-    ("FRS", "Frost Sea", 256, 12, S, False, None),
-    ("MDW", "Middle Sea", 145, 190, S, False, None),
-    ("MDE", "Ilvar Bay", 210, 203, S, False, None),
-    ("EMB", "Ember Sea", 236, 140, S, False, None),
+    ("WLD", "Wild Sea", 19, 42, S, False, None),
+    ("WON", "The Deep", 2, 124, S, False, None),
+    ("GRS", "Grey Sea", 90, 24, S, False, None),
+    ("CHN", "The Sound", 94, 72, S, False, None),
+    ("MST", "Mist Strait", 68, 134, S, False, None),
+    ("WOC", "Far Ocean", 8, 186, S, False, None),
+    ("OSG", "Ostra Bay", 127, 140, S, False, None),
+    ("SUS", "Sunset Sea", 64, 222, S, False, None),
+    ("NRW", "Cold Sea", 164, 7, S, False, None),
+    ("FRS", "Frost Sea", 298, 2, S, False, None),
+    ("MDW", "Middle Sea", 176, 218, S, False, None),
+    ("MDE", "Ilvar Bay", 256, 230, S, False, None),
+    ("EMB", "Ember Sea", 265, 162, S, False, None),
     # Norhaven: the island
-    ("NHV", "Norhaven", 24, 24, L, True, "NOR"),
-    ("SKA", "Skarnes", 40, 55, L, True, "NOR"),
-    ("HOL", "Holmvik", 25, 75, L, True, "NOR"),
-    ("KRK", "Kirkby", 41, 98, L, True, None),
+    ("FEL", "Fellmoor", 64, 40, L, False, None),
+    ("NHV", "Norhaven", 28, 36, L, True, "NOR"),
+    ("SKA", "Skarnes", 48, 61, L, True, "NOR"),
+    ("HOL", "Holmvik", 29, 78, L, True, "NOR"),
+    ("KRK", "Kirkby", 54, 129, L, True, None),
     # The west
-    ("WMR", "Westmarch", 111, 42, L, False, None),
-    ("OST", "Ostra", 111, 82, L, True, None),
-    ("MOR", "Moorland", 137, 58, L, False, None),
-    ("MRW", "Marrowdale", 132, 91, L, False, None),
-    ("ESK", "Eskdale", 104, 110, L, True, None),
-    ("THW", "Thornwick", 119, 115, L, True, None),
+    ("WMR", "Westmarch", 130, 66, L, False, None),
+    ("OST", "Ostra", 127, 86, L, True, None),
+    ("MOR", "Moorland", 162, 60, L, False, None),
+    ("MRW", "Marrowdale", 155, 109, L, False, None),
+    ("ESK", "Eskdale", 130, 114, L, True, None),
+    ("THW", "Thornwick", 142, 131, L, True, None),
     # Aurelia: the peninsula
-    ("BRE", "Brenmoor", 132, 140, L, False, None),
-    ("CAS", "Castelle", 95, 158, L, True, "AUR"),
-    ("VIN", "Vinara", 129, 157, L, True, "AUR"),
-    ("AUR", "Aurel", 108, 182, L, True, "AUR"),
-    ("SOL", "Solenne", 119, 198, L, True, None),
+    ("SER", "Serra", 82, 237, L, False, None),
+    ("BRE", "Brenmoor", 149, 157, L, False, None),
+    ("CAS", "Castelle", 123, 188, L, True, "AUR"),
+    ("VIN", "Vinara", 138, 178, L, True, "AUR"),
+    ("AUR", "Aurel", 119, 210, L, True, "AUR"),
+    ("SOL", "Solenne", 121, 235, L, True, None),
     # Volskaya: landlocked
-    ("SKR", "Skerra", 143, 36, L, False, None),
-    ("KOR", "Korvet", 174, 25, L, False, None),
-    ("KRA", "Kravets", 155, 55, L, True, "VOL"),
-    ("VOL", "Volsk", 180, 79, L, True, "VOL"),
-    ("ZEM", "Zemlya", 154, 98, L, True, "VOL"),
-    ("DUN", "Dunholm", 151, 121, L, False, None),
+    ("LSK", "Lesk", 224, 133, L, False, None),
+    ("SKR", "Skerra", 173, 55, L, False, None),
+    ("KOR", "Korvet", 205, 28, L, False, None),
+    ("KRA", "Kravets", 170, 63, L, True, "VOL"),
+    ("VOL", "Volsk", 192, 97, L, True, "VOL"),
+    ("ZEM", "Zemlya", 179, 116, L, True, "VOL"),
+    ("DUN", "Dunholm", 179, 139, L, False, None),
     # The north cape
-    ("TRN", "Tarnholm", 201, 23, L, True, None),
-    ("KSR", "Kesra", 198, 53, L, False, None),
+    ("TRN", "Tarnholm", 226, 28, L, True, None),
+    ("KSR", "Kesra", 237, 62, L, False, None),
     # Meridia: the long eastern empire, the hinge
-    ("NPT", "Northport", 240, 30, L, True, "MER"),
-    ("BEL", "Belozem", 269, 64, L, False, None),
-    ("MER", "Meridia", 251, 72, L, True, "MER"),
-    ("EGT", "Eastgate", 216, 97, L, True, "MER"),
-    ("YAR", "Yarvik", 273, 93, L, False, None),
-    ("SPT", "Southport", 231, 107, L, True, "MER"),
+    ("NPT", "Northport", 257, 32, L, True, "MER"),
+    ("BEL", "Belozem", 303, 87, L, False, None),
+    ("MER", "Meridia", 288, 82, L, True, "MER"),
+    ("EGT", "Eastgate", 242, 108, L, True, "MER"),
+    ("YAR", "Yarvik", 318, 113, L, False, None),
+    ("SPT", "Southport", 253, 122, L, True, "MER"),
     # The south
-    ("EMK", "Eastmark", 202, 99, L, False, None),
-    ("VRN", "Varnholt", 181, 118, L, True, None),
-    ("TAV", "Tavrin", 168, 149, L, False, None),
-    ("LWL", "Lowmere", 157, 165, L, False, None),
-    ("GLN", "Glenmouth", 177, 189, L, True, None),
-    ("ILV", "Ilvar", 198, 163, L, True, None),
+    ("EMK", "Eastmark", 207, 109, L, False, None),
+    ("VRN", "Varnholt", 198, 121, L, True, None),
+    ("TAV", "Tavrin", 186, 170, L, False, None),
+    ("LWL", "Lowmere", 172, 181, L, False, None),
+    ("GLN", "Glenmouth", 193, 216, L, True, None),
+    ("ILV", "Ilvar", 227, 191, L, True, None),
     # Zahrani: the safe corner
-    ("TAM", "Tamar", 262, 130, L, False, None),
-    ("HAR", "Harim", 270, 157, L, True, None),
-    ("QAS", "Qasr", 220, 185, L, True, "ZAH"),
-    ("SAF", "Safir", 267, 163, L, True, "ZAH"),
-    ("ZAH", "Zahra", 248, 196, L, True, "ZAH"),
+    ("RIM", "Rimal", 278, 186, L, False, None),
+    ("TAM", "Tamar", 287, 146, L, False, None),
+    ("HAR", "Harim", 311, 175, L, True, None),
+    ("QAS", "Qasr", 244, 206, L, True, "ZAH"),
+    ("SAF", "Safir", 305, 186, L, True, "ZAH"),
+    ("ZAH", "Zahra", 279, 227, L, True, "ZAH"),
 ]
 
-MOUNTAINS = []
+MOUNTAINS = [(161, 123)]  # one massif where the west, Aurelia and Volskaya meet
 
 # Starting units: province -> "army" | "fleet"
 START = {
@@ -116,20 +121,109 @@ START = {
 CUTS = []
 
 MIN_BORDER = 3.0  # shared borders shorter than this don't make provinces adjacent
+CLEAR_BORDER = 7.0  # every border should be at least this long, so no corner reads as a touch
 
 
-def voronoi(seeds):
-    pts = MultiPoint([Point(x, y) for x, y in seeds])
-    frame = box(0, 0, W, H)
-    cells = shapely.voronoi_polygons(pts, extend_to=frame)
-    out = [None] * len(seeds)
-    for cell in cells.geoms:
-        cell = cell.intersection(frame)
-        for i, (x, y) in enumerate(seeds):
-            if out[i] is None and cell.contains(Point(x, y)):
-                out[i] = cell
-                break
-    assert all(c is not None for c in out), "voronoi cell missing"
+# Organic cells ----------------------------------------------------------------------
+# Plain Voronoi cells look like crystals. Instead every point of the board is given to the
+# nearest seed after the point is pushed around by a smooth noise field (a warped Voronoi),
+# with an optional size weight per seed, on a fine raster. The raster's staircase borders
+# are then merged into one line network, simplified and smoothed with the junctions held
+# fixed, and rebuilt into faces, so neighbours always share exactly the same line.
+
+RES = 0.5          # raster step in studs
+WARP = [(70, 7.0), (34, 3.5), (16, 1.4)]  # (wavelength, amplitude) of the noise octaves
+WARP_SEED = 11
+SIZES = {}         # province id -> weight in studs (bigger = larger cell)
+
+
+def _warp_field(xs, ys):
+    import numpy as np
+    rng = random.Random(WARP_SEED)
+    wx = np.zeros_like(xs)
+    wy = np.zeros_like(xs)
+    for wave, amp in WARP:
+        for _ in range(3):
+            ang = rng.random() * math.tau
+            k = math.tau / wave
+            kx, ky = math.cos(ang) * k, math.sin(ang) * k
+            wx += amp / 2 * np.sin(kx * xs + ky * ys + rng.random() * math.tau)
+            ang = rng.random() * math.tau
+            kx, ky = math.cos(ang) * k, math.sin(ang) * k
+            wy += amp / 2 * np.sin(kx * xs + ky * ys + rng.random() * math.tau)
+    return wx, wy
+
+
+def _chaikin(coords, n=2):
+    for _ in range(n):
+        if len(coords) < 3:
+            return coords
+        out = [coords[0]]
+        for p, q in zip(coords[:-1], coords[1:]):
+            out.append((0.75 * p[0] + 0.25 * q[0], 0.75 * p[1] + 0.25 * q[1]))
+            out.append((0.25 * p[0] + 0.75 * q[0], 0.25 * p[1] + 0.75 * q[1]))
+        out.append(coords[-1])
+        coords = out
+    return coords
+
+
+def voronoi(seeds, weights=None):
+    import numpy as np
+    nx, ny = int(W / RES), int(H / RES)
+    xs, ys = np.meshgrid((np.arange(nx) + 0.5) * RES, (np.arange(ny) + 0.5) * RES)
+    wx, wy = _warp_field(xs, ys)
+    px, py = xs + wx, ys + wy
+    best = np.full(xs.shape, np.inf)
+    label = np.zeros(xs.shape, dtype=np.int32)
+    swx, swy = _warp_field(np.array([q[0] for q in seeds], float), np.array([q[1] for q in seeds], float))
+    for i, (sx, sy) in enumerate(seeds):
+        w = (weights or {}).get(i, 0.0)
+        tx, ty = sx + swx[i], sy + swy[i]  # compare in warped space, so a seed always lies in its own cell
+        d = np.sqrt((px - tx) ** 2 + (py - ty) ** 2) - w
+        m = d < best
+        best[m] = d[m]
+        label[m] = i
+    # keep each label's component that holds its seed; give stray islands to a neighbour
+    boxes = [[] for _ in seeds]
+    for r in range(ny):
+        row = label[r]
+        c0 = 0
+        for c in range(1, nx + 1):
+            if c == nx or row[c] != row[c0]:
+                boxes[row[c0]].append(box(c0 * RES, r * RES, c * RES, (r + 1) * RES))
+                c0 = c
+    raw = []
+    for i, bs in enumerate(boxes):
+        assert bs, "seed %d has no cell" % i
+        g = unary_union(bs)
+        if g.geom_type == "MultiPolygon":
+            sx, sy = seeds[i]
+            g = max(g.geoms, key=lambda q: (q.distance(Point(sx, sy)) == 0, q.area))
+        raw.append(Polygon(g.exterior))
+    # one shared line network: simplify and smooth each line between junctions
+    net = shapely.line_merge(unary_union([c.boundary for c in raw] + [box(0, 0, W, H).boundary]))
+    lines = []
+    for ln in getattr(net, "geoms", [net]):
+        sm = ln.simplify(RES * 1.6)
+        coords = list(sm.coords)
+        on_frame = all(min(abs(x), abs(x - W)) < 1e-6 or min(abs(y), abs(y - H)) < 1e-6 for x, y in coords)
+        lines.append(LineString(coords if on_frame else _chaikin(coords, 3)))
+    faces = list(polygonize(unary_union(lines)))
+    out = []
+    used = set()
+    for i, c in enumerate(raw):
+        sx, sy = seeds[i]
+        f = [k for k, q in enumerate(faces) if q.contains(Point(sx, sy))]
+        k = f[0] if f else max(range(len(faces)), key=lambda k: faces[k].intersection(c).area)
+        used.add(k)
+        out.append(faces[k])
+    # stray slivers left by the smoothing join the neighbour they share the most border with
+    for k, q in enumerate(faces):
+        if k in used:
+            continue
+        j = max(range(len(out)), key=lambda j: out[j].boundary.intersection(q.boundary).length)
+        g = unary_union([out[j], q])
+        out[j] = g if g.geom_type == "Polygon" else max(g.geoms, key=lambda x: x.area)
     return out
 
 
@@ -145,7 +239,7 @@ def build_graph():
     ids = [s[0] for s in SEEDS]
     assert len(set(ids)) == len(ids), "duplicate ids"
     pts = [(s[2], s[3]) for s in SEEDS] + list(MOUNTAINS)
-    cells = voronoi(pts)
+    cells = voronoi(pts, {i: SIZES[s[0]] for i, s in enumerate(SEEDS) if s[0] in SIZES})
     prov = {s[0]: {"id": s[0], "name": s[1], "x": s[2], "y": s[3], "base": s[4], "sc": s[5], "home": s[6], "cell": cells[i]}
             for i, s in enumerate(SEEDS)}
     touch = {}
@@ -298,6 +392,31 @@ def junction_features(prov, edges):
     return feats
 
 
+def mountain_features(holes, r=3.4, step=6.5):
+    """Peaks scattered over each massif (a MOUNTAINS cell), kept inside its outline."""
+    feats = []
+    for h in holes:
+        inner = h.buffer(-r * 0.8)
+        if inner.is_empty:
+            c = h.representative_point()
+            feats.append(["peak", c.x, c.y, r])
+            continue
+        x0, y0, x1, y1 = inner.bounds
+        rng = random.Random(int(x0 * 7 + y0))
+        y = y0
+        row = 0
+        while y <= y1:
+            x = x0 + (step / 2 if row % 2 else 0)
+            while x <= x1:
+                px, py = x + rng.uniform(-1.2, 1.2), y + rng.uniform(-1.2, 1.2)
+                if inner.contains(Point(px, py)):
+                    feats.append(["peak", px, py, r * rng.uniform(0.85, 1.2)])
+                x += step
+            y += step * 0.87
+            row += 1
+    return feats
+
+
 def carve(shapes, feats):
     for _, x, y, r in feats:
         hole = Point(x, y).buffer(r, quad_segs=6)
@@ -412,6 +531,19 @@ def lua_geometry(shapes, feats):
         lines.append("\t\t{%s}," % ",".join(flat))
     lines.append("\t},")
     # corner peaks and islets: { kind, x, z, radius } (see junction_features)
+    # massifs: impassable ground between provinces, drawn as rock under the peaks
+    lines.append("\t_mountains = {")
+    for hid in sorted(k for k in shapes if k.startswith("#")):
+        poly = shapes[hid]
+        tri, ring = [], []
+        for x, y in triangles(poly):
+            sx, sy = to_studs(x, y)
+            tri += [fmt(sx), fmt(sy)]
+        for x, y in ring_coords(poly):
+            sx, sy = to_studs(x, y)
+            ring += [fmt(sx), fmt(sy)]
+        lines.append("\t\t{ tris = {%s}, rings = {{%s}} }," % (",".join(tri), ",".join(ring)))
+    lines.append("\t},")
     lines.append("\t_features = {")
     for kind, x, y, r in feats:
         sx, sy = to_studs(x, y)
@@ -483,11 +615,15 @@ def main():
     ap.add_argument("--no-write", action="store_true")
     args = ap.parse_args()
     prov, edges, holes = build_graph()
-    shapes = rough_cells(prov, holes)
+    # the warped cells are already organic; only coasts get a little extra surf-line detail
+    shapes = {pid: p["cell"] for pid, p in prov.items()}
+    for i, h in enumerate(holes):
+        shapes["#%d" % i] = h
     for pid, p in prov.items():
         KINDS[pid] = p["kind"]
     feats = junction_features(prov, edges)
     carve(shapes, feats)
+    feats = feats + mountain_features(holes)
     for pid, p in prov.items():
         lab = shapes[pid].buffer(-1.5) if shapes[pid].area > 40 else shapes[pid]
         if lab.is_empty:
@@ -502,7 +638,7 @@ def main():
     if args.preview:
         os.makedirs(os.path.dirname(os.path.abspath(args.preview)), exist_ok=True)
         preview(prov, shapes, edges, args.preview, holes, feats)
-    print("%d provinces, %d edges, %d corner peaks" % (len(prov), len(edges), len(feats)))
+    print("%d provinces, %d edges, %d mountain peaks" % (len(prov), len(edges), len(feats)))
 
 
 if __name__ == "__main__":
