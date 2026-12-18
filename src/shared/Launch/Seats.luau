@@ -17,6 +17,9 @@ export type Seat = {
 	missed: number, -- rounds in a row the owner gave no orders
 	autopilot: boolean, -- the bot is playing for an owner who stopped giving orders
 	joinedRound: number?, -- round the owner took the seat (a mid-round takeover)
+	-- the power's player left during this game: it has "withdrawn from negotiations" and a
+	-- caretaker bot plays it, even after the seat opens to newcomers, until someone sits down
+	withdrawn: boolean,
 }
 
 export type Table = {
@@ -39,6 +42,10 @@ local function defaultRng(n: number): number
 	return math.random(n)
 end
 
+local function emptySeat(f: string): Seat
+	return { faction = f, userId = nil, away = false, awayUntil = nil, missed = 0, autopilot = false, joinedRound = nil, withdrawn = false }
+end
+
 function Seats.new(factions: { string }, rng: ((number) -> number)?, config: { [string]: any }?): Table
 	local cfg = table.clone(Seats.defaults) :: any
 	for k, v in config or {} do
@@ -46,7 +53,7 @@ function Seats.new(factions: { string }, rng: ((number) -> number)?, config: { [
 	end
 	local t: Table = { order = table.clone(factions), seats = {}, rng = rng or defaultRng, config = cfg }
 	for _, f in factions do
-		t.seats[f] = { faction = f, userId = nil, away = false, awayUntil = nil, missed = 0, autopilot = false, joinedRound = nil }
+		t.seats[f] = emptySeat(f)
 	end
 	return t
 end
@@ -67,6 +74,7 @@ local function take(seat: Seat, userId: number, round: number?)
 	seat.missed = 0
 	seat.autopilot = false
 	seat.joinedRound = round
+	seat.withdrawn = false
 end
 
 export type SeatResult = "rejoin" | "open" | "takeover" | "spectate"
@@ -90,6 +98,7 @@ function Seats.join(
 		seat.awayUntil = nil
 		seat.missed = 0
 		seat.autopilot = false
+		seat.withdrawn = false
 		return mine, "rejoin"
 	end
 	local free = {}
@@ -130,8 +139,9 @@ function Seats.leave(t: Table, userId: number, inGame: boolean, now: number): st
 	if inGame then
 		seat.away = true
 		seat.awayUntil = now + t.config.grace
+		seat.withdrawn = true
 	else
-		t.seats[f] = { faction = f, userId = nil, away = false, awayUntil = nil, missed = 0, autopilot = false, joinedRound = nil }
+		t.seats[f] = emptySeat(f)
 	end
 	return f
 end
@@ -175,6 +185,14 @@ end
 -- Owned by a person (present or away); bots don't form pacts with these.
 function Seats.isHuman(t: Table, faction: string): boolean
 	return t.seats[faction] ~= nil and t.seats[faction].userId ~= nil
+end
+
+-- Whether a bot playing this seat should be a caretaker (keeps the position, starts no
+-- wars) rather than a full bot: a person owns the seat (away, idle or just arrived), or
+-- its player withdrew earlier this game. Only seats nobody played get full bots.
+function Seats.caretaker(t: Table, faction: string): boolean
+	local s = t.seats[faction]
+	return s ~= nil and (s.userId ~= nil or s.withdrawn)
 end
 
 -- Whether the bot plays this seat this round. A present owner who gave no orders gets the
@@ -235,14 +253,17 @@ function Seats.reshuffle(t: Table)
 		if s.userId and not s.away then
 			table.insert(people, s.userId)
 		end
-		t.seats[f] = { faction = f, userId = nil, away = false, awayUntil = nil, missed = 0, autopilot = false, joinedRound = nil }
+		t.seats[f] = emptySeat(f)
 	end
 	for _, uid in people do
 		Seats.join(t, uid, false)
 	end
 end
 
--- For the client: faction -> { userId?, bot, away, autopilot }.
+-- For the client: faction -> { userId?, bot, away, autopilot, withdrawn }. `withdrawn`:
+-- the player left and a caretaker plays (no envoy in the war room); `bot` without
+-- `withdrawn`: nobody played this power this game. Clients show autopilot only on the
+-- owner's own screen, so nobody else learns that a player has gone idle.
 function Seats.public(t: Table): { [string]: any }
 	local out = {}
 	for _, f in t.order do
@@ -252,6 +273,7 @@ function Seats.public(t: Table): { [string]: any }
 			bot = s.userId == nil,
 			away = s.away,
 			autopilot = s.autopilot,
+			withdrawn = s.away or s.withdrawn,
 		}
 	end
 	return out

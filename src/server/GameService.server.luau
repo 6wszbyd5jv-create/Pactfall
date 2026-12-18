@@ -297,8 +297,18 @@ local function publicState()
 		units = match.units,
 		owners = match.owners,
 		seats = match.seats,
-		-- faction -> { userId?, bot, away, autopilot }: who is a bot, who left, who is on autopilot
-		seatInfo = Seats.public(table_),
+		-- faction -> { userId?, bot, away, autopilot, withdrawn, fighting? }: who is a bot, who
+		-- left ("withdrawn from negotiations"), who is on autopilot, and which powers each
+		-- withdrawn power's caretaker is fighting back against
+		seatInfo = (function()
+			local info = Seats.public(table_)
+			for f, s in info do
+				if s.withdrawn and match.bots and g then
+					s.fighting = BotSeats.grudges(match.bots, g, f)
+				end
+			end
+			return info
+		end)(),
 		ready = match.ready,
 		lastResolution = match.lastResolution,
 		retreatOptions = match.retreatOptions,
@@ -309,7 +319,16 @@ local function publicState()
 end
 
 local function broadcast()
-	-- the round, phase and deadline also go on Workspace for the war room (wall clocks, pacts)
+	-- the round, phase and deadline also go on Workspace for the war room (wall clocks, pacts);
+	-- Withdrawn lists the powers whose player left (no envoy in the hall), comma-separated
+	local withdrawn = {}
+	for _, f in factionIds do
+		local s = table_.seats[f]
+		if s.away or s.withdrawn then
+			table.insert(withdrawn, f)
+		end
+	end
+	workspace:SetAttribute("Withdrawn", table.concat(withdrawn, ","))
 	workspace:SetAttribute("Round", if match.game then match.game.round else match.year)
 	workspace:SetAttribute("Phase", match.phase)
 	workspace:SetAttribute("Deadline", match.deadline)
@@ -558,7 +577,7 @@ Players.PlayerRemoving:Connect(function(player: Player)
 	end
 	local f = Seats.leave(table_, player.UserId, inGame(), workspace:GetServerTimeNow())
 	if f then
-		log(player.Name, "left", f, if inGame() then "(a bot covers until they return)" else "")
+		log(player.Name, "left", f, if inGame() then "(withdrawn from negotiations: a caretaker bot keeps the seat until they return)" else "")
 		if match.clock then
 			match.clock.ready[f] = nil
 		end
@@ -709,6 +728,12 @@ local function isHumanSeat(f: string): boolean
 	return Seats.isHuman(table_, f)
 end
 
+-- A bot standing in for someone who played this power this game keeps their position
+-- (Launch/BotSeats caretaker); only never-played seats get full bots.
+local function isCaretakerSeat(f: string): boolean
+	return Seats.caretaker(table_, f)
+end
+
 -- Runs a round or retreat window. Ends at the deadline, after the ready countdown, or at
 -- once when nobody who could act is here (bots never make anyone wait).
 local function blitzWindow(seconds: number, countdown: number)
@@ -777,7 +802,7 @@ local function runBlitz()
 				table.insert(botFactions, f)
 			end
 		end
-		local botSubs = BotSeats.submissions(match.bots, g, botFactions, isHumanSeat)
+		local botSubs = BotSeats.submissions(match.bots, g, botFactions, isHumanSeat, isCaretakerSeat)
 		local subs = {}
 		for _, f in factionIds do
 			subs[f] = botSubs[f]
@@ -849,7 +874,7 @@ local function runBlitz()
 		for f, s in subs do
 			orders[f] = s.orders
 		end
-		BotSeats.afterRound(match.bots, g, orders, isHumanSeat)
+		BotSeats.afterRound(match.bots, g, orders, isHumanSeat, isCaretakerSeat)
 		trackEliminations(g)
 		match.units, match.owners = g.units, g.owners
 		match.dislodged, match.retreatOptions = {}, {}

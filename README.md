@@ -42,6 +42,7 @@ tests/sim/                     Runs the real GameService headless on a Roblox mo
 tools/mapgen/fivefold.py       Generates the Fivefold blitz map (shapes and adjacency) from one seed list
 tools/card.luau                Prints a map's balance card
 tools/simulate.luau            Plays bot-only blitz games and prints per-power win rates
+tools/withdraw.luau            What a dropped power looks like under a full bot, a caretaker and holds
 tools/calibrate.luau           Bot results on a map next to human results on the classic board
 tools/mapgen/europe.py         Generates the Europe 1900 map from Natural Earth outlines
 tools/import_map.py            Converts a community .map (DPjudge format) file into a map module
@@ -134,10 +135,19 @@ Nobody waits. Every server runs game after game:
 - **Joining mid-game**: a newcomer takes over the bot with the most strongholds among the
   powers still alive, and the bot plays the rest of that round for them. With no bot seat
   left, they spectate and take the next seat that opens.
-- **Leaving**: a bot covers at once. The seat is held for 2 minutes; coming back within that
-  gives it back, after that it opens to newcomers.
-- **Idle players**: after 2 rounds with no orders a player goes on **autopilot** (the bot plays
-  for them, and they no longer hold up the round's ready). Any order or Ready takes them off.
+- **Leaving**: the power **withdraws from negotiations**. Everyone sees "Meridia has withdrawn
+  from negotiations" (a card under the top bar and a chat line, `client/Envoys`), its chip
+  shows 🏳, it has no avatar in the hall and takes no pacts, but its units still move. A
+  **caretaker** bot plays it (`Launch/BotSeats`): it starts no wars, grabs free strongholds,
+  guards and wins back its own homes, and fights back only against powers that attacked it,
+  until they have left it alone for 2 rounds (`Bot.forgiveAfter`). A player it fights is told
+  so, and told again when it stops. The seat is held for 2 minutes; coming back within that
+  gives it back ("Meridia returns to the table"), after that it opens to newcomers (the
+  caretaker keeps playing until someone sits down). Powers nobody played this game get full
+  bots that play to win ("No envoy from ..."; chip 🔇). `luau tools/withdraw.luau -a Fivefold`
+  compares a dropped power under a full bot, a caretaker and plain holds.
+- **Idle players**: after 2 rounds with no orders a player goes on **autopilot** (a caretaker
+  plays for them, and they no longer hold up the round's ready; only they see it). Any order or Ready takes them off.
   A single silent round just holds, as in the board game.
 - **After the game**: results (places, rating changes) show for 30 s, then a new game starts
   with everyone still here on fresh powers.
@@ -167,8 +177,9 @@ Remotes for the client (in `ReplicatedStorage.Remotes`):
 | `GetProfile` | `()` | `{ games, wins, rating = { press, gunboat }, best }` or nil in Studio |
 
 New state fields: `queue`, `press`, `gameNumber`, `seatInfo` (faction -> `{ userId?, bot, away,
-autopilot }`), `results` (`{ places, changes, ranked, queue }` after a game) and, from
-`GetState`, `inQueue`. Player attributes: `CanChat`, `GamesPlayed`, `Wins`, `Rating`.
+autopilot, withdrawn, fighting? }`, `fighting` = powers a withdrawn power is fighting back), `results` (`{ places, changes, ranked, queue }` after a game) and, from
+`GetState`, `inQueue`. Workspace attribute `Withdrawn`: comma-separated powers with no envoy
+because their player left (for the hall). Player attributes: `CanChat`, `GamesPlayed`, `Wins`, `Rating`.
 
 Before publishing: enable **Studio Access to API Services** for DataStores in Studio tests, and
 set the place's **max players** to the map's seat count (5 for the Fivefold).
