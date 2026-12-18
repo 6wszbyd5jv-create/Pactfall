@@ -12,7 +12,6 @@ local Maps = Shared:WaitForChild("Maps")
 
 local Painting = {}
 
-local BOARD_W, BOARD_H = 360, 272
 local SEA = Color3.fromRGB(62, 92, 98)
 local SHALLOW = Color3.fromRGB(112, 142, 132)
 local PARCHMENT = Color3.fromRGB(224, 206, 162)
@@ -75,8 +74,10 @@ end
 function Painting.build(parent: Instance, cf: CFrame, width: number): Model
 	local map = require(Maps:WaitForChild("Fivefold")) :: any
 	local art = require(Maps:WaitForChild("FivefoldPainting")) :: any
-	local s = width / BOARD_W
-	local height = BOARD_H * s
+	local boardW, boardH = art.width or 360, art.height or 272
+	local s = width / boardW
+	local height = boardH * s
+	local u = boardW / 360 -- decorations are sized for a 360-stud board
 	local model = Instance.new("Model")
 	model.Name = "Painting"
 	model.Parent = parent
@@ -144,8 +145,8 @@ function Painting.build(parent: Instance, cf: CFrame, width: number): Model
 	local pk = art.peaks
 	for i = 1, #pk - 1, 2 do
 		local x, z = pk[i], pk[i + 1]
-		triangle(relief, at(x - 2.6, z + 1.8, 0.2), at(x + 2.6, z + 1.8, 0.2), at(x, z - 2.8, 0.2), PEAK, 0.05)
-		triangle(relief, at(x - 0.9, z - 1.1, 0.24), at(x + 0.9, z - 1.1, 0.24), at(x, z - 2.8, 0.24), SNOW, 0.05)
+		triangle(relief, at(x - 2.6 * u, z + 1.8 * u, 0.2), at(x + 2.6 * u, z + 1.8 * u, 0.2), at(x, z - 2.8 * u, 0.2), PEAK, 0.05)
+		triangle(relief, at(x - 0.9 * u, z - 1.1 * u, 0.24), at(x + 0.9 * u, z - 1.1 * u, 0.24), at(x, z - 2.8 * u, 0.24), SNOW, 0.05)
 	end
 
 	local ink = Instance.new("Folder")
@@ -211,13 +212,13 @@ function Painting.build(parent: Instance, cf: CFrame, width: number): Model
 	local rose = Instance.new("Folder")
 	rose.Name = "Compass"
 	rose.Parent = model
-	local rx, rz, r = -150, 108, 14
+	local rx, rz, r = -0.417 * boardW, 0.397 * boardH, 14 * u
 	for k = 0, 7 do
 		local ang = k * math.pi / 4
 		local len = if k % 2 == 0 then r else r * 0.55
 		local tipX, tipZ = rx + math.sin(ang) * len, rz - math.cos(ang) * len
 		local sideA = ang + math.pi / 2
-		local wid = if k % 2 == 0 then 2.4 else 1.6
+		local wid = (if k % 2 == 0 then 2.4 else 1.6) * u
 		local lx, lz = rx + math.sin(sideA) * wid, rz - math.cos(sideA) * wid
 		local qx, qz = rx - math.sin(sideA) * wid, rz + math.cos(sideA) * wid
 		triangle(rose, at(rx, rz, 0.12 + k * 0.002), at(lx, lz, 0.12), at(tipX, tipZ, 0.12), if k % 2 == 0 then GOLD else PARCHMENT, 0.05)
