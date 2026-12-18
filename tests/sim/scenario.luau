@@ -102,8 +102,20 @@ if scenario == "public" then
 	nextRound({ ana })
 	check(seatInfo()[benFaction].autopilot == true, "Ben goes on autopilot after two silent rounds")
 	-- round 3: with Ben on autopilot, Ana's ready ends the round in seconds
-	took = nextRound({ ana })
+	-- (time the orders phase only: a retreat phase afterwards has its own timer)
+	local orderStart = Sim.state().round
+	took = 0
+	while took < 400 do
+		play(ana, true)
+		Sim.advance(1)
+		took += 1
+		local st = Sim.state()
+		if st.round ~= orderStart or st.phase ~= "orders" then
+			break
+		end
+	end
 	check(took < 30, "autopilot players don't hold up the round, took " .. took)
+	nextRound({ ana })
 
 	-- Cat joins mid-game and takes over the strongest living bot
 	local before = seatInfo()

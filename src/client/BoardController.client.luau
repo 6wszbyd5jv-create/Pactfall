@@ -1627,8 +1627,9 @@ end
 -- Frame the whole board (used when the board opens, so the cut matches the table miniature).
 local function frameBoard()
 	local minX: number, maxX: number, minZ: number, maxZ: number = math.huge, -math.huge, math.huge, -math.huge
-	for id in map.provinces do
-		local c = view:centerOf(id)
+	-- frame the land (wide open seas around the edge would make it look small)
+	for id, p in map.provinces do
+		local c = if p.kind ~= "sea" then view:centerOf(id) else nil
 		if c then
 			minX, maxX = math.min(minX, c.X), math.max(maxX, c.X)
 			minZ, maxZ = math.min(minZ, c.Z), math.max(maxZ, c.Z)
@@ -1641,7 +1642,7 @@ local function frameBoard()
 	cameraTarget = nil
 	local view2 = camera.ViewportSize
 	local aspect = if view2.Y > 0 then view2.X / view2.Y else 16 / 9
-	local spanZ, spanX = maxZ - minZ + 30, maxX - minX + 30
+	local spanZ, spanX = maxZ - minZ + 50, maxX - minX + 50
 	-- straight down with a 70 degree view: the visible depth is about 1.54 x zoom
 	zoom = math.clamp(math.max(spanZ / 1.5, spanX / (1.5 * aspect)), 25, 400)
 end
