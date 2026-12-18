@@ -56,15 +56,15 @@ SEEDS = [
     ("NRW", "Cold Sea", 182, 23, S, False, None),
     ("FRS", "Frost Sea", 317, 13, S, False, None),
     ("MDW", "Middle Sea", 196, 226, S, False, None),
-    ("MDE", "Ilvar Bay", 274, 246, S, False, None),
-    ("EMB", "Ember Sea", 285, 195, S, False, None),
+    ("MDE", "Ilvar Bay", 281, 233, S, False, None),
+    ("EMB", "Ember Sea", 282, 203, S, False, None),
     # Norhaven: the island
     ("NHV", "Norhaven", 44, 50, L, True, "NOR"),
     ("SKA", "Skarnes", 83, 69, L, True, "NOR"),
     ("HOL", "Holmvik", 47, 87, L, True, "NOR"),
-    ("KRK", "Kirkby", 53, 146, L, False, None),
+    ("KRK", "Kirkby", 53, 146, L, True, None),
     # The west
-    ("WMR", "Westmarch", 150, 82, L, True, None),
+    ("WMR", "Westmarch", 150, 82, L, False, None),
     ("OST", "Ostra", 147, 102, L, True, None),
     ("MOR", "Moorland", 180, 80, L, False, None),
     ("MRW", "Mardale", 182, 123, L, False, None),
@@ -78,13 +78,13 @@ SEEDS = [
     ("AUR", "Aurel", 144, 211, L, True, "AUR"),
     ("SOL", "Solenne", 131, 245, L, True, None),
     # Volskaya: landlocked
-    ("LSK", "Lesk", 252, 152, L, False, None),
+    ("LSK", "Lesk", 252, 153, L, False, None),
     ("SKR", "Skerra", 197, 73, L, False, None),
     ("KOR", "Korvet", 225, 39, L, False, None),
     ("KRA", "Kravets", 186, 76, L, True, "VOL"),
     ("VOL", "Volsk", 205, 107, L, True, "VOL"),
     ("ZEM", "Zemlya", 198, 123, L, True, "VOL"),
-    ("DUN", "Dunholm", 196, 156, L, True, None),
+    ("DUN", "Dunholm", 196, 156, L, False, None),
     # The north cape
     ("TRN", "Tarnholm", 249, 39, L, False, None),
     ("KSR", "Kesra", 245, 83, L, True, None),
@@ -94,21 +94,21 @@ SEEDS = [
     ("MER", "Meridia", 313, 95, L, True, "MER"),
     ("EGT", "Eastgate", 270, 115, L, True, "MER"),
     ("YAR", "Yarvik", 326, 133, L, False, None),
-    ("SPT", "Southport", 267, 135, L, True, "MER"),
+    ("SPT", "Southport", 262, 139, L, True, "MER"),
     # The south
-    ("EMK", "Eastmark", 229, 121, L, False, None),
-    ("VRN", "Varnholt", 224, 160, L, True, None),
+    ("EMK", "Eastmark", 229, 121, L, True, None),
+    ("VRN", "Varnholt", 224, 160, L, False, None),
     ("TAV", "Tavrin", 208, 190, L, False, None),
     ("LWL", "Lowmere", 191, 197, L, False, None),
     ("GLN", "Glenmouth", 203, 235, L, True, None),
-    ("ILV", "Ilvar", 232, 183, L, True, None),
+    ("ILV", "Ilvar", 237, 185, L, True, None),
     # Zahrani: the safe corner
-    ("RIM", "Rimal", 306, 211, L, False, None),
-    ("TAM", "Tamar", 303, 160, L, False, None),
-    ("HAR", "Harim", 322, 187, L, True, None),
-    ("QAS", "Qasr", 280, 228, L, True, "ZAH"),
-    ("SAF", "Safir", 325, 202, L, True, "ZAH"),
-    ("ZAH", "Zahra", 302, 239, L, True, "ZAH"),
+    ("RIM", "Rimal", 304, 207, L, False, None),
+    ("TAM", "Tamar", 309, 153, L, False, None),
+    ("HAR", "Harim", 311, 177, L, True, None),
+    ("QAS", "Qasr", 295, 226, L, True, "ZAH"),
+    ("SAF", "Safir", 326, 229, L, True, "ZAH"),
+    ("ZAH", "Zahra", 292, 246, L, True, "ZAH"),
 ]
 
 # Seas that may spread into the ocean ring around the continent (the rest are inland or enclosed)
@@ -119,9 +119,9 @@ MOUNTAINS = [(168, 126)]  # one massif where the west, Aurelia and Volskaya meet
 # Starting units: province -> "army" | "fleet"
 START = {
     "NOR": {"NHV": "fleet", "SKA": "fleet", "HOL": "fleet"},
-    "AUR": {"CAS": "fleet", "VIN": "army", "AUR": "army"},
+    "AUR": {"CAS": "fleet", "VIN": "army", "AUR": "fleet"},
     "MER": {"NPT": "fleet", "SPT": "fleet", "MER": "army", "EGT": "army"},
-    "ZAH": {"ZAH": "army", "QAS": "fleet", "SAF": "army"},
+    "ZAH": {"ZAH": "fleet", "QAS": "fleet", "SAF": "army"},
     "VOL": {"KRA": "army", "VOL": "army", "ZEM": "army"},
 }
 
