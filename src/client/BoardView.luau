@@ -945,7 +945,7 @@ function BoardView.setOrders(self: View, orders: { any }, default: Color3?)
 	local supportsFor: { [string]: { any } } = {}
 	local moves: { [string]: Arc } = {}
 	for _, o in orders do
-		if o.type == "support" and o.to then
+		if o.type == "support" and o.to and o.target then
 			local key = o.target .. ">" .. o.to
 			supportsFor[key] = supportsFor[key] or {}
 			table.insert(supportsFor[key], o)
@@ -972,7 +972,13 @@ function BoardView.setOrders(self: View, orders: { any }, default: Color3?)
 			continue
 		end
 		local color = o.color or fallback
-		if o.type == "support" and self.centers[o.target] then
+		if o.type == "support" and o.target == nil and o.to and self.centers[o.to] then
+			-- "support a <nation> attack": a slim arrow into the territory with a ring there
+			drawArc(self.arrowFolder, lifted(o.unit), lifted(o.to), color, function(t: number): number
+				return 0.75 + 0.2 * t
+			end, true)
+			ring(self.arrowFolder, self.centers[o.to] + Vector3.new(0, 0.5, 0), 5.2, brighten(color), 0.25)
+		elseif o.type == "support" and o.target and self.centers[o.target] then
 			if o.to and self.centers[o.to] then
 				local arc = moves[o.target .. ">" .. o.to]
 				if arc == nil then

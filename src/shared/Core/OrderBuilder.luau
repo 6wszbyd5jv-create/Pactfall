@@ -18,7 +18,7 @@
 -- Builds and disbands (blitz) are kept here too, so the client sends one payload.
 
 export type Mode = "move" | "support" | "ferry"
-export type Order = { unit: string, type: string, to: string?, target: string?, viaFerry: boolean? }
+export type Order = { unit: string, type: string, to: string?, target: string?, viaFerry: boolean?, faction: string? }
 
 type MapLike = {
 	provinces: { [string]: { kind: string, name: string? } },
@@ -46,7 +46,11 @@ end
 local OrderBuilder = {}
 OrderBuilder.__index = OrderBuilder
 
-export type Choice = { label: string, orders: { Order } }
+function OrderBuilder.factionName(map: MapLike, f: string): string
+	return fn(map, f)
+end
+
+export type Choice = { label: string, orders: { Order }, faction: string? } -- faction: whose side the choice takes
 
 export type Builder = typeof(setmetatable(
 	{} :: {
@@ -445,32 +449,37 @@ function OrderBuilder.drop(self: Builder, from: string, to: string): boolean
 		self.message = pn(self.map, from) .. " can't reach " .. pn(self.map, to) .. "."
 		return false
 	end
-	-- Could another player's unit also enter? Then ask: attack, or support someone.
-	local others: { string } = {}
+	-- Could another player's unit also enter? Then ask once per nation, not per unit:
+	-- attack, support the defender, or support that nation's attack (whichever of its units
+	-- actually moves in).
+	local nations: { string } = {}
 	for at, u in self.units do
-		if at ~= to and at ~= from and u.faction ~= self.faction and adjacent(self.map, u.kind, at, to) then
-			table.insert(others, at)
+		if at ~= to and at ~= from and u.faction ~= self.faction and (there == nil or u.faction ~= there.faction)
+			and adjacent(self.map, u.kind, at, to) and not table.find(nations, u.faction) then
+			table.insert(nations, u.faction)
 		end
 	end
-	table.sort(others)
+	table.sort(nations)
 	local attack: Order = { unit = from, type = "move", to = to }
-	if #others == 0 then
+	if #nations == 0 then
 		apply(self, { attack })
 		return true
 	end
 	local choices: { Choice } = {
-		{ label = (if there then "Attack " else "Move to ") .. pn(self.map, to), orders = { attack } },
+		{ label = if there then "Attack" else "Move here", orders = { attack }, faction = self.faction },
 	}
-	for _, at in others do
-		table.insert(choices, {
-			label = "Support " .. fn(self.map, self.units[at].faction) .. " " .. pn(self.map, at) .. " into " .. pn(self.map, to),
-			orders = { { unit = from, type = "support", target = at, to = to } },
-		})
-	end
 	if there then
 		table.insert(choices, {
-			label = "Support " .. fn(self.map, there.faction) .. " " .. pn(self.map, to) .. " holding",
+			label = "Support " .. fn(self.map, there.faction) .. "'s defense",
 			orders = { { unit = from, type = "support", target = to } },
+			faction = there.faction,
+		})
+	end
+	for _, f in nations do
+		table.insert(choices, {
+			label = "Support a " .. fn(self.map, f) .. " attack",
+			orders = { { unit = from, type = "support", to = to, faction = f } },
+			faction = f,
 		})
 	end
 	self.choices = choices
@@ -584,6 +593,8 @@ function OrderBuilder.describe(o: Order, map: MapLike?): string
 		return n(o.unit) .. " holds"
 	elseif o.type == "move" then
 		return n(o.unit) .. " -> " .. n(o.to) .. (if o.viaFerry then " (by ferry)" else "")
+	elseif o.type == "support" and o.target == nil and o.faction then
+		return n(o.unit) .. " supports a " .. (if map then fn(map, o.faction) else o.faction) .. " attack on " .. n(o.to)
 	elseif o.type == "support" then
 		return n(o.unit) .. " supports " .. n(o.target) .. (if o.to then " -> " .. n(o.to) else " holding")
 	elseif o.type == "ferry" then

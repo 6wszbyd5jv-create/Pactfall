@@ -880,22 +880,49 @@ test("drag: dropping on your unit that is leaving follows it in", function()
 	eq(orderOf(b, "VHA"), "move >HMR")
 end)
 
-test("drag: attack or support? when another player could also enter", function()
-	local b = OrderBuilder.new(map, board({ HMR = "VEL A", STN = "SUN A", BRP = "SUN A", MOR = "TAR A" }), "VEL")
+test("drag: attack or support? one choice per nation, not per unit", function()
+	-- SUN holds Stonereach; two TAR armies and another SUN army could also move in
+	local b = OrderBuilder.new(map, board({ HMR = "VEL A", STN = "SUN A", BRP = "TAR A", SUP = "TAR A", AMB = "SUN A" }), "VEL")
 	eq(b:drop("HMR", "STN"), false)
 	eq(#b.choices, 3)
-	local function nm(id: string): string return (map.provinces[id] :: any).name end
 	local sun = (map.factions :: any).SUN.name
-	eq(b.choices[1].label, "Attack " .. nm("STN"))
-	eq(b.choices[2].label, "Support " .. sun .. " " .. nm("BRP") .. " into " .. nm("STN"))
-	eq(b.choices[3].label, "Support " .. sun .. " " .. nm("STN") .. " holding")
-	assert(b:choose(2))
-	eq(orderOf(b, "HMR"), "support BRP>STN")
+	local tar = (map.factions :: any).TAR.name
+	eq(b.choices[1].label, "Attack")
+	eq(b.choices[2].label, "Support " .. sun .. "'s defense")
+	eq(b.choices[2].faction, "SUN")
+	eq(b.choices[3].label, "Support a " .. tar .. " attack")
+	eq(b.choices[3].faction, "TAR")
+	assert(b:choose(3))
+	eq(orderOf(b, "HMR"), "support >STN")
+	eq(b.orders.HMR.faction, "TAR")
 	eq(b.choices, nil)
 	-- an enemy unit alone in the target, with nobody else around, is just attacked
 	local c = OrderBuilder.new(map, board({ HMR = "VEL A", PIN = "SUN A" }), "VEL")
 	assert(c:drop("HMR", "PIN"))
 	eq(orderOf(c, "HMR"), "move >PIN")
+end)
+
+test("support a nation's attack backs whichever of its units moves in", function()
+	local units = board({ HMR = "VEL A", STN = "SUN A", BRP = "TAR A", SUP = "TAR A" })
+	local list = orders({ "BRP - STN", "SUP H" })
+	table.insert(list, { unit = "HMR", type = "support", to = "STN", faction = "TAR" })
+	local res = Adj.resolve(map, units, list)
+	eq(res.dislodged.STN.by, "BRP")
+	eq(res.results.HMR.order.target, "BRP")
+	-- the same order with SUP moving instead backs SUP
+	local res2 = Adj.resolve(map, board({ HMR = "VEL A", STN = "SUN A", BRP = "TAR A", SUP = "TAR A" }),
+		(function()
+			local l = orders({ "SUP - STN", "BRP H" })
+			table.insert(l, { unit = "HMR", type = "support", to = "STN", faction = "TAR" })
+			return l
+		end)())
+	eq(res2.dislodged.STN.by, "SUP")
+	-- with no TAR move into Stonereach the support is void and the unit holds
+	local l3 = orders({ "BRP H" })
+	table.insert(l3, { unit = "HMR", type = "support", to = "STN", faction = "TAR" })
+	local res3 = Adj.resolve(map, board({ HMR = "VEL A", STN = "SUN A", BRP = "TAR A" }), l3)
+	eq(res3.results.HMR.order.type, "hold")
+	eq(res3.dislodged.STN, nil)
 end)
 
 test("drag: a ferry across a chain of your own fleets", function()

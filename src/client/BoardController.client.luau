@@ -236,6 +236,8 @@ local function describe(o: any): string
 		return pname(o.unit) .. " holds"
 	elseif o.type == "move" then
 		return pname(o.unit) .. "  →  " .. pname(o.to) .. (if o.viaFerry then "  (ferry)" else "")
+	elseif o.type == "support" and o.target == nil and o.faction then
+		return pname(o.unit) .. " supports a " .. OrderBuilder.factionName(map, o.faction) .. " attack on " .. pname(o.to)
 	elseif o.type == "support" then
 		return pname(o.unit) .. " supports " .. pname(o.target) .. (if o.to then " → " .. pname(o.to) else " holding")
 	elseif o.type == "ferry" then
@@ -267,9 +269,10 @@ local function renderSheet()
 		return
 	end
 	Ui.text(sheet, "Attack or support?", { Font = Ui.fonts.title, TextSize = 20, LayoutOrder = 0 })
-	Ui.text(sheet, "Someone else could also move here.", { TextColor3 = C.muted, TextSize = 14, LayoutOrder = 1 })
+	Ui.text(sheet, "Others could also move here.", { TextColor3 = C.muted, TextSize = 14, LayoutOrder = 1 })
 	for i, c in choices do
-		Ui.button(sheet, c.label, if i == 1 then "bad" else "primary", function()
+		local tint = if c.faction then factionColors[c.faction] else nil
+		Ui.button(sheet, c.label, tint or (if i == 1 then "bad" else "primary"), function()
 			builder:choose(i)
 			sendOrders()
 		end, { LayoutOrder = 1 + i, Size = UDim2.new(1, 0, 0, 44), TextSize = 16 })

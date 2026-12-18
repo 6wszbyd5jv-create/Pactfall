@@ -391,6 +391,7 @@ SubmitOrders.OnServerInvoke = function(player: Player, payload: any)
 					to = if typeof(o.to) == "string" then o.to else nil,
 					target = if typeof(o.target) == "string" then o.target else nil,
 					viaFerry = o.viaFerry == true,
+					faction = if typeof(o.faction) == "string" then o.faction else nil,
 				})
 			end
 		end
