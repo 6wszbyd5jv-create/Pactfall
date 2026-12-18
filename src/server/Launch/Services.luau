@@ -1,7 +1,8 @@
 --!strict
 -- Builds the live-server services shared by the lobby and the game server: matchmaking
 -- (MemoryStore + teleports) and leaderboards (DataStores). In Studio both are nil, since
--- teleports don't work there and test games shouldn't touch real profiles.
+-- teleports don't work there and test games shouldn't touch real profiles. Analytics is
+-- always there; in Studio it sends nothing (Roblox ignores Studio events anyway).
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -9,21 +10,26 @@ local HttpService = game:GetService("HttpService")
 
 local Matchmaking = require(script.Parent:WaitForChild("Matchmaking"))
 local Leaderboards = require(script.Parent:WaitForChild("Leaderboards"))
+local Analytics = require(script.Parent:WaitForChild("Analytics"))
 
 local Services = {}
 
-local built: { leaderboards: any, matchmaking: any }? = nil
+local built: { leaderboards: any, matchmaking: any, analytics: any }? = nil
 
-function Services.get(): { leaderboards: any, matchmaking: any }
+function Services.get(): { leaderboards: any, matchmaking: any, analytics: any }
 	if built then
 		return built
 	end
 	if RunService:IsStudio() then
-		built = { leaderboards = nil, matchmaking = nil }
+		built = { leaderboards = nil, matchmaking = nil, analytics = Analytics.new(nil) }
 		return built :: any
 	end
 	local TeleportService = game:GetService("TeleportService")
+	local okA, analyticsService = pcall(function()
+		return game:GetService("AnalyticsService")
+	end)
 	built = {
+		analytics = Analytics.new(if okA then analyticsService else nil, warn),
 		leaderboards = Leaderboards.new({
 			data = game:GetService("DataStoreService"),
 			now = function(): number

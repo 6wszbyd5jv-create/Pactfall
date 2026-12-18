@@ -24,6 +24,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Core = Shared:WaitForChild("Core")
 local Map = require(Core:WaitForChild("Map"))
 local OrderBuilder = require(Core:WaitForChild("OrderBuilder"))
+local Recap = require(Core:WaitForChild("Recap"))
 local Narrate = require(Core:WaitForChild("Narrate"))
 local Registry = require(Shared:WaitForChild("Maps"):WaitForChild("Registry"))
 local BoardView = require(script.Parent:WaitForChild("BoardView"))
@@ -824,54 +825,88 @@ local PHASE_NAMES = {
 	over = "Game over",
 }
 
+local lastPlayed = -1 -- round of the last replay played
 local shownGameOver = false
+local recapPlayed = -1 -- game number whose timelapse has played
+local playRecap: (recap: any, done: (() -> ())?) -> ()
+local recapFinish: (() -> ())? = nil -- set while the timelapse runs; Skip calls it
+
+local function showGameOverCard()
+	local names = {}
+	for _, f in state.winners or {} do
+		table.insert(names, "<font color=\"" .. hex(factionColors[f] or C.text) .. "\">" .. fname(f) .. "</font>")
+	end
+	if #names == 0 and state.winner and map.factions[state.winner] then
+		table.insert(names, fname(state.winner))
+	end
+	local why = if state.endReason == "peace" then "Peace was agreed."
+		elseif state.endReason == "last standing" then "Only one power is left."
+		else "The final round is over."
+	hud.overlayTitle.Text = if #names > 1 then "A shared victory" else "Victory"
+	local body = why .. "\n" .. table.concat(names, " & ") .. (if #names > 1 then " share the win" else " wins") .. " with the most forts."
+	local res = state.results
+	if res and res.places then
+		-- standings, with rating changes in ranked games
+		local order: { string } = {}
+		for f in res.places do
+			table.insert(order, f)
+		end
+		table.sort(order, function(a: string, b: string): boolean
+			return (res.places[a] or 99) < (res.places[b] or 99)
+		end)
+		local lines: { string } = {}
+		for _, f in order do
+			local ch = res.changes and res.changes[f]
+			local delta = if res.ranked and ch then (if ch >= 0 then "  <font color=\"#46C46E\">+" .. ch .. "</font>" else "  <font color=\"#EC5448\">" .. ch .. "</font>") else ""
+			local me = if f == state.you then "  <b>(you)</b>" else ""
+			table.insert(lines, string.format("%d. <font color=\"%s\">%s</font>%s%s", res.places[f], hex(factionColors[f] or C.text), fname(f), delta, me))
+		end
+		body ..= "\n\n" .. table.concat(lines, "\n")
+		if not res.ranked then
+			body ..= "\n<font size=\"13\" color=\"#B2B8DC\">Unranked: ranked games need 2+ people.</font>"
+		end
+	end
+	local recap = res and res.recap
+	if recap and recap.highlights and #recap.highlights > 0 then
+		body ..= "\n\n<b>The story of the war</b>\n<font size=\"15\">" .. table.concat(recap.highlights, "\n") .. "</font>"
+	end
+	hud.overlayBody.Text = body
+	hud.overlayReplay.Visible = recap ~= nil and recap.frames ~= nil and #recap.frames > 1
+	hud.overlay.Visible = true
+end
+
+hud.overlayReplay.Activated:Connect(function()
+	local recap = state.results and state.results.recap
+	if recap and state.phase == "over" then
+		hud.overlay.Visible = false
+		playRecap(recap, showGameOverCard)
+	end
+end)
+
 local function renderTop()
 	local left = (state.deadline or 0) - workspace:GetServerTimeNow()
 	if state.phase ~= "over" and shownGameOver then
 		-- a new game started on this server
 		shownGameOver = false
 		hud.overlay.Visible = false
+		if recapFinish then
+			recapFinish()
+		end
 	end
 	if state.phase == "over" then
-		local names = {}
-		for _, f in state.winners or {} do
-			table.insert(names, "<font color=\"" .. hex(factionColors[f] or C.text) .. "\">" .. fname(f) .. "</font>")
-		end
-		if #names == 0 and state.winner and map.factions[state.winner] then
-			table.insert(names, fname(state.winner))
-		end
-		local why = if state.endReason == "peace" then "Peace was agreed."
-			elseif state.endReason == "last standing" then "Only one power is left."
-			else "The final round is over."
 		Hud.setTop(hud, "GAME OVER", "", nil, false)
-		if not shownGameOver then
+		-- first the final round's replay, then the war's timelapse, then the results card
+		local rep = state.lastReport
+		local replayDone = rep == nil or rep.resolution == nil or rep.round == lastPlayed
+		if not shownGameOver and not revealing and replayDone then
 			shownGameOver = true
-			hud.overlayTitle.Text = if #names > 1 then "A shared victory" else "Victory"
-			local body = why .. "\n" .. table.concat(names, " & ") .. (if #names > 1 then " share the win" else " wins") .. " with the most forts."
-			local res = state.results
-			if res and res.places then
-				-- standings, with rating changes in ranked games
-				local order: { string } = {}
-				for f in res.places do
-					table.insert(order, f)
-				end
-				table.sort(order, function(a: string, b: string): boolean
-					return (res.places[a] or 99) < (res.places[b] or 99)
-				end)
-				local lines: { string } = {}
-				for _, f in order do
-					local ch = res.changes and res.changes[f]
-					local delta = if res.ranked and ch then (if ch >= 0 then "  <font color=\"#46C46E\">+" .. ch .. "</font>" else "  <font color=\"#EC5448\">" .. ch .. "</font>") else ""
-					local me = if f == state.you then "  <b>(you)</b>" else ""
-					table.insert(lines, string.format("%d. <font color=\"%s\">%s</font>%s%s", res.places[f], hex(factionColors[f] or C.text), fname(f), delta, me))
-				end
-				body ..= "\n\n" .. table.concat(lines, "\n")
-				if not res.ranked then
-					body ..= "\n<font size=\"13\" color=\"#B2B8DC\">Unranked: ranked games need 2+ people.</font>"
-				end
+			local recap = state.results and state.results.recap
+			if recap and recap.frames and #recap.frames > 1 and recapPlayed ~= state.gameNumber then
+				recapPlayed = state.gameNumber
+				playRecap(recap, showGameOverCard)
+			else
+				showGameOverCard()
 			end
-			hud.overlayBody.Text = body
-			hud.overlay.Visible = true
 		end
 	elseif state.phase == "lobby" then
 		Hud.setTop(hud, "PACTFALL", "Waiting for players", math.max(0, left), false)
@@ -892,6 +927,10 @@ end
 local playing = 0 -- playback id; a new playback or Skip stops the old one
 local speed = 1
 skipButton.Activated:Connect(function()
+	if recapFinish then
+		recapFinish()
+		return
+	end
 	playing += 1
 	revealing = false
 	showOwners(state.owners)
@@ -908,8 +947,6 @@ hud.mineButton.Activated:Connect(function()
 	mineOnly = not mineOnly
 	hud.mineButton.Text = if mineOnly then "All battles" else "Only my battles"
 end)
-
-local lastPlayed = -1
 
 -- Every order of the round, coloured by its owner, for the reveal.
 local function revealOrders(report: any, startUnits: any, skip: { [string]: boolean }): { any }
@@ -1748,6 +1785,91 @@ local function frameBoard()
 	zoom = math.clamp(math.max(spanZ / 1.5, spanX / (1.5 * aspect)), 25, 400)
 end
 
+-- The end-of-game timelapse: the whole board, round by round, forts changing colour as
+-- the war went, with the round's headline (Core/Recap) as the caption.
+playRecap = function(recap: any, done: (() -> ())?)
+	local frames = recap.frames or {}
+	if #frames == 0 then
+		if done then
+			done()
+		end
+		return
+	end
+	if recapFinish then
+		recapFinish()
+	end
+	playing += 1
+	local id = playing
+	local keepFocus, keepZoom = focus, zoom
+	local finished = false
+	local function finish()
+		if finished then
+			return
+		end
+		finished = true
+		recapFinish = nil
+		if playing == id then
+			playing += 1
+		end
+		revealing = false
+		caption.Visible = false
+		cameraTarget, zoomTarget = nil, nil
+		focus, zoom = keepFocus, keepZoom
+		showOwners(state.owners)
+		refresh()
+		if done and state.phase == "over" then
+			done()
+		end
+	end
+	recapFinish = finish
+	revealing = true
+	hud.sheet.Visible = false
+	cameraTarget, zoomTarget = nil, nil
+	frameBoard()
+	view:highlight({}, nil)
+	view:setOrders({})
+	view:setPieceScale(math.clamp(zoom / 100, 1, 1.6))
+	caption.Visible = true
+	chipLabel.Visible = false
+	Hud.splash(hud, "THE WAR", "Every round, from the start")
+	task.spawn(function()
+		task.wait(Recap.PACE.intro)
+		local last = #frames - 1
+		for _, fr in frames do
+			if playing ~= id then
+				return
+			end
+			showOwners(fr.owners)
+			view:setUnits(fr.units, factionColors)
+			-- the leader's fort count in the chip
+			local best, bestN, tied = nil :: string?, -1, false
+			for f, n in fr.counts or {} do
+				if n > bestN then
+					best, bestN, tied = f, n, false
+				elseif n == bestN then
+					tied = true
+				end
+			end
+			hud.captionStep.Text = if fr.round == 0 then "THE WAR  ·  THE START" else string.format("THE WAR  ·  ROUND %d OF %d", fr.round, last)
+			captionText.Text = fr.note or (if fr.round == 0 then "Every power on its home forts." else "")
+			if best and not tied then
+				chipLabel.Text = string.format("%s leads: %d forts", fname(best), bestN)
+				chipLabel.Visible = true
+			else
+				chipLabel.Visible = false
+			end
+			if fr.round > 0 then
+				Sounds.play("drop")
+			end
+			task.wait(Recap.PACE.frame * (if fr.note then Recap.PACE.noted else 1))
+		end
+		task.wait(Recap.PACE.outro)
+		if playing == id then
+			finish()
+		end
+	end)
+end
+
 local wasOpen = boardActive()
 player:GetAttributeChangedSignal("BoardOpen"):Connect(function()
 	local open = boardActive()
@@ -1763,6 +1885,8 @@ applyBoardOpen()
 task.spawn(function()
 	while true do
 		renderTop()
+		-- hides the play-again card over the final replay and the timelapse
+		player:SetAttribute("Watching", state.phase == "over" and (not shownGameOver or recapFinish ~= nil))
 		applyBoardOpen()
 		updateCoach()
 		renderBuildDock()

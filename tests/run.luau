@@ -1347,6 +1347,41 @@ test("narrate: a broken pact gets its own scene", function()
 	assert(found)
 end)
 
+local Recap = require("../src/shared/Core/Recap")
+
+test("recap: frames per round, headline moments, comeback and timelapse caption", function()
+	local init = Map.initialState(map)
+	local rec = Recap.new(map, init.owners, init.units)
+	eq(#rec.frames, 1)
+	eq(rec.frames[1].counts.VEL, 3)
+	-- round 1: quiet
+	Recap.addRound(rec, map, 1, { captured = {} }, init.owners, init.units)
+	-- round 2: Velmar takes Tarrow's three homes (home-fort lines + a big round + new leader)
+	local o2 = table.clone(init.owners)
+	o2.GRH, o2.TAB, o2.REM = "VEL", "VEL", "VEL"
+	local u2 = table.clone(init.units)
+	u2.GRH, u2.TAB, u2.REM = { faction = "VEL", kind = "army" }, { faction = "VEL", kind = "army" }, { faction = "VEL", kind = "fleet" }
+	Recap.addRound(rec, map, 2, { captured = { GRH = { from = "TAR", to = "VEL" }, TAB = { from = "TAR", to = "VEL" }, REM = { from = "TAR", to = "VEL" } },
+		betrayals = { { by = "VEL", against = "TAR", kind = "alliance", at = "GRH" } } }, o2, u2)
+	eq(#rec.frames, 3)
+	eq(rec.frames[3].counts.VEL, 6)
+	eq(rec.frames[3].counts.TAR, nil)
+	local lines = Recap.finish(rec, map, { "VEL" })
+	assert(#lines >= 3 and #lines <= 5, #lines)
+	local all = table.concat(lines, "\n")
+	assert(string.find(all, "wiped off the map"), all) -- Tarrow has no forts or units left
+	assert(string.find(all, "seizes 3 forts"), all)
+	assert(string.find(all, "turns on its ally"), all)
+	assert(not string.find(all, "%u%u%u"), "no three-letter ids: " .. all)
+	-- the round's strongest moment leads its lines
+	assert(string.find(lines[1], "wiped off the map"), lines[1])
+	assert(rec.frames[3].note ~= nil)
+	local pub = Recap.public(rec)
+	eq(#pub.frames, 3)
+	eq(pub.highlights, rec.highlights)
+	assert(Recap.playbackSeconds(pub) > 5)
+end)
+
 print(string.format("%d passed, %d failed", passed, failed))
 if failed > 0 then
 	error("tests failed")
