@@ -176,13 +176,13 @@ function Coach.list(self: Coach, items: { Item })
 		local f = Instance.new("Frame")
 		f.Name = "CoachStack"
 		f.BackgroundTransparency = 1
-		-- top centre, under the faction strip: the bottom belongs to the action slot
-		f.AnchorPoint = Vector2.new(0.5, 0)
-		f.Position = UDim2.new(0.5, 0, 0, 136)
+		-- left edge, under the power list: the middle of the board stays clear
+		f.AnchorPoint = Vector2.new(0, 0)
+		f.Position = UDim2.new(0, 14, 0, 330)
 		f.Size = UDim2.fromOffset(0, 0)
 		f.AutomaticSize = Enum.AutomaticSize.XY
 		local l = Ui.list(f, 6)
-		l.HorizontalAlignment = Enum.HorizontalAlignment.Center
+		l.HorizontalAlignment = Enum.HorizontalAlignment.Left
 		l.VerticalAlignment = Enum.VerticalAlignment.Top
 		f.Parent = self.bubble.Parent
 		stack = f

@@ -47,9 +47,11 @@ function Hud.new(parent: Instance): Hud
 
 	-- Top bar: ROUND 3 / 10 · Orders & talks · 4:12
 	local top = Instance.new("Frame")
-	top.AnchorPoint = Vector2.new(0.5, 0)
-	top.Position = UDim2.new(0.5, 0, 0, 10)
-	top.Size = UDim2.fromOffset(560, 52)
+	-- Everything sits at the edges so the middle of the board stays clear: the top bar,
+	-- the power list and the to-do pills run down the left edge under the profile chip.
+	top.AnchorPoint = Vector2.new(0, 0)
+	top.Position = UDim2.new(0, 14, 0, 66)
+	top.Size = UDim2.fromOffset(400, 46)
 	top.BackgroundColor3 = C.bg
 	top.BackgroundTransparency = 0.08
 	Ui.corner(top, 26)
@@ -86,8 +88,8 @@ function Hud.new(parent: Instance): Hud
 		TextWrapped = false,
 	})
 	local finalBadge = Ui.text(gui, "FINAL ROUND", {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 66),
+		AnchorPoint = Vector2.new(0, 0),
+		Position = UDim2.new(0, 470, 0, 77),
 		Size = UDim2.fromOffset(150, 24),
 		AutomaticSize = Enum.AutomaticSize.None,
 		TextXAlignment = Enum.TextXAlignment.Center,
@@ -102,13 +104,13 @@ function Hud.new(parent: Instance): Hud
 
 	-- Faction strip: one chip per power with its stronghold count
 	local strip = Instance.new("Frame")
-	strip.AnchorPoint = Vector2.new(0.5, 0)
-	strip.Position = UDim2.new(0.5, 0, 0, 96)
-	strip.Size = UDim2.new(1, -660, 0, 32)
+	strip.AnchorPoint = Vector2.new(0, 0)
+	strip.Position = UDim2.new(0, 14, 0, 122)
+	strip.Size = UDim2.fromOffset(240, 0)
+	strip.AutomaticSize = Enum.AutomaticSize.Y
 	strip.BackgroundTransparency = 1
-	local stripLayout = Ui.list(strip, 6, true)
-	stripLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
-	stripLayout.Wraps = true
+	local stripLayout = Ui.list(strip, 5)
+	stripLayout.HorizontalAlignment = Enum.HorizontalAlignment.Left
 	strip.Parent = gui
 
 	-- No side panel: the board is the order list. Screen corners each have one job:
@@ -176,8 +178,9 @@ function Hud.new(parent: Instance): Hud
 
 	-- Playback caption
 	local caption = Ui.card(gui, {
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.new(0.5, 0, 0, 136),
+		-- bottom centre during replays (the action slot is hidden then)
+		AnchorPoint = Vector2.new(0.5, 1),
+		Position = UDim2.new(0.5, 0, 1, -16),
 		Size = UDim2.new(0, 620, 0, 0),
 		BackgroundColor3 = C.bg,
 		Visible = false,
@@ -249,7 +252,7 @@ function Hud.new(parent: Instance): Hud
 	-- "?" help button beside the top bar, and the help card it toggles
 	local helpButton = Ui.button(gui, "?", "ghost", function() end, {
 		AnchorPoint = Vector2.new(0, 0),
-		Position = UDim2.new(0.5, 290, 0, 14),
+		Position = UDim2.new(0, 420, 0, 67),
 		Size = UDim2.fromOffset(44, 44),
 		Font = Ui.fonts.title,
 		TextSize = 20,
