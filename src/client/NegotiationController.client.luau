@@ -5,6 +5,11 @@
 local Players = game:GetService("Players")
 local TextChatService = game:GetService("TextChatService")
 
+-- Lobby servers have no game: the lobby hall and the Play card (LaunchController) run there.
+if workspace:GetAttribute("ServerRole") == "lobby" then
+	return
+end
+
 -- In the war room the chat follows where you stand instead (see WarRoomController).
 if workspace:GetAttribute("WarRoom") == true then
 	return

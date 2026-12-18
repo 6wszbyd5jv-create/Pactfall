@@ -15,6 +15,11 @@ local function log(...)
 	print("[Pactfall client]", ...)
 end
 
+-- Lobby servers have no game: the lobby hall and the Play card (LaunchController) run there.
+if workspace:GetAttribute("ServerRole") == "lobby" then
+	return
+end
+
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Core = Shared:WaitForChild("Core")
 local Map = require(Core:WaitForChild("Map"))

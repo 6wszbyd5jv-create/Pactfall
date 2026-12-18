@@ -4,6 +4,10 @@
 local args = { ... }
 local scenario = args[1] or "public"
 Sim.quiet = not table.find(args, "verbose")
+-- the mock is a live public server, which is a lobby; game scenarios play a match there
+if scenario ~= "lobby" and scenario ~= "reserved" then
+	Sim.workspace:SetAttribute("ServerRole", "match")
+end
 
 local passed, failed = 0, 0
 local function check(cond, msg)
@@ -230,6 +234,65 @@ elseif scenario == "queue" then
 	local r3 = Sim.remote("JoinQueue").OnServerInvoke(cat, "press")
 	check(Sim.state().phase == "orders", "game running")
 	check(r3.ok == false, "can't queue mid-game while seated")
+elseif scenario == "lobby" then
+	Sim.runScript("GameService")
+	Sim.runScript("Lobby")
+	Sim.advance(0.1)
+	check(Sim.workspace:GetAttribute("ServerRole") == "lobby", "live public server is a lobby")
+	check(Sim.workspace:FindFirstChild("PactfallLobby") ~= nil, "lobby hall built")
+	check(Sim.workspace:GetAttribute("Phase") == "lobby", "phase lobby")
+	local names = { "Ana", "Ben", "Cat", "Dee", "Eve", "Fay" }
+	local P = {}
+	for _, n in names do
+		P[n] = Sim.join(n)
+	end
+	Sim.advance(1)
+	check(P.Ana.Character ~= nil, "avatars spawn in the lobby")
+	local s0 = Sim.remote("GetState").OnServerInvoke(P.Ana)
+	check(s0.role == "lobby" and s0.phase == "lobby" and s0.inQueue == false, "lobby state")
+	local talk = Sim.workspace.PactfallLobby.Talk
+	-- friends walk into the Talk booth, two others into Silent
+	Sim.moveTo(P.Ana, -26, -26)
+	Sim.moveTo(P.Ben, -24, -24)
+	Sim.moveTo(P.Eve, 26, -26)
+	Sim.moveTo(P.Fay, 27, -27)
+	Sim.advance(4)
+	check(talk.Status.SurfaceGui:GetChildren()[1].Text == "2 / 5", "sign shows the count")
+	check(string.find(talk.Status.SurfaceGui:GetChildren()[2].Text, "Starting in") ~= nil, "sign shows the countdown")
+	Sim.moveTo(P.Cat, -28, -25) -- a third friend hops in during the countdown
+	Sim.advance(8)
+	local sa = Sim.clientState(P.Ana)
+	check(sa and sa.inQueue == true and sa.booth == "Talk" and sa.queue == "press", "booth group searching for a talk game")
+	local se = Sim.clientState(P.Eve)
+	check(se and se.inQueue == true and se.queue == "gunboat", "silent booth searching")
+	-- Fay walks out of the silent booth: the search goes on without her
+	Sim.moveTo(P.Fay, 0, 20)
+	Sim.advance(1)
+	local sf = Sim.clientState(P.Fay)
+	check(sf and sf.inQueue == false, "walking out stops your search")
+	-- Dee queues alone from the Play card
+	local r = Sim.remote("JoinQueue").OnServerInvoke(P.Dee, "gunboat")
+	check(r.ok and r.queue == "gunboat", "Play card queues on your own")
+	Sim.advance(30)
+	local byUser = {}
+	for _, t in Sim.teleports do
+		for _, pl in t.players do
+			byUser[pl.Name] = t
+		end
+	end
+	check(byUser.Ana and byUser.Ben and byUser.Cat, "the booth's friends are sent")
+	check(byUser.Ana and byUser.Ana == byUser.Ben and byUser.Ben == byUser.Cat, "friends go to the same game together")
+	check(byUser.Ana and byUser.Ana.data.queue == "press" and byUser.Ana.data.bots == 2, "talk game with 2 bots")
+	check(byUser.Eve and byUser.Dee and byUser.Eve.code == byUser.Dee.code, "silent players matched across booth and Play card")
+	check(byUser.Eve and byUser.Eve.data.queue == "gunboat" and byUser.Eve.data.bots == 3, "silent game with 3 bots")
+	check(byUser.Fay == nil, "the one who walked out stays in the lobby")
+	check(byUser.Ana and byUser.Ana.code ~= byUser.Eve.code, "talk and silent games are separate")
+	local sa2 = Sim.clientState(P.Ana)
+	check(sa2 and sa2.matchFound == true, "client told the game was found")
+	Sim.advance(1)
+	check(string.find(talk.Status.SurfaceGui:GetChildren()[1].Text, "0 / 5") ~= nil, "booth empties for the next group")
+	local board = Sim.workspace.PactfallLobby.Leaderboard.SurfaceGui
+	check(board ~= nil, "leaderboard wall")
 elseif scenario == "reserved" then
 	Sim.game.PrivateServerId = "ps-1"
 	Sim.game.PrivateServerOwnerId = 0

@@ -16,6 +16,11 @@ local TextChatService = game:GetService("TextChatService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
+-- Lobby servers have no game: the lobby hall and the Play card (LaunchController) run there.
+if workspace:GetAttribute("ServerRole") == "lobby" then
+	return
+end
+
 if workspace:GetAttribute("WarRoom") ~= true then
 	return
 end
@@ -416,7 +421,7 @@ local function renderRoom()
 	end
 	if iAmMod then
 		order += 1
-		Ui.text(roomCard, "You're the moderator: you can remove anyone. They can't come back for 30 s unless you let them in.",
+		Ui.text(roomCard, "You're the moderator: click a name on the roll call (or Kick here) to remove someone. They can't come back for 30 s unless you let them in.",
 			{ TextSize = 13, TextColor3 = Ui.colors.muted, LayoutOrder = order })
 	end
 end
