@@ -12,7 +12,8 @@
 --     .KnockButton (ProximityPrompt "KnockPrompt") outside the room
 --     .FlagSign.SurfaceGui.Flags               Frame the server fills with flags
 --     .SessionLamp                             lit while the door is shut
---     .RollCall.Plaque<1..6> (ClickDetector)   the moderator clicks a name to remove that person
+--     .MapPanel.Map<1..MAP_SLOTS> (ClickDetector, SurfaceGui "Face", attribute Faction)
+--                                              one map per power: click to invite or show out
 --   any TextLabel with attribute Clock = true  the client writes the round timer into it
 --   any ProximityPrompt with attribute MapTable = true opens the order screen (client)
 --   Workspace.WarRoom.MapTable.Top (attribute MiniatureTop) the client puts the miniature here
@@ -20,6 +21,7 @@
 local Layout = require(game:GetService("ReplicatedStorage"):WaitForChild("Shared"):WaitForChild("WarRoom"):WaitForChild("Layout"))
 
 local Builder = {}
+Builder.MAP_SLOTS = 8 -- the most powers a map can have
 
 local FLOOR = Layout.FLOOR_Y
 
@@ -412,10 +414,11 @@ local function buildRoom(parent: Instance, r: Layout.Room): Model
 		seat.CanCollide, back.CanCollide = false, false
 	end
 
-	-- the roll-call board on a side wall: one brass plaque per person inside. The moderator
-	-- clicks a plaque to remove that person (WarRoom.server checks who clicked).
+	-- the map panel on a side wall: one framed map per power (the server fills in which, and
+	-- draws a little locator map on each). Clicking a power's map invites its player here from
+	-- anywhere; if they're already inside, the moderator's click shows them out.
 	local board = Instance.new("Model")
-	board.Name = "RollCall"
+	board.Name = "MapPanel"
 	board.Parent = m
 	local alongX = ox ~= 0 -- east/west rooms: side walls run along x
 	local wallAt = if alongX then r.minZ else r.minX
@@ -426,28 +429,38 @@ local function buildRoom(parent: Instance, r: Layout.Room): Model
 		end
 		return CFrame.new(wallAt + out, y, along)
 	end
+	local function flat(w: number, h: number, d: number): Vector3
+		return if alongX then Vector3.new(w, h, d) else Vector3.new(d, h, w)
+	end
 	local face = if alongX then Enum.NormalId.Back else Enum.NormalId.Right
-	local back = part(board, "Backing", if alongX then Vector3.new(11, 7.4, 0.2) else Vector3.new(0.2, 7.4, 11), boardCF(mid, FLOOR + 6.4, 0.1), TRIM_COLOR, Enum.Material.Wood)
+	local back = part(board, "Backing", flat(13.6, 7.6, 0.2), boardCF(mid, FLOOR + 6.3, 0.1), TRIM_COLOR, Enum.Material.Wood)
 	back.CanCollide = false
-	local header = part(board, "Header", if alongX then Vector3.new(10.4, 1.2, 0.25) else Vector3.new(0.25, 1.2, 10.4), boardCF(mid, FLOOR + 9.4, 0.2), TRIM_COLOR, Enum.Material.Wood)
+	local header = part(board, "Header", flat(12.8, 1.1, 0.25), boardCF(mid, FLOOR + 9.45, 0.2), TRIM_COLOR, Enum.Material.Wood)
 	header.CanCollide = false
-	sign(header, face, "ROLL CALL", BRASS)
-	local hint = part(board, "Hint", if alongX then Vector3.new(10.4, 0.6, 0.25) else Vector3.new(0.25, 0.6, 10.4), boardCF(mid, FLOOR + 3.1, 0.2), TRIM_COLOR, Enum.Material.Wood)
+	sign(header, face, "SUMMON AN ENVOY", BRASS)
+	local hint = part(board, "Hint", flat(12.8, 0.6, 0.25), boardCF(mid, FLOOR + 2.85, 0.2), TRIM_COLOR, Enum.Material.Wood)
 	hint.CanCollide = false
-	sign(hint, face, "Moderator: click a name to remove them", PARCHMENT)
-	for i = 1, 6 do
-		local col, row = (i - 1) % 2, (i - 1) // 2
-		local along = mid + (col - 0.5) * 5
-		local plaque = part(board, "Plaque" .. i, if alongX then Vector3.new(4.6, 1.5, 0.3) else Vector3.new(0.3, 1.5, 4.6),
-			boardCF(along, FLOOR + 8.1 - row * 1.8, 0.25), BRASS, Enum.Material.Metal)
-		plaque.CanCollide = false
-		plaque:SetAttribute("Slot", i)
-		plaque:SetAttribute("UserId", 0)
-		local label = sign(plaque, face, "", Color3.fromRGB(40, 26, 16))
-		label.Name = "Name"
+	sign(hint, face, "Click a map to invite that power here. Moderator: click someone inside to show them out.", PARCHMENT)
+	for i = 1, Builder.MAP_SLOTS do
+		local col, row = (i - 1) % 4, (i - 1) // 4
+		local along = mid + (col - 1.5) * 3.1
+		local y = FLOOR + 7.6 - row * 2.75
+		local frame = part(board, "Frame" .. i, flat(2.9, 2.5, 0.25), boardCF(along, y, 0.25), BRASS, Enum.Material.Metal)
+		frame.CanCollide = false
+		local map = part(board, "Map" .. i, flat(2.6, 2.2, 0.3), boardCF(along, y, 0.3), PARCHMENT, Enum.Material.SmoothPlastic)
+		map.CanCollide = false
+		map:SetAttribute("Slot", i)
+		map:SetAttribute("Faction", "")
+		local mapGui = Instance.new("SurfaceGui")
+		mapGui.Name = "Face"
+		mapGui.Face = face
+		mapGui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		mapGui.PixelsPerStud = 60
+		mapGui.LightInfluence = 0
+		mapGui.Parent = map
 		local click = Instance.new("ClickDetector")
 		click.MaxActivationDistance = 24
-		click.Parent = plaque
+		click.Parent = map
 	end
 	local backX = cx - ox * (Layout.ROOM_DEPTH / 2 - 0.4)
 	local backZ = cz - oz * (Layout.ROOM_DEPTH / 2 - 0.4)

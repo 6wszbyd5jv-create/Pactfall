@@ -94,14 +94,17 @@ end
 local function door()
 	return room:FindFirstChild("Door")
 end
-local function plaqueFor(p)
-	for i = 1, 6 do
-		local pl = room.RollCall:FindFirstChild("Plaque" .. i)
-		if pl:GetAttribute("UserId") == p.UserId then
-			return pl
+local function mapFor(p)
+	local f = p:GetAttribute("Faction")
+	for _, m in room.MapPanel:GetChildren() do
+		if m.Name:sub(1, 3) == "Map" and m:GetAttribute("Faction") == f then
+			return m
 		end
 	end
 	return nil
+end
+local function mapStatus(p)
+	return mapFor(p).Face.Status.Text
 end
 
 -- 1. going into a room ----------------------------------------------------------------------
@@ -111,7 +114,15 @@ check(room:GetAttribute("Moderator") == A.UserId, "first in (Ada) is the moderat
 walkInto(B)
 check(inR1(B), "Ben is in room R1")
 check(room:GetAttribute("Moderator") == A.UserId, "Ada stays moderator when Ben comes in")
-check(plaqueFor(A) ~= nil and plaqueFor(B) ~= nil, "roll call shows both names")
+check(mapStatus(A) == "Here (moderator)" and mapStatus(B) == "In this room", "the wall maps show who is inside")
+check(mapStatus(C) == "Invite", "Cal's map offers an invite")
+local shown = 0
+for _, m in room.MapPanel:GetChildren() do
+	if m.Name:sub(1, 3) == "Map" and m.Transparency == 0 then
+		shown += 1
+	end
+end
+check(shown == 5, "one map per power on the wall (5 on the Fivefold)")
 
 -- 2. closing the door ----------------------------------------------------------------------
 room.Lever.LeverPrompt.Triggered:Fire(A)
@@ -142,44 +153,57 @@ check(not hears(C, A) and not hears(C, B), "Cal can't hear the room")
 check(not hears(A, C), "the room can't hear Cal")
 check(hears(S, C), "Cal and the spectator hear each other in the hall")
 
--- 4. booting from the wall -----------------------------------------------------------------
-plaqueFor(A).ClickDetector.MouseClick:Fire(B)
+-- 4. booting from the wall ----------------------------------------------------------------
+mapFor(A).ClickDetector.MouseClick:Fire(B)
 Sim.advance(0.5)
-check(inR1(A), "Ben (not moderator) can't remove Ada")
+check(inR1(A), "Ben (not moderator) can't show Ada out")
 kind, text = lastNotice(B)
-check(kind == "refused" and text:find("moderator"), "Ben is told only the moderator can remove")
-plaqueFor(B).ClickDetector.MouseClick:Fire(A)
+check(kind == "refused" and text:find("moderator"), "Ben is told only the moderator can")
+mapFor(B).ClickDetector.MouseClick:Fire(A)
 Sim.advance(0.5)
-check(not inR1(B), "Ada clicking Ben's plaque removes him")
+check(not inR1(B), "Ada clicking Ben's map shows him out")
 kind, text = lastNotice(B)
-check(kind == "kicked", "Ben is told he was removed")
+check(kind == "kicked", "Ben is told he was shown out")
 check(not members("Room_R1")[B.UserId] and members("Hall")[B.UserId], "Ben's chat moved to the hall")
 check(not hears(B, A), "Ben can't hear the room after removal")
-check(plaqueFor(B) == nil, "Ben's name is off the roll call")
+check(mapStatus(B) == "Invite", "Ben's map is back to Invite")
+walkInto(B)
+check(not inR1(B), "Ben can't walk back through the shut door")
 room.Lever.LeverPrompt.Triggered:Fire(A) -- open up again
 Sim.advance(0.5)
 check(room:GetAttribute("DoorOpen") == true, "Ada opens the door again")
 walkInto(B)
-check(not inR1(B), "Ben can't walk back in straight away")
-kind, text = lastNotice(B)
-check(kind == "refused" and text:find("removed"), "Ben is told why")
-walkToHall(B)
-Sim.advance(31)
-walkInto(B)
-check(inR1(B), "Ben can come back in after 30 s")
+check(inR1(B), "with the door open, Ben walks straight back in")
 
--- 5. knocking and letting in ---------------------------------------------------------------
+-- 5. invites from the wall -----------------------------------------------------------------
 room.Lever.LeverPrompt.Triggered:Fire(A)
 Sim.advance(0.5)
 walkToHall(C)
+mapFor(C).ClickDetector.MouseClick:Fire(B) -- anyone inside may invite
+Sim.advance(0.5)
+kind, text = lastNotice(C)
+check(kind == "invite" and text:find("Aurelia") and text:find(R1.name), "Cal gets 'Aurelia wants to speak with you in " .. R1.name .. "'")
+local before = #Sim.clientMessages(RoomNotice, C)
+mapFor(C).ClickDetector.MouseClick:Fire(B)
+Sim.advance(0.5)
+check(#Sim.clientMessages(RoomNotice, C) == before, "a second click straight away doesn't spam Cal")
+mapFor(C).ClickDetector.MouseClick:Fire(S)
+Sim.advance(0.5)
+kind = lastNotice(S)
+check(kind == "refused", "someone outside the room can't use its maps")
 room.KnockButton.KnockPrompt.Triggered:Fire(C)
 Sim.advance(0.5)
+check(inR1(C), "invited Cal's knock lets him straight in past the shut door")
+check(canRead(C, A) and hears(A, C), "Cal now shares the room's chat and voice")
+walkToHall(C)
+room.KnockButton.KnockPrompt.Triggered:Fire(C)
+Sim.advance(0.5)
+check(not inR1(C), "the invite is used up once he's been in")
 kind, text = lastNotice(A)
 check(kind == "knock" and text:find("knocking"), "Ada hears Cal knock")
 RoomAction.OnServerEvent:Fire(A, "admit", C.UserId)
 Sim.advance(0.5)
-check(inR1(C), "Ada lets Cal in")
-check(canRead(C, A) and hears(A, C), "Cal now shares the room's chat and voice")
+check(inR1(C), "Ada lets Cal in from the room card")
 
 -- 6. spectators stay out ------------------------------------------------------------------
 room.Lever.LeverPrompt.Triggered:Fire(A)

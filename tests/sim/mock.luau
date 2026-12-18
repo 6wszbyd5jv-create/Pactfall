@@ -391,6 +391,11 @@ CFrame = {
 	end,
 }
 UDim = { new = function(s, o) return { Scale = s, Offset = o } end }
+Vector2 = {
+	new = function(x, y)
+		return { X = x or 0, Y = y or 0 }
+	end,
+}
 UDim2 = {
 	new = function(xs, xo, ys, yo) return { xs, xo, ys, yo } end,
 	fromScale = function(x, y) return { x, 0, y, 0 } end,

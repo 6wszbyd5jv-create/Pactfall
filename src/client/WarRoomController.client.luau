@@ -128,6 +128,9 @@ RoomNotice.OnClientEvent:Connect(function(kind: string, text: string)
 	if kind == "knock" then
 		knockSound:Play()
 		toast(text, "brass", 6)
+	elseif kind == "invite" then
+		knockSound:Play()
+		toast(text, "brass", 10)
 	elseif kind == "kicked" or kind == "refused" then
 		toast(text, "bad", 6)
 	else
@@ -383,6 +386,8 @@ local function renderRoom()
 		{ TextSize = 14, TextColor3 = Ui.colors.muted, LayoutOrder = 2 })
 	Ui.text(roomCard, if open then "Door <b>open</b>. Pull the lever by the door to shut it."
 		else "Door <b>shut</b>. Nobody can walk in.", { TextSize = 14, LayoutOrder = 3 })
+	Ui.text(roomCard, "Want someone here? Click their map on the wall to invite them.",
+		{ TextSize = 14, TextColor3 = Ui.colors.muted, LayoutOrder = 4 })
 
 	local order = 10
 	for _, uid in splitIds(m:GetAttribute("Occupants")) do
@@ -395,7 +400,7 @@ local function renderRoom()
 		local name, f = nameOf(uid)
 		Ui.chip(row, name .. (if uid == mod then "  <font color=\"#e2b85c\">moderator</font>" else ""), colorOf(f))
 		if iAmMod and uid ~= player.UserId then
-			Ui.button(row, "Kick", "bad", function()
+			Ui.button(row, "Show out", "bad", function()
 				RoomAction:FireServer("kick", uid)
 			end, { AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 0), Size = UDim2.fromOffset(60, 28), TextSize = 13 })
 		end
@@ -422,7 +427,7 @@ local function renderRoom()
 	end
 	if iAmMod then
 		order += 1
-		Ui.text(roomCard, "You're the moderator: click a name on the roll call (or Kick here) to remove someone. They can't come back for 30 s unless you let them in.",
+		Ui.text(roomCard, "You're the moderator: click a power's map on the wall (or Show out here) to send someone out. Shut the door to keep them out.",
 			{ TextSize = 13, TextColor3 = Ui.colors.muted, LayoutOrder = order })
 	end
 end
