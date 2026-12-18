@@ -101,16 +101,16 @@ function Exhibits.soldier(parent: Instance, faction: string, color: Color3, cf: 
 	part(m, Vector3.new(1.9, 2.15, 1.0), at(0, 4.15, 0), tunic, Enum.Material.Fabric)
 	part(m, Vector3.new(2.0, 0.75, 1.06), at(0, 3.12, 0), tunic, Enum.Material.Fabric)
 	part(m, Vector3.new(2.04, 0.28, 1.1), at(0, 3.42, 0), LEATHER, Enum.Material.Leather)
-	part(m, Vector3.new(0.34, 0.24, 0.12), at(0, 3.42, -0.56), GOLD, Enum.Material.Metal)
+	part(m, Vector3.new(0.34, 0.24, 0.12), at(0, 3.42, -0.56), GOLD, Enum.Material.SmoothPlastic)
 	part(m, Vector3.new(0.24, 2.6, 0.08), at(0.1, 4.25, -0.52) * CFrame.Angles(0, 0, math.rad(-38)), LEATHER, Enum.Material.Leather)
 	for i = 0, 3 do
-		part(m, Vector3.new(0.14, 0.14, 0.14), at(-0.28, 3.8 + i * 0.42, -0.52), GOLD, Enum.Material.Metal, Enum.PartType.Ball)
+		part(m, Vector3.new(0.14, 0.14, 0.14), at(-0.28, 3.8 + i * 0.42, -0.52), GOLD, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
 	end
 	part(m, Vector3.new(1.0, 0.34, 0.8), at(0, 5.32, 0), trim)
 	for _, side in { -1, 1 } do
 		part(m, Vector3.new(0.62, 0.16, 0.86), at(side * 0.98, 5.22, 0), trim)
 		for k = -1, 1 do
-			part(m, Vector3.new(0.06, 0.3, 0.06), at(side * 1.26, 5.06, k * 0.3), GOLD, Enum.Material.Metal)
+			part(m, Vector3.new(0.06, 0.3, 0.06), at(side * 1.26, 5.06, k * 0.3), GOLD, Enum.Material.SmoothPlastic)
 		end
 	end
 	-- arms hanging at attention (the right hand holds the weapon), cuffs in the trim colour
@@ -132,17 +132,17 @@ function Exhibits.soldier(parent: Instance, faction: string, color: Color3, cf: 
 	-- the weapon, held upright at the right side
 	if ch.weapon == "spear" then
 		part(m, Vector3.new(0.18, 8.6, 0.18), at(1.3, 4.6, -0.3), WOOD, Enum.Material.Wood)
-		part(m, Vector3.new(0.4, 1.0, 0.1), at(1.3, 9.3, -0.3), STEEL, Enum.Material.Metal)
-		part(m, Vector3.new(0.6, 0.12, 0.12), at(1.3, 8.8, -0.3), GOLD, Enum.Material.Metal)
+		part(m, Vector3.new(0.4, 1.0, 0.1), at(1.3, 9.3, -0.3), STEEL, Enum.Material.SmoothPlastic)
+		part(m, Vector3.new(0.6, 0.12, 0.12), at(1.3, 8.8, -0.3), GOLD, Enum.Material.SmoothPlastic)
 	elseif ch.weapon == "sabre" then
-		part(m, Vector3.new(0.12, 3.1, 0.22), at(1.1, 5.0, -0.72) * CFrame.Angles(math.rad(-8), 0, 0), STEEL, Enum.Material.Metal)
-		part(m, Vector3.new(0.5, 0.12, 0.16), at(1.12, 3.4, -0.5), GOLD, Enum.Material.Metal)
+		part(m, Vector3.new(0.12, 3.1, 0.22), at(1.1, 5.0, -0.72) * CFrame.Angles(math.rad(-8), 0, 0), STEEL, Enum.Material.SmoothPlastic)
+		part(m, Vector3.new(0.5, 0.12, 0.16), at(1.12, 3.4, -0.5), GOLD, Enum.Material.SmoothPlastic)
 		-- scabbard on the left hip
 		part(m, Vector3.new(0.18, 2.6, 0.3), at(-1.05, 2.4, -0.2) * CFrame.Angles(math.rad(14), 0, 0), DARK, Enum.Material.Leather)
 	else
 		part(m, Vector3.new(0.28, 1.4, 0.5), at(1.52, 3.1, -0.1), WOOD, Enum.Material.Wood)
-		part(m, Vector3.new(0.18, 3.6, 0.2), at(1.52, 5.5, -0.1), DARK, Enum.Material.Metal)
-		part(m, Vector3.new(0.06, 1.1, 0.12), at(1.52, 7.85, -0.1), STEEL, Enum.Material.Metal)
+		part(m, Vector3.new(0.18, 3.6, 0.2), at(1.52, 5.5, -0.1), DARK, Enum.Material.SmoothPlastic)
+		part(m, Vector3.new(0.06, 1.1, 0.12), at(1.52, 7.85, -0.1), STEEL, Enum.Material.SmoothPlastic)
 	end
 	return m
 end
@@ -209,7 +209,7 @@ function Exhibits.nation(parent: Instance, faction: any, homeNames: { string }, 
 	end
 
 	-- hanging banner on the wall behind (local +Z is toward the wall)
-	part(m, Vector3.new(8.4, 0.5, 0.5), at(0, 25.2, 7.2), GOLD, Enum.Material.Metal)
+	part(m, Vector3.new(8.4, 0.5, 0.5), at(0, 25.2, 7.2), GOLD, Enum.Material.SmoothPlastic)
 	part(m, Vector3.new(7, 15, 0.2), at(0, 17.5, 7.4), color, Enum.Material.Fabric)
 	-- the power's flag pattern on the banner (the same designs as the board's forts)
 	local function band(size: Vector3, x: number, y: number, rot: number?)
@@ -235,20 +235,20 @@ function Exhibits.nation(parent: Instance, faction: any, homeNames: { string }, 
 	-- plinth and soldier
 	part(m, Vector3.new(5.4, 0.4, 5.4), at(0, 0.2, 0), MARBLE_DARK, Enum.Material.Marble).CanCollide = true
 	part(m, Vector3.new(4.8, 1.4, 4.8), at(0, 1.1, 0), MARBLE, Enum.Material.Marble).CanCollide = true
-	part(m, Vector3.new(5.0, 0.25, 5.0), at(0, 1.85, 0), GOLD, Enum.Material.Metal)
+	part(m, Vector3.new(5.0, 0.25, 5.0), at(0, 1.85, 0), GOLD, Enum.Material.SmoothPlastic)
 	Exhibits.soldier(m, id, color, at(0, 1.98, 0))
 
 	-- velvet rope between two brass posts
 	for _, side in { -1, 1 } do
-		part(m, Vector3.new(0.36, 3.0, 0.36), at(side * 3.6, 1.5, -3.6) * UPRIGHT, GOLD, Enum.Material.Metal, Enum.PartType.Cylinder).CanCollide = true
-		part(m, Vector3.new(1.2, 0.2, 1.2), at(side * 3.6, 0.1, -3.6), GOLD, Enum.Material.Metal)
-		part(m, Vector3.new(0.6, 0.6, 0.6), at(side * 3.6, 3.15, -3.6), GOLD, Enum.Material.Metal, Enum.PartType.Ball)
+		part(m, Vector3.new(0.36, 3.0, 0.36), at(side * 3.6, 1.5, -3.6) * UPRIGHT, GOLD, Enum.Material.SmoothPlastic, Enum.PartType.Cylinder).CanCollide = true
+		part(m, Vector3.new(1.2, 0.2, 1.2), at(side * 3.6, 0.1, -3.6), GOLD, Enum.Material.SmoothPlastic)
+		part(m, Vector3.new(0.6, 0.6, 0.6), at(side * 3.6, 3.15, -3.6), GOLD, Enum.Material.SmoothPlastic, Enum.PartType.Ball)
 		part(m, Vector3.new(3.75, 0.24, 0.24), at(side * 1.8, 2.55, -3.6) * CFrame.Angles(0, 0, side * math.rad(-9)), VELVET, Enum.Material.Fabric, Enum.PartType.Cylinder)
 	end
 
 	-- brass plaque on a lectern in front of the rope, tilted toward the reader
-	part(m, Vector3.new(0.5, 2.2, 0.5), at(0, 1.1, -5.4), GOLD, Enum.Material.Metal)
-	local plaque = part(m, Vector3.new(5.4, 3.4, 0.25), at(0, 2.8, -5.5) * CFrame.Angles(math.rad(50), 0, 0), Color3.fromRGB(214, 176, 98), Enum.Material.Metal)
+	part(m, Vector3.new(0.5, 2.2, 0.5), at(0, 1.1, -5.4), GOLD, Enum.Material.SmoothPlastic)
+	local plaque = part(m, Vector3.new(5.4, 3.4, 0.25), at(0, 2.8, -5.5) * CFrame.Angles(math.rad(50), 0, 0), Color3.fromRGB(214, 176, 98), Enum.Material.SmoothPlastic)
 	plaque.Name = "Plaque"
 	plaque.CanCollide = true
 	local g = surface(plaque, Enum.NormalId.Front, 60)
@@ -265,14 +265,27 @@ function Exhibits.nation(parent: Instance, faction: any, homeNames: { string }, 
 
 	-- a sconce on each side of the banner
 	for _, side in { -1, 1 } do
-		part(m, Vector3.new(0.4, 1.2, 0.6), at(side * 6.2, 13, 7.5), GOLD, Enum.Material.Metal)
-		local flame = part(m, Vector3.new(0.7, 1.0, 0.7), at(side * 6.2, 14.1, 7.2), Color3.fromRGB(255, 214, 150), Enum.Material.Neon, Enum.PartType.Ball)
+		part(m, Vector3.new(0.4, 1.2, 0.6), at(side * 6.2, 13, 7.5), GOLD, Enum.Material.SmoothPlastic)
+		local flame = part(m, Vector3.new(0.4, 0.6, 0.4), at(side * 6.2, 13.9, 7.2), Color3.fromRGB(255, 214, 150), Enum.Material.Neon, Enum.PartType.Ball)
 		local light = Instance.new("PointLight")
-		light.Range = 16
-		light.Brightness = 1.1
+		light.Range = 12
+		light.Brightness = 0.5
 		light.Color = Color3.fromRGB(255, 200, 140)
 		light.Parent = flame
 	end
+	-- a soft light from the hall side, so the soldier's face is lit from the front
+	local lamp = part(m, Vector3.new(0.5, 0.5, 0.5), at(0, 11, -7), GOLD)
+	lamp.Transparency = 1
+	lamp.CastShadow = false
+	local spot = Instance.new("SpotLight")
+	spot.Face = Enum.NormalId.Back
+	spot.Angle = 50
+	spot.Range = 16
+	spot.Brightness = 1.2
+	spot.Color = Color3.fromRGB(255, 236, 210)
+	spot.Shadows = false
+	spot.Parent = lamp
+	lamp.CFrame = CFrame.lookAt(at(0, 11, -7).Position, at(0, 7.5, 0).Position) * CFrame.Angles(0, math.pi, 0)
 	return m
 end
 

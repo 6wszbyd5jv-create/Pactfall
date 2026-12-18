@@ -231,7 +231,7 @@ function Painting.build(parent: Instance, cf: CFrame, width: number): Model
 	frame.Parent = model
 	local fw, depth = 2.4, 1.4
 	local function bar(size: Vector3, offset: Vector3, color: Color3)
-		local p = newPart("Part", frame, color, Enum.Material.Metal)
+		local p = newPart("Part", frame, color, Enum.Material.SmoothPlastic)
 		p.CanCollide = true
 		p.Size = size
 		p.CFrame = cf * CFrame.new(offset)
@@ -244,14 +244,14 @@ function Painting.build(parent: Instance, cf: CFrame, width: number): Model
 	end
 	for _, sx in { -1, 1 } do
 		for _, sy in { -1, 1 } do
-			local boss = newPart("Part", frame, GOLD, Enum.Material.Metal) :: Part
+			local boss = newPart("Part", frame, GOLD, Enum.Material.SmoothPlastic) :: Part
 			boss.Shape = Enum.PartType.Ball
 			boss.Size = Vector3.new(3.4, 3.4, 3.4)
 			boss.CFrame = cf * CFrame.new(sx * (width / 2 + fw / 2), sy * (height / 2 + fw / 2), -depth + 0.3)
 		end
 	end
 	-- title plate under the painting
-	local plate = newPart("Part", frame, GOLD, Enum.Material.Metal)
+	local plate = newPart("Part", frame, GOLD, Enum.Material.SmoothPlastic)
 	plate.Name = "TitlePlate"
 	plate.Size = Vector3.new(16, 2.6, 0.4)
 	plate.CFrame = cf * CFrame.new(0, -height / 2 - fw - 1.9, -0.2)
@@ -273,7 +273,7 @@ function Painting.build(parent: Instance, cf: CFrame, width: number): Model
 
 	-- two picture lights washing the canvas from above
 	for _, sx in { -0.25, 0.25 } do
-		local lampPart = newPart("Part", frame, GOLD, Enum.Material.Metal)
+		local lampPart = newPart("Part", frame, GOLD, Enum.Material.SmoothPlastic)
 		lampPart.Name = "PictureLight"
 		lampPart.Size = Vector3.new(6, 0.8, 0.8)
 		lampPart.CFrame = cf * CFrame.new(sx * width, height / 2 + fw + 0.9, -2.2)
