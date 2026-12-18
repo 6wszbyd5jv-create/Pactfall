@@ -178,7 +178,58 @@ export type Relations = {
 	enemies: { [string]: { [string]: boolean } }, -- with focus: who each power is fighting
 	leader: string?,
 	config: Diplomacy,
+	-- Caretakers play a power whose player has left ("withdrawn from negotiations"). They
+	-- take no pacts and start no wars: they grab free strongholds, guard and win back their
+	-- own homes, and fight only powers that attacked them in the last few rounds.
+	caretakers: { [string]: boolean }?,
+	-- quiet[f][g]: rounds since g last moved on (or supported an attack on) f's units or
+	-- strongholds; nil = never. Tracked for every pair, so a caretaker knows who attacked the
+	-- player it stands in for.
+	quiet: { [string]: { [string]: number } }?,
 }
+
+-- A caretaker holds a grudge until the attacker has left it alone this many rounds.
+Bot.forgiveAfter = 2
+
+-- Caretakers play carefully: they keep what the absent player built for when they return.
+Bot.caretakerPersonality = { greed = 1, caution = 1.6, noise = 1, bluff = 0.15, neutralFirst = 0 } :: Personality
+
+-- Powers that attacked `faction` in the last Bot.forgiveAfter rounds (this round counts).
+function Bot.grudges(rel: Relations, faction: string): { [string]: boolean }
+	local out = {}
+	for g, n in (rel.quiet and rel.quiet[faction]) or {} do
+		if n < Bot.forgiveAfter then
+			out[g] = true
+		end
+	end
+	return out
+end
+
+-- Who acted against whom in a round: hostile[victim][attacker] = true. A move into a
+-- power's unit or stronghold counts, and so does supporting someone else's move into one.
+local function hostileActs(lastOrders: { [string]: { any } }, before: any): { [string]: { [string]: boolean } }
+	local out: { [string]: { [string]: boolean } } = {}
+	for g, list in lastOrders do
+		for _, o in list do
+			local into: string? = nil
+			if o.type == "move" then
+				into = o.to
+			elseif o.type == "support" and o.to ~= nil and o.to ~= o.target then
+				into = o.to
+			end
+			if into then
+				local occ = before.units[into]
+				local victim = (occ and occ.faction) or before.owners[into]
+				local backsVictim = o.type == "support" and o.faction ~= nil and o.faction == victim
+				if victim and victim ~= g and not backsVictim then
+					out[victim] = out[victim] or {}
+					out[victim][g] = true
+				end
+			end
+		end
+	end
+	return out
+end
 
 local homeGapCache: { [any]: { [string]: { [string]: number } } } = setmetatable({}, { __mode = "k" }) :: any
 
@@ -307,9 +358,25 @@ end
 -- Between rounds: pacts break, leaders get ganged up on, loners find new partners.
 function Bot.updateRelations(rel: Relations, game: any, rng: Rng, lastOrders: { [string]: { any } }?, before: any?)
 	local C = rel.config
+	if lastOrders and before then
+		local quiet = rel.quiet or {}
+		rel.quiet = quiet
+		for _, row in quiet do
+			for g, n in row do
+				row[g] = n + 1
+			end
+		end
+		for victim, by in hostileActs(lastOrders, before) do
+			quiet[victim] = quiet[victim] or {}
+			for g in by do
+				quiet[victim][g] = 0
+			end
+		end
+	end
 	if not C.enabled then
 		return
 	end
+	local caretakers = rel.caretakers or {}
 	local alive = Blitz.survivors(game)
 	local isAlive = {}
 	for _, f in alive do
@@ -387,8 +454,8 @@ function Bot.updateRelations(rel: Relations, game: any, rng: Rng, lastOrders: { 
 					rel.enemies[g][f] = nil
 				end
 			end
-			-- Out of room: pick a neighbour to fight, favouring weak ones.
-			if not hasRoom(game, rel, f) and rng() < C.declare then
+			-- Out of room: pick a neighbour to fight, favouring weak ones (caretakers never do).
+			if not caretakers[f] and not hasRoom(game, rel, f) and rng() < C.declare then
 				local choices, weights, sum = {}, {}, 0
 				for _, g in alive do
 					if g ~= f and not rel.allies[f][g] and not rel.enemies[f][g] and gaps[f][g] <= C.reach then
@@ -413,7 +480,7 @@ function Bot.updateRelations(rel: Relations, game: any, rng: Rng, lastOrders: { 
 		local gaps = homeGaps(game.map)
 		local near = {}
 		for _, f in alive do
-			if f ~= rel.leader and gaps[f][rel.leader] <= C.reach + 1 then
+			if f ~= rel.leader and not caretakers[f] and gaps[f][rel.leader] <= C.reach + 1 then
 				table.insert(near, f)
 			end
 		end
@@ -421,11 +488,26 @@ function Bot.updateRelations(rel: Relations, game: any, rng: Rng, lastOrders: { 
 	end
 	local loners = {}
 	for _, f in alive do
-		if f ~= rel.leader then
+		if f ~= rel.leader and not caretakers[f] then
 			table.insert(loners, f)
 		end
 	end
 	pairUp(rel, game.map, loners, C.repact, rng, 1)
+	-- Caretakers: no pacts, and their enemies are exactly their grudges.
+	for f in caretakers do
+		for g in table.clone(rel.allies[f] or {}) do
+			breakPact(rel, f, g)
+		end
+		if isAlive[f] then
+			local enemies = {}
+			for g in Bot.grudges(rel, f) do
+				if isAlive[g] then
+					enemies[g] = true
+				end
+			end
+			rel.enemies[f] = enemies
+		end
+	end
 end
 
 -- One faction's submission for the current round of a blitz game. With `relations`, the
@@ -438,7 +520,8 @@ function Bot.submission(
 	relations: Relations?,
 	partnerOrders: { any }?
 ): { orders: { any }, builds: { any }, disbands: { string }? }
-	local P = personality or Bot.defaultPersonality
+	local caretaker = relations ~= nil and relations.caretakers ~= nil and relations.caretakers[faction] == true
+	local P = personality or (if caretaker then Bot.caretakerPersonality else Bot.defaultPersonality)
 	local map: MapLike = game.map
 	local units: Units = game.units
 	local owners: { [string]: string } = game.owners
@@ -520,10 +603,22 @@ function Bot.submission(
 			end
 		end
 	end
+	local enemies: { [string]: boolean } = (relations and relations.enemies[faction]) or {}
 	local function targetValue(at: string): number
 		local p = map.provinces[at]
 		local owner = owners[at]
 		if not p.stronghold or friendly(owner) then
+			return 0
+		end
+		if caretaker then
+			-- free strongholds, its own lost homes, and strongholds of powers it is fighting
+			if owner == nil then
+				return 10 * P.greed
+			elseif p.home == faction then
+				return 12 * P.greed
+			elseif enemies[owner] then
+				return 9 * P.greed
+			end
 			return 0
 		end
 		local v = if owner == nil then 10 elseif neutralsLeft then 9 - P.neutralFirst else 9
@@ -558,6 +653,19 @@ function Bot.submission(
 	-- Score every option for every unit.
 	type Option = { unit: string, to: string, score: number, ferry: { string }? }
 	local options: { Option } = {}
+	-- A caretaker never moves on a power it isn't fighting: not into its units, not onto its
+	-- strongholds (its own lost homes excepted).
+	local function offLimits(to: string): boolean
+		if not caretaker then
+			return false
+		end
+		local occ = units[to]
+		if occ and occ.faction ~= faction and not enemies[occ.faction] then
+			return true
+		end
+		local owner = owners[to]
+		return owner ~= nil and owner ~= faction and not enemies[owner] and map.provinces[to].home ~= faction
+	end
 	for _, at in mine do
 		local u = units[at]
 		local here = map.provinces[at]
@@ -574,7 +682,7 @@ function Bot.submission(
 		table.insert(options, { unit = at, to = at, score = holdScore + rng() * P.noise })
 		for to in adjOf(map, u.kind, at) do
 			local occupant = units[to]
-			if not (occupant and friendly(occupant.faction)) and not partnerBound[to] then
+			if not (occupant and friendly(occupant.faction)) and not partnerBound[to] and not offLimits(to) then
 				local s = targetValue(to) - 1.5 * nearestTarget(u.kind, to, to)
 				if occupant then
 					s -= 7 -- needs support, or for the defender to move away
@@ -625,7 +733,7 @@ function Bot.submission(
 			end
 			for _, to in sortedKeys(bestChain) do
 				local occupant = units[to]
-				if not (occupant and friendly(occupant.faction)) and not partnerBound[to] then
+				if not (occupant and friendly(occupant.faction)) and not partnerBound[to] and not offLimits(to) then
 					local chain = bestChain[to]
 					local s = targetValue(to) - 1.5 * nearestTarget("army", to, to) - #chain
 					if occupant then
@@ -644,7 +752,7 @@ function Bot.submission(
 	local attacks: { { to: string, value: number, from: { string } } } = {}
 	for _, t in targets do
 		local occ = units[t]
-		if occ and not friendly(occ.faction) and not partnerBound[t] then
+		if occ and not friendly(occ.faction) and not partnerBound[t] and not offLimits(t) then
 			local from = {}
 			for _, at in mine do
 				if adjOf(map, units[at].kind, at)[t] then

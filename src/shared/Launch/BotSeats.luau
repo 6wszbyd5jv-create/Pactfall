@@ -7,6 +7,15 @@
 -- it may fight. Bots follow people on the peace switch: once most surviving people are on
 -- peace, every bot switches to peace too, so bots can't keep a game going that the people
 -- want to end, nor end one the people want to keep playing.
+--
+-- Two kinds of bot seat:
+--   * A power nobody ever played this game (an empty seat at the start) gets a full bot. It
+--     plays to win, in silence ("sends no envoy").
+--   * A power whose player left, went idle or just took the seat over gets a caretaker
+--     ("Meridia has withdrawn from negotiations"). A caretaker keeps the position for the
+--     player: no pacts, no new wars, it grabs free strongholds, guards and wins back its
+--     homes, and fights back only against powers that attacked it, until they have left it
+--     alone for Bot.forgiveAfter rounds. People can read it from its moves alone.
 
 local Bot: any, Blitz: any
 if script then
@@ -31,7 +40,7 @@ function BotSeats.new(map: any, seed: number, diplomacy: any?): Controller
 	return { rng = rng, relations = Bot.newRelations(map, rng, diplomacy), before = nil }
 end
 
--- Removes every pact that involves a person's seat.
+-- Removes every pact that involves a person's seat (or a caretaker's).
 local function dropHumanPacts(rel: any, isHuman: (string) -> boolean)
 	for f, set in rel.allies do
 		for g in table.clone(set) do
@@ -45,10 +54,56 @@ local function dropHumanPacts(rel: any, isHuman: (string) -> boolean)
 	end
 end
 
+-- Marks which powers get a caretaker (see the top of this file) and keeps their pacts and
+-- enemies in line with it.
+local function setCaretakers(ctrl: Controller, game: any, isHuman: (string) -> boolean, isCaretaker: ((string) -> boolean)?)
+	local rel = ctrl.relations
+	local set = {}
+	for _, fa in game.map.def.factions do
+		if isCaretaker and isCaretaker(fa.id) then
+			set[fa.id] = true
+		end
+	end
+	rel.caretakers = set
+	dropHumanPacts(rel, function(f: string): boolean
+		return isHuman(f) or set[f] == true
+	end)
+	local alive = Blitz.survivors(game)
+	for f in set do
+		local enemies = {}
+		for g in Bot.grudges(rel, f) do
+			if table.find(alive, g) then
+				enemies[g] = true
+			end
+		end
+		rel.enemies[f] = enemies
+	end
+end
+
+-- Powers a caretaker is fighting back against, in map order.
+function BotSeats.grudges(ctrl: Controller, game: any, faction: string): { string }
+	local g = Bot.grudges(ctrl.relations, faction)
+	local alive = Blitz.survivors(game)
+	local out = {}
+	for _, fa in game.map.def.factions do
+		if g[fa.id] and table.find(alive, fa.id) then
+			table.insert(out, fa.id)
+		end
+	end
+	return out
+end
+
 -- Submissions for the bot-played factions this round. Bots choose one after another in a
 -- random order and each sees the orders its partners already chose, as in Bot.playGame.
-function BotSeats.submissions(ctrl: Controller, game: any, factions: { string }, isHuman: (string) -> boolean): { [string]: any }
-	dropHumanPacts(ctrl.relations, isHuman)
+-- `isCaretaker` says which powers get a caretaker instead of a full bot.
+function BotSeats.submissions(
+	ctrl: Controller,
+	game: any,
+	factions: { string },
+	isHuman: (string) -> boolean,
+	isCaretaker: ((string) -> boolean)?
+): { [string]: any }
+	setCaretakers(ctrl, game, isHuman, isCaretaker)
 	ctrl.before = { units = game.units, owners = game.owners }
 	local alive = Blitz.survivors(game)
 	local order = {}
@@ -132,12 +187,19 @@ end
 
 -- After the round is finished: pacts break or form and enemies are picked, from what
 -- every power (people included) did.
-function BotSeats.afterRound(ctrl: Controller, game: any, orders: { [string]: { any } }, isHuman: (string) -> boolean)
+function BotSeats.afterRound(
+	ctrl: Controller,
+	game: any,
+	orders: { [string]: { any } },
+	isHuman: (string) -> boolean,
+	isCaretaker: ((string) -> boolean)?
+)
 	if game.over then
 		return
 	end
+	setCaretakers(ctrl, game, isHuman, isCaretaker)
 	Bot.updateRelations(ctrl.relations, game, ctrl.rng, orders, ctrl.before)
-	dropHumanPacts(ctrl.relations, isHuman)
+	setCaretakers(ctrl, game, isHuman, isCaretaker)
 end
 
 return BotSeats

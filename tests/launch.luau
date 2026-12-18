@@ -242,6 +242,110 @@ test("a bot-only live game matches Bot.playGame's spread of winners", function()
 	ok(n >= 4, "at least 4 of 5 powers win some games, got " .. n)
 end)
 
+-- Withdrawn powers and caretakers ------------------------------------------------------------
+
+test("a leaver's power withdraws; the caretaker stays until someone sits down", function()
+	local t = Seats.new(FIVE, seq(1, 1, 1))
+	Seats.join(t, 10, false)
+	local f = Seats.factionOf(t, 10)
+	ok(not Seats.caretaker(t, "AUR") or f == "AUR", "a never-played seat gets a full bot")
+	ok(Seats.caretaker(t, f), "a person's own seat is cared for when the bot plays it")
+	eq(Seats.public(t)[f].withdrawn, false)
+	Seats.leave(t, 10, true, 0)
+	eq(Seats.public(t)[f].withdrawn, true)
+	ok(Seats.caretaker(t, f))
+	Seats.expire(t, 1000)
+	eq(t.seats[f].userId, nil)
+	eq(Seats.public(t)[f].withdrawn, true, "still withdrawn after the seat opens")
+	ok(Seats.caretaker(t, f), "still a caretaker, not a fresh full bot")
+	local g, how = Seats.join(t, 11, true, 4, { f }, {})
+	eq(g, f)
+	eq(how, "takeover")
+	eq(Seats.public(t)[f].withdrawn, false, "a new envoy sits down")
+	Seats.leave(t, 11, true, 0)
+	Seats.join(t, 11, true, 5)
+	eq(Seats.public(t)[f].withdrawn, false, "back at the table")
+	Seats.leave(t, 11, true, 0)
+	Seats.reshuffle(t)
+	eq(t.seats[f].withdrawn, false, "a new game starts clean")
+end)
+
+test("a caretaker holds a grudge until the attacker leaves it alone for two rounds", function()
+	local g = Blitz.newGame(fivefold, Map.initialState(fivefold))
+	local rel = Bot.newRelations(fivefold, Bot.rng(3))
+	rel.caretakers = { MER = true }
+	local merUnit
+	for at, u in g.units do
+		if u.faction == "MER" then
+			merUnit = at
+			break
+		end
+	end
+	local before = { units = g.units, owners = g.owners }
+	local hit = { ZAH = { { unit = "x", type = "move", to = merUnit } }, AUR = { { unit = "y", type = "support", target = "z", to = merUnit, faction = "MER" } } }
+	Bot.updateRelations(rel, g, Bot.rng(1), hit, before)
+	ok(rel.enemies.MER.ZAH, "attacked this round")
+	ok(not rel.enemies.MER.AUR, "supporting Meridia's own defence isn't an attack")
+	ok(next(rel.allies.MER) == nil, "caretakers take no pacts")
+	Bot.updateRelations(rel, g, Bot.rng(2), {}, before)
+	ok(rel.enemies.MER.ZAH, "one quiet round: still fighting")
+	Bot.updateRelations(rel, g, Bot.rng(3), {}, before)
+	ok(not rel.enemies.MER.ZAH, "two quiet rounds: forgiven")
+	local sup = { VOL = { { unit = "y", type = "support", target = "z", to = merUnit } } }
+	Bot.updateRelations(rel, g, Bot.rng(4), sup, before)
+	ok(rel.enemies.MER.VOL, "supporting an attack on it counts")
+end)
+
+test("caretakers start no wars: they only move on powers that attacked them", function()
+	local unprovoked, orders, attacks = 0, 0, 0
+	for s = 1, 25 do
+		local g = Blitz.newGame(fivefold, Map.initialState(fivefold))
+		local ctrl = BotSeats.new(fivefold, s * 17)
+		local all = {}
+		for _, f in fivefold.def.factions do
+			table.insert(all, f.id)
+		end
+		local function never()
+			return false
+		end
+		local function caretaker(f)
+			return f == "MER" and g.round >= 3
+		end
+		while not g.over do
+			local subs = BotSeats.submissions(ctrl, g, all, never, caretaker)
+			if caretaker("MER") then
+				ok(next(ctrl.relations.allies.MER) == nil, "no pacts")
+				local grudge = Bot.grudges(ctrl.relations, "MER")
+				for _, o in subs.MER and subs.MER.orders or {} do
+					orders += 1
+					local into = if o.type == "move" then o.to elseif o.type == "support" and o.to ~= o.target then o.to else nil
+					if into then
+						local occ = g.units[into]
+						local victim = (occ and occ.faction) or g.owners[into]
+						if victim and victim ~= "MER" then
+							attacks += 1
+							if not grudge[victim] and fivefold.provinces[into].home ~= "MER" then
+								unprovoked += 1
+							end
+						end
+					end
+				end
+			end
+			local before = { units = g.units, owners = g.owners }
+			Blitz.resolveRound(g, subs)
+			Blitz.finishRound(g, BotSeats.retreats(ctrl, g, all))
+			local o = {}
+			for f, sub in subs do
+				o[f] = sub.orders
+			end
+			BotSeats.afterRound(ctrl, g, o, never, caretaker)
+		end
+	end
+	ok(orders > 100, "caretaker gave orders")
+	ok(attacks > 0, "caretaker does fight back sometimes")
+	eq(unprovoked, 0, "unprovoked attacks")
+end)
+
 -- Matchmaker --------------------------------------------------------------------------------
 
 local function tk(id, users, queue, at, rating)

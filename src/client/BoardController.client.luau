@@ -305,10 +305,12 @@ local function renderFactions()
 	local rows = {}
 	for _, f in map.def.factions do
 		local seat = state.seatInfo and state.seatInfo[f.id]
+		-- 🏳 withdrawn from negotiations (its player left); 🔇 no envoy this game (never
+		-- played). Autopilot shows only on your own chip, so nobody learns you went idle.
 		local tag = if seat == nil then ""
-			elseif seat.autopilot then " 🤖"
-			elseif seat.bot then " 🤖"
-			elseif seat.away then " 💤"
+			elseif seat.withdrawn then " 🏳"
+			elseif seat.bot then " 🔇"
+			elseif seat.autopilot and f.id == state.you then " 🤖"
 			else ""
 		table.insert(rows, {
 			name = f.name .. tag,

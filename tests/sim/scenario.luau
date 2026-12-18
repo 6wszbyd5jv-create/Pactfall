@@ -141,11 +141,15 @@ if scenario == "public" then
 	Sim.leave(ana)
 	Sim.advance(1)
 	check(seatInfo()[anaFaction].away == true, "Ana's seat is held while she's away")
+	check(seatInfo()[anaFaction].withdrawn == true, "Ana's power has withdrawn from negotiations")
+	check(string.find(Sim.workspace:GetAttribute("Withdrawn") or "", anaFaction, 1, true) ~= nil, "the hall knows Ana's power has no envoy")
 	Sim.advance(60) -- back within the 2-minute grace
 	Sim.rejoin(ana)
 	Sim.advance(1)
 	check(ana:GetAttribute("Faction") == anaFaction, "Ana gets her own seat back")
 	check(seatInfo()[anaFaction].away == false, "and is present again")
+	check(seatInfo()[anaFaction].withdrawn == false, "and back at the table")
+	check(Sim.workspace:GetAttribute("Withdrawn") == "", "nobody is withdrawn")
 
 	-- play out the game
 	for _ = 1, 12 do
