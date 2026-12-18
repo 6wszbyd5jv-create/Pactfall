@@ -20,7 +20,6 @@ local SEA_COLOR = Color3.fromRGB(56, 132, 196)
 local LAND_COLOR = Color3.fromRGB(236, 220, 172)
 local BORDER_COLOR = Color3.fromRGB(46, 36, 26)
 local SEA_BORDER_COLOR = Color3.fromRGB(130, 186, 232)
-local NEUTRAL_RING = Color3.fromRGB(90, 76, 60)
 
 -- A gentle per-province shade so neighbouring provinces read apart.
 local function shade(base: Color3, id: string, amount: number): Color3
@@ -157,6 +156,7 @@ export type View = typeof(setmetatable(
 		centers: { [string]: Vector3 },
 		markers: { [string]: BasePart },
 		plinths: { [string]: BasePart },
+		forts: { [string]: Model },
 		pieceScale: number,
 		far: boolean,
 		disbanding: { [string]: boolean },
@@ -213,6 +213,7 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		centers = {},
 		markers = {},
 		plinths = {} :: { [string]: BasePart },
+		forts = {} :: { [string]: Model },
 		pieceScale = 1,
 		far = false,
 		disbanding = {} :: { [string]: boolean },
@@ -387,7 +388,7 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 			fort.Name = id .. "_Stronghold"
 			fort.Parent = borders
 			self.plinths[id] = ringPart
-			self.markers[id] = fort:FindFirstChild("Flag") :: BasePart
+			self.forts[id] = fort
 		end
 	end
 	BoardView.buildRoom(self)
@@ -482,9 +483,11 @@ function BoardView.setOwners(self: View, owners: { [string]: string }, factionCo
 		if cloth then
 			cloth.Color = ownerColor or Color3.fromRGB(236, 232, 222)
 		end
-		local plinth = self.plinths[id]
-		if plinth then
-			plinth.Color = ownerColor or NEUTRAL_RING
+		local fort = self.forts[id]
+		if fort and fort:GetAttribute("Owner") ~= (owners[id] or "") then
+			-- the owner's flag fills the frame; neutral forts show a little castle
+			fort:SetAttribute("Owner", owners[id] or "")
+			Figures.setMapFortOwner(fort, owners[id], ownerColor)
 		end
 	end
 end

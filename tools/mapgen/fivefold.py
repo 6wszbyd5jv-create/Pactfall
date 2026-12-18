@@ -27,7 +27,10 @@ import shapely
 from shapely.geometry import LineString, MultiPoint, Point, Polygon, box
 from shapely.ops import polygonize, polylabel, unary_union
 
-W, H = 360.0, 272.0  # board size in studs before centring
+W, H = 360.0, 272.0  # board size in generator units
+# The board is drawn SCALE times bigger than the generator's units, so names, forts and tokens
+# (fixed sizes in studs on the board) get more room without changing a single border.
+SCALE = 1.15
 
 # Powers ------------------------------------------------------------------------------
 # id, name, colour. Each power has its own shape on the board:
@@ -475,15 +478,16 @@ def mountain_features(holes):
     return feats
 
 
-LABEL_DY = 5.8                 # BoardView's default: the name sits this far below the pos
-FORT_DX, FORT_DY = -7.4, -5.2  # ... and the fort disc up and to the left
+# BoardView's fixed sizes, in studs on the board, converted to generator units
+LABEL_DY = 5.8 / SCALE                          # the name sits this far below the pos
+FORT_DX, FORT_DY = -7.4 / SCALE, -5.2 / SCALE    # ... and the fort disc up and to the left
 
 
 def _name_box(name, x, y):
     """The board's name label centred at (x, y): 2.2 studs tall, about 1.35 studs a letter,
     at most 14 wide (BoardView scales longer names down)."""
-    w = min(14.0, 1.35 * len(name))
-    return box(x - w / 2, y - 1.1, x + w / 2, y + 1.1)
+    w = min(14.0, 1.35 * len(name)) / SCALE
+    return box(x - w / 2, y - 1.1 / SCALE, x + w / 2, y + 1.1 / SCALE)
 
 
 def _best_spot(inner, shape_at, want, avoid, step=0.6):
@@ -515,7 +519,7 @@ def place_marks(p, shape, pos):
     if inner.geom_type != "Polygon":
         inner = max(inner.geoms, key=lambda g: g.area)
     x, y = pos
-    token = Point(x, y).buffer(3.2)
+    token = Point(x, y).buffer(3.2 / SCALE)
     want = (x, y + LABEL_DY)
     if _name_box(p["name"], *want).difference(inner).area < 0.05:
         label = want
@@ -525,7 +529,7 @@ def place_marks(p, shape, pos):
     if p["sc"]:
         taken = unary_union([token, _name_box(p["name"], *label).buffer(0.4)])
         want = (x + FORT_DX, y + FORT_DY)
-        disc = lambda a, b: Point(a, b).buffer(3.6, quad_segs=4)
+        disc = lambda a, b: Point(a, b).buffer(3.6 / SCALE, quad_segs=4)
         if disc(*want).difference(inner).area < 0.05 and not disc(*want).intersects(taken):
             fort = want
         else:
@@ -561,7 +565,7 @@ def triangles(poly):
 
 
 def to_studs(x, y):
-    return round(x - W / 2, 1), round(y - H / 2, 1)
+    return round((x - W / 2) * SCALE, 1), round((y - H / 2) * SCALE, 1)
 
 
 def lua_def(prov, edges):
@@ -671,7 +675,7 @@ def lua_geometry(shapes, feats):
     lines.append("\t_features = {")
     for kind, x, y, r in feats:
         sx, sy = to_studs(x, y)
-        lines.append('\t\t{ kind = "%s", x = %s, z = %s, r = %s },' % (kind, fmt(sx), fmt(sy), fmt(r)))
+        lines.append('\t\t{ kind = "%s", x = %s, z = %s, r = %s },' % (kind, fmt(sx), fmt(sy), fmt(r * SCALE)))
     lines.append("\t},")
     lines.append("}")
     return "\n".join(lines) + "\n"
@@ -718,10 +722,17 @@ def preview(prov, shapes, edges, path, holes, feats=()):
                 fontsize=8 if sea else 9, style="italic" if sea else "normal",
                 color=(0.15, 0.3, 0.5) if sea else (0.18, 0.13, 0.09), weight="normal" if sea else "bold")
         if p["sc"]:
-            # Strongholds: a big gold star, ringed in the owner's colour at the start.
-            ring = colours[p["home"]] if p["home"] else (0.25, 0.2, 0.15)
+            # Supply centres: a bronze frame; the owner's flag fills it, neutrals stay cream
             fx, fy = p.get("fort_at") or (x + FORT_DX, y + FORT_DY)
-            ax.plot(fx, fy, marker="*", ms=22, color=(0.98, 0.8, 0.2), mec=ring, mew=2.2, zorder=5)
+            rr = 3.6 / SCALE
+            ax.add_patch(matplotlib.patches.Circle((fx, fy), rr, color=(0.47, 0.36, 0.2), zorder=5))
+            ax.add_patch(matplotlib.patches.Circle((fx, fy), rr - 0.5, color=(0.98, 0.96, 0.89), zorder=5))
+            if p["home"]:
+                fw, fh = 1.62 * (rr - 0.45), 1.12 * (rr - 0.45)
+                ax.add_patch(matplotlib.patches.Rectangle((fx - fw / 2, fy - fh / 2), fw, fh, color=colours[p["home"]], zorder=6))
+                ax.add_patch(matplotlib.patches.Rectangle((fx - fw / 2, fy - fh / 6), fw, fh / 3, color=(0.96, 0.95, 0.91), zorder=6))
+            else:
+                ax.plot(fx, fy, marker="s", ms=4, color=(0.21, 0.16, 0.13), zorder=6)
         unit = None
         for fid, units in START.items():
             if pid in units:

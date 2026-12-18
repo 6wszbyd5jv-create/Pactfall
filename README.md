@@ -215,6 +215,9 @@ set the place's **max players** to the map's seat count (5 for the Fivefold).
     massif marks that suture: a packed range whose crest runs along the seam. The Norhaven isles rifted away from the west, leaving The
     Sound as a drowned rift. The southern coast is drowned river valleys (Ostra Bay, the
     Middle Sea), so it is deeply indented. The north and east coasts sit well in from the board edge.
+  - The board is drawn 15% bigger than the generator's units (SCALE), so names, forts and
+    tokens have room; the generator moves a name or fort off its default spot when it would
+    spill over a border (labelAt / fortAt).
   - Borders come from a warped Voronoi diagram; coasts get an extra fractal field so they
     are rough like real ones. Every pair of provinces that touch shares a real border of
     at least 7 studs, and no two non-neighbours come within 4 studs (no corner points).
