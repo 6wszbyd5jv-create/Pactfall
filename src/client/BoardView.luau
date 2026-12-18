@@ -97,7 +97,8 @@ local SNOW = Color3.fromRGB(246, 246, 250)
 
 -- A small mountain range of radius r on a province corner (y is the ground level): a cluster
 -- of eight-sided peaks with lit and shaded faces, snow caps and a scree base.
-function BoardView.peak(parent: Instance, at: Vector3, r: number, islet: boolean)
+-- A "ridge" peak is one of many packed over a massif: no scree disc, since rock is already there.
+function BoardView.peak(parent: Instance, at: Vector3, r: number, islet: boolean, ridge: boolean?)
 	local m = Instance.new("Model")
 	m.Name = "Peak"
 	local SIDES = 8
@@ -131,7 +132,7 @@ function BoardView.peak(parent: Instance, at: Vector3, r: number, islet: boolean
 	disc.Color = if islet then Color3.fromRGB(222, 200, 150) else Color3.fromRGB(150, 140, 120)
 	disc.Size = Vector3.new(THICK + 0.1, r * 2 + 0.8, r * 2 + 0.8)
 	disc.CFrame = CFrame.new(at.X, at.Y + 0.05, at.Z) * CFrame.Angles(0, 0, math.rad(90))
-	disc.Parent = m
+	disc.Parent = if ridge then nil else m
 	local base = Vector3.new(at.X, top, at.Z)
 	local h = r * 1.9
 	local seed = at.X * 0.37 + at.Z * 0.11
@@ -320,7 +321,7 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 	-- mountain (or a rocky islet at sea) sits on the corner so nobody reads them as touching.
 	if geometry and geometry._features then
 		for _, f in geometry._features do
-			BoardView.peak(borders, Vector3.new(f.x, if f.kind == "islet" then SEA_Y else LAND_Y, f.z), f.r, f.kind == "islet")
+			BoardView.peak(borders, Vector3.new(f.x, if f.kind == "islet" then SEA_Y else LAND_Y, f.z), f.r, f.kind == "islet", f.kind == "ridge")
 		end
 	end
 
