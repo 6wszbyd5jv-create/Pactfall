@@ -344,7 +344,16 @@ Vector3.zero = Vector3.new(0, 0, 0)
 local CF = {}
 CF.__index = CF
 local function cf(pos)
-	return setmetatable({ Position = pos, X = pos.X, Y = pos.Y, Z = pos.Z }, CF)
+	-- positions only: rotations are ignored, so every CFrame faces -Z
+	return setmetatable({
+		Position = pos,
+		X = pos.X,
+		Y = pos.Y,
+		Z = pos.Z,
+		LookVector = Vector3.new(0, 0, -1),
+		RightVector = Vector3.new(1, 0, 0),
+		UpVector = Vector3.new(0, 1, 0),
+	}, CF)
 end
 CF.__mul = function(a, b)
 	if getmetatable(b) == V3 then
