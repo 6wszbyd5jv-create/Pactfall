@@ -100,15 +100,17 @@ Ui.padding(roomCard, 12, 10)
 Ui.list(roomCard, 6)
 
 -- Notices ----------------------------------------------------------------------------------------
-local function toast(text: string, tone: string?, seconds: number?)
+local function toast(text: string, tone: string?, seconds: number?): Frame
 	local card = Ui.card(notices, {
 		BackgroundColor3 = if tone == "bad" then Color3.fromRGB(70, 30, 30) elseif tone == "brass" then Color3.fromRGB(64, 52, 28) else Ui.colors.card,
 	})
 	Ui.padding(card, 12, 8)
-	Ui.text(card, text, { TextSize = 15 })
+	Ui.list(card, 6)
+	Ui.text(card, text, { TextSize = 15, LayoutOrder = 1 })
 	task.delay(seconds or 5, function()
 		card:Destroy()
 	end)
+	return card
 end
 
 local bell = Instance.new("Sound")
@@ -124,13 +126,20 @@ knockSound.PlaybackSpeed = 0.6
 knockSound.Volume = 0.7
 knockSound.Parent = SoundService
 
-RoomNotice.OnClientEvent:Connect(function(kind: string, text: string)
+RoomNotice.OnClientEvent:Connect(function(kind: string, text: string, data: any)
 	if kind == "knock" then
 		knockSound:Play()
 		toast(text, "brass", 6)
 	elseif kind == "invite" then
 		knockSound:Play()
-		toast(text, "brass", 10)
+		local card = toast(text, "brass", 20)
+		local roomId = typeof(data) == "table" and data.roomId
+		if typeof(roomId) == "string" then
+			Ui.button(card, "Go there", "primary", function()
+				RoomAction:FireServer("accept", roomId)
+				card:Destroy()
+			end, { LayoutOrder = 2 })
+		end
 	elseif kind == "kicked" or kind == "refused" then
 		toast(text, "bad", 6)
 	else
