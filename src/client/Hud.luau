@@ -50,7 +50,7 @@ function Hud.new(parent: Instance): Hud
 	-- Everything sits at the edges so the middle of the board stays clear: the top bar,
 	-- the power list and the to-do pills run down the left edge under the profile chip.
 	top.AnchorPoint = Vector2.new(0, 0)
-	top.Position = UDim2.new(0, 14, 0, 66)
+	top.Position = UDim2.new(0, 14, 0, 118) -- below Roblox's own top bar and the profile row
 	top.Size = UDim2.fromOffset(400, 46)
 	top.BackgroundColor3 = C.bg
 	top.BackgroundTransparency = 0.08
@@ -89,7 +89,7 @@ function Hud.new(parent: Instance): Hud
 	})
 	local finalBadge = Ui.text(gui, "FINAL ROUND", {
 		AnchorPoint = Vector2.new(0, 0),
-		Position = UDim2.new(0, 470, 0, 77),
+		Position = UDim2.new(0, 470, 0, 129),
 		Size = UDim2.fromOffset(150, 24),
 		AutomaticSize = Enum.AutomaticSize.None,
 		TextXAlignment = Enum.TextXAlignment.Center,
@@ -105,7 +105,7 @@ function Hud.new(parent: Instance): Hud
 	-- Faction strip: one chip per power with its stronghold count
 	local strip = Instance.new("Frame")
 	strip.AnchorPoint = Vector2.new(0, 0)
-	strip.Position = UDim2.new(0, 14, 0, 122)
+	strip.Position = UDim2.new(0, 14, 0, 174)
 	strip.Size = UDim2.fromOffset(240, 0)
 	strip.AutomaticSize = Enum.AutomaticSize.Y
 	strip.BackgroundTransparency = 1
@@ -252,7 +252,7 @@ function Hud.new(parent: Instance): Hud
 	-- "?" help button beside the top bar, and the help card it toggles
 	local helpButton = Ui.button(gui, "?", "ghost", function() end, {
 		AnchorPoint = Vector2.new(0, 0),
-		Position = UDim2.new(0, 420, 0, 67),
+		Position = UDim2.new(0, 420, 0, 119),
 		Size = UDim2.fromOffset(44, 44),
 		Font = Ui.fonts.title,
 		TextSize = 20,

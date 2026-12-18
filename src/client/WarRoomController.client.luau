@@ -81,7 +81,7 @@ gui.Parent = player:WaitForChild("PlayerGui")
 local column = Instance.new("Frame")
 column.Name = "Column"
 column.BackgroundTransparency = 1
-column.Position = UDim2.fromOffset(12, 60)
+column.Position = UDim2.fromOffset(12, 118) -- under Roblox's top bar and the profile row
 column.Size = UDim2.new(0, 300, 1, -200)
 column.Parent = gui
 Ui.list(column, 8)
@@ -150,7 +150,8 @@ local function getControls(): any
 end
 
 local leaveButton = Ui.button(gui, "Leave table  (Q)", "primary", function() end, {
-	Position = UDim2.fromOffset(12, 12),
+	AnchorPoint = Vector2.new(1, 0),
+	Position = UDim2.new(1, -148, 0, 68), -- top right, beside the pacts button
 	Size = UDim2.fromOffset(180, 40),
 	Visible = false,
 })

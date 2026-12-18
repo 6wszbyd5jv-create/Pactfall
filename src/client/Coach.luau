@@ -178,7 +178,7 @@ function Coach.list(self: Coach, items: { Item })
 		f.BackgroundTransparency = 1
 		-- left edge, under the power list: the middle of the board stays clear
 		f.AnchorPoint = Vector2.new(0, 0)
-		f.Position = UDim2.new(0, 14, 0, 330)
+		f.Position = UDim2.new(0, 14, 0, 382)
 		f.Size = UDim2.fromOffset(0, 0)
 		f.AutomaticSize = Enum.AutomaticSize.XY
 		local l = Ui.list(f, 6)
