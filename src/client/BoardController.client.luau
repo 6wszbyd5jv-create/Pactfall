@@ -69,6 +69,13 @@ local cameraTarget: Vector3? = nil -- playback pans here
 local zoomTarget: number? = nil -- playback zooms here
 local savedZoom: number? = nil -- the player's zoom before playback, restored after
 local revealing = false -- playback is drawing the board
+-- Owners as drawn on the board. During a replay a territory keeps its old colour and flag
+-- until the units marching in have arrived.
+local shownOwners: { [string]: string }? = nil
+local function showOwners(owners: { [string]: string }?)
+	shownOwners = table.clone(owners or {})
+	view:setOwners(shownOwners :: { [string]: string }, factionColors)
+end
 
 -- In the war room the board is only "open" while the player is at the map table
 -- (WarRoomController sets the BoardOpen attribute) or while playback runs.
@@ -882,6 +889,7 @@ local speed = 1
 skipButton.Activated:Connect(function()
 	playing += 1
 	revealing = false
+	showOwners(state.owners)
 	caption.Visible = false
 	cameraTarget = nil
 	refresh()
@@ -914,6 +922,7 @@ end
 
 local function endReveal()
 	revealing = false
+	showOwners(state.owners)
 	caption.Visible = false
 	cameraTarget = nil
 	zoomTarget = savedZoom
@@ -1047,6 +1056,14 @@ playReport = function(report: any, force: boolean?)
 					if anyBounce then
 						task.delay(walkT * 0.45, Sounds.play, "drop")
 					end
+					-- the territory changes colour and flag once the winner has walked in
+					task.delay(walkT, function()
+						local now = state.owners and state.owners[province]
+						if playing == id and shownOwners and now and shownOwners[province] ~= now then
+							shownOwners[province] = now
+							view:setOwners(shownOwners, factionColors)
+						end
+					end)
 					if sc.kind == "battle" and res.dislodged[province] then
 						-- the defender is pushed out as the winner arrives
 						task.delay(walkT * 0.6, function()
@@ -1417,6 +1434,8 @@ end
 local panning = false -- middle-drag, or left-drag that started off your units
 local pressAt: string? = nil -- province pressed (not one of your units): a tap clicks it on release
 local pressPos: Vector2? = nil
+local rightPos: Vector2? = nil -- right button down: a drag pans, a click lets go of the arrow
+local lastPan: Vector2? = nil
 local dragFrom: string? = nil
 local dragStart: Vector2? = nil
 local DRAG_PIXELS = 10
@@ -1450,14 +1469,12 @@ UserInputService.InputBegan:Connect(function(input, processed)
 			pressAt, pressPos = id, pos
 		end
 	elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
-		-- right-click lets go of the aimed arrow
-		if builder.selected then
-			builder:cancel()
-			view:aim(nil, nil)
-			refresh()
-		end
+		-- right-drag pans the map; a right-click (no drag) lets go of the aimed arrow
+		rightPos = Vector2.new(input.Position.X, input.Position.Y)
+		lastPan = rightPos
 	elseif input.UserInputType == Enum.UserInputType.MouseButton3 then
 		panning = true
+		lastPan = Vector2.new(input.Position.X, input.Position.Y)
 	elseif input.KeyCode == Enum.KeyCode.Escape then
 		buildKind, disbandMode = nil, false
 		builder:cancel()
@@ -1479,6 +1496,14 @@ end)
 UserInputService.InputEnded:Connect(function(input)
 	if input.UserInputType == Enum.UserInputType.MouseButton3 then
 		panning = false
+	elseif input.UserInputType == Enum.UserInputType.MouseButton2 and rightPos then
+		local wasPan = panning
+		panning, rightPos = false, nil
+		if not wasPan and builder.selected and builder.choices == nil then
+			builder:cancel()
+			view:aim(nil, nil)
+			refresh()
+		end
 	elseif (input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch) and pressPos then
 		local wasPan = panning
 		local id = pressAt
@@ -1516,14 +1541,20 @@ UserInputService.InputChanged:Connect(function(input, processed)
 		zoom = math.clamp(zoom - input.Position.Z * zoom * 0.12, 25, 400)
 		zoomTarget = nil
 		savedZoom = nil
-	elseif (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) and pressPos and not panning then
+	elseif (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) and (pressPos or rightPos) and not panning then
 		local pos = Vector2.new(input.Position.X, input.Position.Y)
-		if (pos - (pressPos :: Vector2)).Magnitude > DRAG_PIXELS then
+		if (pos - ((pressPos or rightPos) :: Vector2)).Magnitude > DRAG_PIXELS then
 			panning = true
+			lastPan = pos
 		end
 	elseif (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) and panning then
+		-- move by the change in cursor position (the map stays under the cursor)
+		local pos = Vector2.new(input.Position.X, input.Position.Y)
+		local d = pos - (lastPan or pos)
+		lastPan = pos
 		cameraTarget = nil
-		focus -= Vector3.new(input.Delta.X, 0, input.Delta.Y) * zoom * 0.0023
+		local px = zoom * 1.54 / math.max(camera.ViewportSize.Y, 1) -- studs per pixel
+		focus -= Vector3.new(d.X, 0, d.Y) * px
 	end
 	-- idle hover: brighten the province under the mouse
 	if not dragFrom and not revealing and input.UserInputType == Enum.UserInputType.MouseMovement then
@@ -1554,7 +1585,11 @@ RunService.RenderStepped:Connect(function()
 	end
 	local sel = builder.selected
 	local from = dragFrom or (if sel and builder.mode == "move" and state.phase == "orders" then sel else nil)
-	if from and not revealing then
+	local pending = builder.choices and builder.choices[1] and builder.choices[1].orders[1]
+	if sel and pending and pending.to and not revealing then
+		-- the attack-or-support menu is open: keep the arrow on the target it was dropped on
+		view:aim(sel, view:centerOf(pending.to), if state.you then factionColors[state.you] else nil, true)
+	elseif from and not revealing then
 		local m = UserInputService:GetMouseLocation()
 		local over = landing(from, nil, false)
 		local point: Vector3?
@@ -1608,7 +1643,11 @@ local function applyState(s: any)
 	else
 		builder.units = s.units
 	end
-	view:setOwners(s.owners, factionColors)
+	local rep = s.lastReport
+	local replayComing = rep ~= nil and rep.resolution ~= nil and rep.round ~= lastPlayed and reportStart[rep.round] ~= nil
+	if shownOwners == nil or not (replayComing or revealing) then
+		showOwners(s.owners)
+	end
 	refresh()
 	renderTop()
 	if s.lastReport then

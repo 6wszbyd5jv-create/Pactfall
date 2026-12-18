@@ -523,33 +523,42 @@ function Figures.setMapFortOwner(m: Model, faction: string?, color: Color3?)
 	local trim = rgb(ch.trim)
 	local r = (m:GetAttribute("R") :: number?) or 3.6
 	local ri = r - 0.45
-	local w, h = 1.62 * ri, 1.12 * ri -- fits inside the round frame
 	local ring = m:FindFirstChild("Ring") :: BasePart
 	local at = ring.Position - Vector3.new(0, 0.07, 0)
 	local top = CFrame.new(at) * CFrame.new(0, 0.22, 0)
 	local f = Instance.new("Model")
 	f.Name = "Flag"
 	f.Parent = m
-	local edge = color:Lerp(Color3.new(0, 0, 0), 0.35)
-	part(f, nil, Vector3.new(w + 0.3, 0.08, h + 0.3), top * CFrame.new(0, -0.02, 0), edge)
-	part(f, nil, Vector3.new(w, 0.1, h), top, color)
-	local y = 0.08
-	local t = h * 0.22
-	if ch.flag == "cross" then
-		-- a Nordic cross, set toward the hoist
-		part(f, nil, Vector3.new(w, 0.1, t), top * CFrame.new(0, y, 0), trim)
-		part(f, nil, Vector3.new(t, 0.1, h), top * CFrame.new(-w * 0.18, y, 0), trim)
-	elseif ch.flag == "pale" then
-		part(f, nil, Vector3.new(w / 3, 0.1, h), top * CFrame.new(0, y, 0), trim)
-	elseif ch.flag == "bend" then
-		local len = math.sqrt(w * w + h * h) - t * 1.5 -- keep the band's corners inside the flag
-		part(f, nil, Vector3.new(len, 0.1, t), top * CFrame.new(0, y, 0) * CFrame.Angles(0, math.atan2(h, w), 0), trim)
-	elseif ch.flag == "stripes" then
-		for _, z in { -h / 3, h / 3 } do
-			part(f, nil, Vector3.new(w, 0.1, h / 6), top * CFrame.new(0, y, z), trim)
+	-- Round like a Diplomacy supply-centre token: the field fills the whole circle and the
+	-- pattern is a bold band through the centre, clipped to the circle (each band is built
+	-- from thin slices, each as long as the circle is wide at that slice).
+	cylinder(f, 0.1, ri * 2, top, color)
+	local function band(offset: number, thick: number, angle: number)
+		local slices = 6
+		local frame = top * CFrame.new(0, 0.07, 0) * CFrame.Angles(0, angle, 0)
+		for i = 0, slices - 1 do
+			local z0 = offset - thick / 2 + thick * i / slices
+			local z1 = z0 + thick / slices
+			local far = math.max(math.abs(z0), math.abs(z1))
+			if far < ri then
+				local len = 2 * math.sqrt(ri * ri - far * far)
+				part(f, nil, Vector3.new(len, 0.1, thick / slices + 0.02), frame * CFrame.new(0, 0, (z0 + z1) / 2), trim)
+			end
 		end
+	end
+	local t = ri * 0.42
+	if ch.flag == "cross" then
+		band(0, t, 0)
+		band(0, t, math.rad(90))
+	elseif ch.flag == "pale" then
+		band(0, ri * 0.7, math.rad(90))
+	elseif ch.flag == "bend" then
+		band(0, t, math.rad(-35))
+	elseif ch.flag == "stripes" then
+		band(-ri * 0.5, ri * 0.3, 0)
+		band(ri * 0.5, ri * 0.3, 0)
 	else -- fess: one band across the middle
-		part(f, nil, Vector3.new(w, 0.1, h / 3), top * CFrame.new(0, y, 0), trim)
+		band(0, ri * 0.62, 0)
 	end
 end
 
