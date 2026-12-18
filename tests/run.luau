@@ -658,6 +658,19 @@ test("blitz: disbands use the player's picks, then the units farthest from home"
 	eq(g.units.FRG.faction, "VEL")
 end)
 
+test("blitz: a player can disband any of their units in any round", function()
+	local g = buildScene()
+	local rep = Blitz.resolveRound(g, {
+		VEL = sub({ "WOL - STN" }, nil, { "WOL", "STN" }), -- STN is SUN's: ignored
+	})
+	eq(#rep.disbands, 1)
+	eq(rep.disbands[1].at, "WOL")
+	eq(rep.disbands[1].auto, false)
+	eq(g.units.WOL, nil)
+	eq(g.units.STN.faction, "SUN", "the disbanded unit's move is dropped")
+	eq(#rep.builds, 1, "the owed build is still placed")
+end)
+
 test("blitz: ferries only through your own fleets, along a full chain", function()
 	local g = blitzGame(
 		{ VHA = "VEL A", NGS = "VEL F", HDP = "VEL F", WOL = "KES A" },

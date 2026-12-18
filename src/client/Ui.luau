@@ -22,12 +22,13 @@ Ui.colors = {
 }
 
 Ui.fonts = {
-	title = Enum.Font.FredokaOne,
-	bold = Enum.Font.GothamBold,
-	medium = Enum.Font.GothamMedium,
-	body = Enum.Font.Gotham,
+	-- Builder Sans: Roblox's own UI face, clear at small sizes and on phones
+	title = Enum.Font.BuilderSansExtraBold,
+	bold = Enum.Font.BuilderSansBold,
+	medium = Enum.Font.BuilderSansMedium,
+	body = Enum.Font.BuilderSansMedium,
 	mono = Enum.Font.RobotoMono,
-	button = Enum.Font.FredokaOne,
+	button = Enum.Font.BuilderSansBold,
 }
 
 local Sounds = require(script.Parent:WaitForChild("Sounds"))

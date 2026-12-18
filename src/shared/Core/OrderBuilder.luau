@@ -133,6 +133,29 @@ function OrderBuilder.setMode(self: Builder, mode: Mode)
 	self.message = self:hint()
 end
 
+-- Only a fleet at sea can carry an army.
+function OrderBuilder.canFerry(self: Builder, at: string?): boolean
+	local u = at and self.units[at]
+	return u ~= nil and u.kind == "fleet" and self.map.provinces[at :: string].kind == "sea"
+end
+
+-- Mark (or unmark) one of your own units to be disbanded this round. Its order is dropped.
+function OrderBuilder.disbandSelected(self: Builder)
+	local at = self.selected
+	if at == nil then
+		return
+	end
+	if self.disbands[at] then
+		self.disbands[at] = nil
+		self.message = pn(self.map, at) .. " will not be disbanded."
+	else
+		self.disbands[at] = true
+		self.orders[at] = nil
+		self.message = pn(self.map, at) .. " will be disbanded."
+	end
+	self.selected, self.mode, self.target = nil, "move", nil
+end
+
 function OrderBuilder.holdSelected(self: Builder)
 	if self.selected then
 		self.orders[self.selected] = { unit = self.selected, type = "hold" }

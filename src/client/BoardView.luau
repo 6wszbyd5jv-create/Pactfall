@@ -7,12 +7,10 @@ BoardView.__index = BoardView
 
 local Shared = game:GetService("ReplicatedStorage"):WaitForChild("Shared")
 local Figures = require(Shared:WaitForChild("Figures"))
-local Characters = require(Shared:WaitForChild("Characters"))
 
 local LAND_Y, SEA_Y = 1.0, 0.0
 -- The camera looks straight down, so figures and forts lean back toward it (top toward the
 -- top of the screen) like standees; a fleet leans less.
-local LEAN = { army = math.rad(52), fleet = math.rad(28), fort = math.rad(42) }
 local function leaned(pos: Vector3, lean: number, yaw: number): CFrame
 	return CFrame.new(pos) * CFrame.Angles(-lean, 0, 0) * CFrame.Angles(0, yaw, 0)
 end
@@ -22,7 +20,6 @@ local SEA_COLOR = Color3.fromRGB(56, 132, 196)
 local LAND_COLOR = Color3.fromRGB(236, 220, 172)
 local BORDER_COLOR = Color3.fromRGB(46, 36, 26)
 local SEA_BORDER_COLOR = Color3.fromRGB(130, 186, 232)
-local NEUTRAL_PLINTH = Color3.fromRGB(250, 244, 228)
 local NEUTRAL_RING = Color3.fromRGB(90, 76, 60)
 
 -- A gentle per-province shade so neighbouring provinces read apart.
@@ -160,50 +157,42 @@ export type View = typeof(setmetatable(
 		plinths: { [string]: BasePart },
 		pieceScale: number,
 		far: boolean,
-		fortTokens: { [string]: BillboardGui },
+		disbanding: { [string]: boolean },
 	},
 	BoardView
 ))
 
--- Tokens: from afar every unit and fort is a round badge of a fixed size on screen, so the
--- whole board reads at a glance. Close up (and in replays) the 3D figures take over.
-local function badge(parent: Instance, size: number, fill: Color3, ring: Color3, icon: string, lift: number): BillboardGui
-	local gui = Instance.new("BillboardGui")
-	gui.Name = "Token"
-	gui.Size = UDim2.fromOffset(size, size)
-	gui.StudsOffsetWorldSpace = Vector3.new(0, lift, 0)
-	gui.LightInfluence = 0
-	-- depth-tested, so order arrows (which arc above) are drawn over the tokens
-	gui.AlwaysOnTop = false
-	gui.Enabled = false
-	gui.Parent = parent
-	local disc = Instance.new("TextLabel")
-	disc.Size = UDim2.fromScale(1, 1)
-	disc.BackgroundColor3 = fill
-	disc.Text = icon
-	disc.TextScaled = true
-	disc.Font = Enum.Font.FredokaOne
-	disc.TextColor3 = Color3.new(1, 1, 1)
-	disc.Parent = gui
-	local pad = Instance.new("UIPadding")
-	local k = UDim.new(0.18, 0)
-	pad.PaddingLeft, pad.PaddingRight, pad.PaddingTop, pad.PaddingBottom = k, k, k, k
-	pad.Parent = disc
-	local corner = Instance.new("UICorner")
-	corner.CornerRadius = UDim.new(0.5, 0)
-	corner.Parent = disc
-	local stroke = Instance.new("UIStroke")
-	stroke.Thickness = math.max(2, size / 14)
-	stroke.Color = ring
-	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
-	stroke.Parent = disc
-	return gui
+-- A big red cross over a unit marked to be disbanded.
+function BoardView.crossOut(piece: Model)
+	local root = piece.PrimaryPart
+	if root == nil then
+		return
+	end
+	for _, a in { 45, -45 } do
+		local q = Instance.new("Part")
+		q.Name = "Disband"
+		q.Anchored, q.CanCollide, q.CanQuery, q.CastShadow = true, false, false, false
+		q.Material = Enum.Material.SmoothPlastic
+		q.Color = Color3.fromRGB(220, 50, 50)
+		q.Size = Vector3.new(1.3, 0.3, 10)
+		q.CFrame = root.CFrame * CFrame.new(0, 2.1, 0) * CFrame.Angles(0, math.rad(a), 0)
+		q.Parent = piece
+	end
 end
 
-local function setFigureVisible(model: Instance, visible: boolean)
-	for _, q in model:GetDescendants() do
-		if q:IsA("BasePart") then
-			q.LocalTransparencyModifier = if visible then 0 else 1
+-- Units marked to be disbanded this round get a red cross.
+function BoardView.setDisbands(self: View, set: { [string]: boolean })
+	self.disbanding = table.clone(set)
+	for at, piece in self.pieces do
+		local has = piece:FindFirstChild("Disband") ~= nil
+		if set[at] and not has then
+			BoardView.crossOut(piece)
+		elseif not set[at] and has then
+			for _, q in piece:GetChildren() do
+				if q.Name == "Disband" then
+					q:Destroy()
+				end
+			end
 		end
 	end
 end
@@ -224,7 +213,7 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		plinths = {} :: { [string]: BasePart },
 		pieceScale = 1,
 		far = false,
-		fortTokens = {} :: { [string]: BillboardGui },
+		disbanding = {} :: { [string]: boolean },
 	}, BoardView)
 	self.unitFolder.Name = "Units"
 	self.unitFolder.Parent = root
@@ -335,25 +324,6 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		end
 	end
 
-	-- Fort style: a home stronghold is built in its power's style; a neutral one borrows the
-	-- style of the nearest home stronghold, so each region looks of a piece.
-	local function fortStyle(id: string): string
-		local p = map.provinces[id]
-		local home = p.home
-		if home == nil then
-			local best = math.huge
-			for other, q in map.provinces do
-				if q.home and self.centers[other] and self.centers[id] then
-					local d = (self.centers[other] - self.centers[id]).Magnitude
-					if d < best then
-						best, home = d, q.home
-					end
-				end
-			end
-		end
-		return Characters.get(home or id).fort
-	end
-
 	-- Labels (sized in studs, so they scale with zoom) and stronghold forts.
 	for id, p in map.provinces do
 		local anchor = Instance.new("Part")
@@ -373,7 +343,7 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		local text = Instance.new("TextLabel")
 		text.Size = UDim2.fromScale(1, 1)
 		text.BackgroundTransparency = 1
-		text.Font = if p.kind == "sea" then Enum.Font.GothamMedium else Enum.Font.GothamBold
+		text.Font = if p.kind == "sea" then Enum.Font.BuilderSansBold else Enum.Font.BuilderSansExtraBold
 		text.TextScaled = true
 		text.Text = if p.kind == "sea" then string.upper(p.name or id) else (p.name or id)
 		text.TextColor3 = if p.kind == "sea" then Color3.fromRGB(240, 248, 255) else Color3.fromRGB(44, 34, 24)
@@ -382,29 +352,12 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		text.TextTransparency = if p.kind == "sea" then 0.15 else 0
 		text.Parent = gui
 		if p.stronghold then
-			-- A little fort in the style of the lands it stands in, flying its owner's flag.
-			local style = fortStyle(id)
-			local fort, cloth = Figures.fort(style, self.centers[id] + Vector3.new(-7.4, 0, -5.2))
-			fort:ScaleTo(1.5)
-			local fortAt = self.centers[id] + Vector3.new(-7.4, 0, -5.2)
-			fort.WorldPivot = CFrame.new(fortAt)
-			fort:PivotTo(leaned(fortAt, LEAN.fort, 0))
+			-- printed on the map: a disc ringed in the owner's colour with a castle on it
+			local fort, ringPart = Figures.mapFort(self.centers[id] + Vector3.new(-7.4, 0, -5.2), 3.6)
 			fort.Name = id .. "_Stronghold"
-			-- a round plinth in the owner's colour under the fort: ownership reads from afar
-			local plinth = Instance.new("Part")
-			plinth.Name = "Plinth"
-			plinth.Shape = Enum.PartType.Cylinder
-			plinth.Anchored, plinth.CanCollide, plinth.CanQuery, plinth.CastShadow = true, false, false, false
-			plinth.Material = Enum.Material.SmoothPlastic
-			plinth.Color = NEUTRAL_PLINTH
-			plinth.Size = Vector3.new(0.5, 11.5, 11.5)
-			plinth.CFrame = CFrame.new(self.centers[id] + Vector3.new(-7.4, 0.2, -5.2)) * CFrame.Angles(0, 0, math.rad(90))
-			plinth.Parent = fort
-			self.plinths[id] = plinth
 			fort.Parent = borders
-			self.markers[id] = cloth
-			-- the fort's token: a cream disc ringed in the owner's colour
-			self.fortTokens[id] = badge(plinth, 30, Color3.fromRGB(250, 244, 228), NEUTRAL_RING, "🏰", 0.5)
+			self.plinths[id] = ringPart
+			self.markers[id] = fort:FindFirstChild("Flag") :: BasePart
 		end
 	end
 	BoardView.buildRoom(self)
@@ -501,18 +454,7 @@ function BoardView.setOwners(self: View, owners: { [string]: string }, factionCo
 		end
 		local plinth = self.plinths[id]
 		if plinth then
-			plinth.Color = ownerColor or NEUTRAL_PLINTH
-		end
-		local token = self.fortTokens[id]
-		if token then
-			local stroke = token:FindFirstChildWhichIsA("UIStroke", true)
-			local disc = token:FindFirstChildOfClass("TextLabel")
-			if stroke then
-				stroke.Color = ownerColor or NEUTRAL_RING
-			end
-			if disc then
-				disc.BackgroundColor3 = if ownerColor then ownerColor:Lerp(Color3.new(1, 1, 1), 0.65) else Color3.fromRGB(250, 244, 228)
-			end
+			plinth.Color = ownerColor or NEUTRAL_RING
 		end
 	end
 end
@@ -535,24 +477,8 @@ end
 -- Units with ghost = true (hidden builds not yet placed) are drawn see-through.
 -- far = true shows tokens and hides the figures; false the other way round.
 function BoardView.setFar(self: View, far: boolean)
-	if self.far == far then
-		return
-	end
+	-- tokens are the style at every zoom now; kept so callers needn't change
 	self.far = far
-	for _, piece in self.pieces do
-		setFigureVisible(piece, not far)
-		local t = piece:FindFirstChild("Token", true) :: BillboardGui?
-		if t then
-			t.Enabled = far
-		end
-	end
-	for _, f in self.fortTokens do
-		f.Enabled = far
-		local fort = f.Parent and f.Parent.Parent
-		if fort then
-			setFigureVisible(fort, not far)
-		end
-	end
 end
 
 function BoardView.setUnits(self: View, units: { [string]: { faction: string, kind: string, ghost: boolean? } }, factionColors: { [string]: Color3 })
@@ -564,26 +490,18 @@ function BoardView.setUnits(self: View, units: { [string]: { faction: string, ki
 			continue
 		end
 		local color = factionColors[u.faction] or Color3.new(1, 1, 1)
-		local piece = if u.kind == "fleet" then Figures.fleet(u.faction, color, c, math.rad(235)) else Figures.army(u.faction, color, c)
+		local piece = Figures.token(u.kind, color, c, u.ghost)
 		piece.Name = at
-		piece:SetAttribute("BaseScale", if u.kind == "fleet" then 1.5 else 1)
-		piece:ScaleTo((if u.kind == "fleet" then 1.5 else 1) * self.pieceScale)
-		local yaw0 = if u.kind == "fleet" then math.rad(235) else math.pi
-		local lean = if u.kind == "fleet" then LEAN.fleet else LEAN.army
-		piece:SetAttribute("Yaw", yaw0)
-		piece:SetAttribute("Lean", lean)
-		piece:PivotTo(leaned(c, lean, yaw0))
+		piece:SetAttribute("BaseScale", 1)
+		piece:ScaleTo(self.pieceScale)
+		piece:SetAttribute("Yaw", 0)
+		piece:SetAttribute("Lean", 0)
+		piece:SetAttribute("NoTurn", true)
 		if u.ghost then
-			-- a fresh build: see-through until it lands, with a NEW tag
-			for _, q in piece:GetDescendants() do
-				if q:IsA("BasePart") and q.Name ~= "Root" then
-					q.Transparency = 0.45
-				end
-			end
 			local tag = Instance.new("BillboardGui")
 			tag.Name = "NewTag"
 			tag.Size = UDim2.new(4.4, 0, 1.8, 0)
-			tag.StudsOffsetWorldSpace = Vector3.new(0, 8.5, 0)
+			tag.StudsOffsetWorldSpace = Vector3.new(0, 3, -5.6)
 			tag.LightInfluence = 0
 			tag.AlwaysOnTop = true
 			tag.Parent = piece.PrimaryPart or piece
@@ -591,7 +509,7 @@ function BoardView.setUnits(self: View, units: { [string]: { faction: string, ki
 			pill.Size = UDim2.fromScale(1, 1)
 			pill.BackgroundColor3 = Color3.fromRGB(255, 206, 64)
 			pill.TextColor3 = Color3.fromRGB(60, 36, 10)
-			pill.Font = Enum.Font.FredokaOne
+			pill.Font = Enum.Font.BuilderSansExtraBold
 			pill.TextScaled = true
 			pill.Text = "NEW"
 			pill.Parent = tag
@@ -603,25 +521,9 @@ function BoardView.setUnits(self: View, units: { [string]: { faction: string, ki
 			stroke.Color = Color3.fromRGB(255, 255, 255)
 			stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
 			stroke.Parent = pill
-			-- bob the tag so it catches the eye
-			task.spawn(function()
-				local t0 = os.clock()
-				while tag.Parent do
-					tag.StudsOffsetWorldSpace = Vector3.new(0, 8.5 + math.sin((os.clock() - t0) * 4) * 0.5, 0)
-					task.wait()
-				end
-			end)
 		end
-		local root = piece.PrimaryPart
-		if root then
-			local token = badge(root, 46, color, if u.ghost then Color3.fromRGB(255, 206, 64) else Color3.new(1, 1, 1), if u.kind == "fleet" then "⚓" else "⚔", 1.5)
-			token.Enabled = self.far
-			if u.ghost then
-				(token:FindFirstChildOfClass("TextLabel") :: TextLabel).BackgroundTransparency = 0.35
-			end
-		end
-		if self.far then
-			setFigureVisible(piece, false)
+		if self.disbanding[at] then
+			BoardView.crossOut(piece)
 		end
 		piece.Parent = self.unitFolder
 		self.pieces[at] = piece
@@ -646,6 +548,9 @@ function BoardView.animateMove(self: View, from: string, to: string, seconds: nu
 	local flat = Vector3.new(delta.X, 0, delta.Z)
 	local face = if flat.Magnitude > 0.01 then math.atan2(-flat.X, -flat.Z) else 0
 	local rest = piece:GetAttribute("Yaw") :: number? or 0
+	if piece:GetAttribute("NoTurn") then
+		face = rest
+	end
 	local lean = piece:GetAttribute("Lean") :: number? or 0
 	local limbs: { { part: BasePart, rel: CFrame, hinge: Vector3, swing: number } } = {}
 	for _, q in piece:GetDescendants() do
@@ -785,7 +690,7 @@ function BoardView.attention(self: View, ids: { string }, icon: string?)
 		disc.Size = UDim2.fromOffset(40, 40)
 		disc.BackgroundColor3 = GOLD
 		disc.Text = icon or "!"
-		disc.Font = Enum.Font.FredokaOne
+		disc.Font = Enum.Font.BuilderSansExtraBold
 		disc.TextSize = 28
 		disc.TextColor3 = Color3.fromRGB(70, 42, 8)
 		disc.ZIndex = 2

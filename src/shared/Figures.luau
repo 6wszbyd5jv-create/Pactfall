@@ -415,4 +415,90 @@ function Figures.fort(style: string, at: Vector3, yaw: number?): (Model, BasePar
 	return m, cloth
 end
 
+-- Board tokens -----------------------------------------------------------------------------
+-- Chunky game-piece chips seen from straight above: a dark edge, a disc in the power's
+-- colour, a white ring and a raised white icon (crossed swords for an army, a ship for a
+-- fleet). Flat and bold, so colour and kind read at any zoom. Origin at the bottom centre.
+local CHIP_R = 4.6
+local WHITE = Color3.fromRGB(255, 255, 255)
+
+local function bar(m: Model, len: number, wide: number, tall: number, cf: CFrame, color: Color3): Part
+	return part(m, nil, Vector3.new(wide, tall, len), cf, color)
+end
+
+function Figures.token(kind: string, color: Color3, at: Vector3, ghost: boolean?): Model
+	local m = Instance.new("Model")
+	m.Name = "Token"
+	local base = CFrame.new(at)
+	root(m, base)
+	local edge = color:Lerp(Color3.new(0, 0, 0), 0.45)
+	cylinder(m, 1.1, CHIP_R * 2, base * CFrame.new(0, 0.55, 0), edge)
+	cylinder(m, 0.4, CHIP_R * 2 - 0.5, base * CFrame.new(0, 1.2, 0), color)
+	-- white ring (a white disc with a coloured disc on top)
+	cylinder(m, 0.06, CHIP_R * 2 - 1.3, base * CFrame.new(0, 1.43, 0), if ghost then Color3.fromRGB(255, 206, 64) else WHITE)
+	cylinder(m, 0.08, CHIP_R * 2 - 2.2, base * CFrame.new(0, 1.46, 0), color)
+	local top = base * CFrame.new(0, 1.56, 0)
+	local ic = if ghost then Color3.fromRGB(255, 230, 150) else WHITE
+	if kind == "fleet" then
+		-- hull (a trapezoid: a bar with two wedge ends), mast, sail, pennant
+		bar(m, 2.6, 0.9, 0.22, top * CFrame.new(0, 0, 1.2) * CFrame.Angles(0, math.rad(90), 0), ic)
+		triangle(m, (top * CFrame.new(-1.3, 0, 0.75)).Position, (top * CFrame.new(-2.1, 0, 0.75)).Position, (top * CFrame.new(-1.3, 0, 1.65)).Position, ic, 0.22)
+		triangle(m, (top * CFrame.new(1.3, 0, 0.75)).Position, (top * CFrame.new(2.1, 0, 0.75)).Position, (top * CFrame.new(1.3, 0, 1.65)).Position, ic, 0.22)
+		bar(m, 3.0, 0.28, 0.22, top * CFrame.new(0, 0, -0.85), ic)
+		triangle(m, (top * CFrame.new(0.3, 0, -2.2)).Position, (top * CFrame.new(0.3, 0, 0.35)).Position, (top * CFrame.new(1.8, 0, 0.35)).Position, ic, 0.22)
+		triangle(m, (top * CFrame.new(-0.3, 0, -1.6)).Position, (top * CFrame.new(-0.3, 0, 0.35)).Position, (top * CFrame.new(-1.3, 0, 0.35)).Position, ic, 0.22)
+	else
+		-- two crossed swords: blade, crossguard, pommel
+		for _, a in { 1, -1 } do
+			local sw = top * CFrame.Angles(0, math.rad(45) * a, 0)
+			bar(m, 3.6, 0.42, 0.22, sw * CFrame.new(0, 0, -0.45), ic)
+			bar(m, 0.34, 1.5, 0.24, sw * CFrame.new(0, 0, 1.35), ic)
+			bar(m, 0.8, 0.3, 0.22, sw * CFrame.new(0, 0, 1.9), ic)
+			cylinder(m, 0.24, 0.55, sw * CFrame.new(0, 0, 2.35), ic)
+		end
+	end
+	if ghost then
+		for _, q in m:GetDescendants() do
+			if q:IsA("BasePart") and q.Name ~= "Root" then
+				q.Transparency = 0.35
+			end
+		end
+	end
+	return m
+end
+
+-- A fort printed on the board: a flat disc ringed in the owner's colour, with a dark castle
+-- silhouette (three towers and a gate). Forts never move, so they're part of the map.
+-- Returns the model and the ring part to recolour when the fort changes hands.
+function Figures.mapFort(at: Vector3, r: number): (Model, Part)
+	local m = Instance.new("Model")
+	m.Name = "MapFort"
+	local base = CFrame.new(at)
+	local ring = cylinder(m, 0.12, r * 2, base * CFrame.new(0, 0.06, 0), Color3.fromRGB(90, 76, 60))
+	ring.Name = "Ring"
+	cylinder(m, 0.14, r * 2 - 1.1, base * CFrame.new(0, 0.08, 0), Color3.fromRGB(250, 244, 228))
+	local ink = Color3.fromRGB(54, 42, 32)
+	local top = base * CFrame.new(0, 0.18, 0)
+	local k = r / 3.6
+	-- wall
+	bar(m, 1.3 * k, 3.6 * k, 0.1, top * CFrame.new(0, 0, 0.55 * k), ink)
+	-- towers with crenels
+	for _, x in { -1.55, 0, 1.55 } do
+		local h = if x == 0 then 2.9 else 2.2
+		local w = if x == 0 then 1.25 else 1.0
+		local z = 1.2 - h / 2
+		bar(m, h * k, w * k, 0.1, top * CFrame.new(x * k, 0, z * k), ink)
+		for _, cx in { -w / 3, w / 3 } do
+			bar(m, 0.4 * k, w / 4 * k, 0.1, top * CFrame.new((x + cx) * k, 0, (1.2 - h - 0.2) * k), ink)
+		end
+	end
+	-- gate (cream arch cut into the wall)
+	bar(m, 0.8 * k, 0.6 * k, 0.12, top * CFrame.new(0, 0.01, 0.8 * k), Color3.fromRGB(250, 244, 228))
+	-- a flag on the centre tower in the owner's colour
+	local flag = bar(m, 0.55 * k, 0.9 * k, 0.12, top * CFrame.new(0.5 * k, 0, (1.2 - 2.9 - 0.95) * k), Color3.fromRGB(236, 232, 222))
+	flag.Name = "Flag"
+	bar(m, 1.0 * k, 0.12 * k, 0.12, top * CFrame.new(0.05 * k, 0, (1.2 - 2.9 - 0.7) * k), ink)
+	return m, ring
+end
+
 return Figures

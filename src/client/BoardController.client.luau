@@ -124,13 +124,7 @@ RunService.RenderStepped:Connect(function(dt)
 	updateCamera()
 	-- units grow as the camera pulls back (not during playback, which zooms in close)
 	if not revealing then
-		view:setPieceScale(math.clamp(zoom / 110, 1, 1.3))
-		-- tokens from afar, figures up close (with a little hysteresis)
-		if zoom > 150 then
-			view:setFar(true)
-		elseif zoom < 130 then
-			view:setFar(false)
-		end
+		view:setPieceScale(math.clamp(zoom / 100, 1, 1.6))
 	end
 end)
 
@@ -328,7 +322,7 @@ local function readyWarning(): string?
 	end
 	local idle = 0
 	for at, u in state.units or {} do
-		if u.faction == you and builder.orders[at] == nil then
+		if u.faction == you and builder.orders[at] == nil and not builder.disbands[at] then
 			idle += 1
 		end
 	end
@@ -412,7 +406,7 @@ local function renderFooter()
 		local todo = 0
 		if not ready and state.phase == "orders" then
 			for at, u in state.units or {} do
-				if u.faction == you and builder.orders[at] == nil then
+				if u.faction == you and builder.orders[at] == nil and not builder.disbands[at] then
 					todo += 1
 				end
 			end
@@ -560,7 +554,7 @@ updateCoach = function()
 		end
 		local idle: { string } = {}
 		for at, u in state.units or {} do
-			if u.faction == you and builder.orders[at] == nil then
+			if u.faction == you and builder.orders[at] == nil and not builder.disbands[at] then
 				table.insert(idle, at)
 			end
 		end
@@ -688,25 +682,34 @@ refresh = function()
 			row.BackgroundTransparency = 1
 			Ui.list(row, 4, true)
 			row.Parent = c
-			local function act(text: string, fn: () -> ())
-				Ui.button(row, text, "neutral", fn, { Size = UDim2.new(0.25, -3, 1, 0), TextSize = 13 })
+			local sel = builder.selected :: string
+			local acts: { { text: string, style: string, fn: () -> () } } = {
+				{ text = "Hold", style = "neutral", fn = function()
+					builder:holdSelected()
+					sendOrders()
+				end },
+				{ text = "Support", style = "neutral", fn = function()
+					builder:setMode("support")
+					refresh()
+				end },
+			}
+			if builder:canFerry(sel) then
+				table.insert(acts, { text = "Ferry", style = "neutral", fn = function()
+					builder:setMode("ferry")
+					refresh()
+				end })
 			end
-			act("Hold", function()
-				builder:holdSelected()
+			table.insert(acts, { text = if builder.disbands[sel] then "Keep" else "Disband", style = "bad", fn = function()
+				builder:disbandSelected()
 				sendOrders()
-			end)
-			act("Support", function()
-				builder:setMode("support")
-				refresh()
-			end)
-			act("Ferry", function()
-				builder:setMode("ferry")
-				refresh()
-			end)
-			act("Cancel", function()
+			end })
+			table.insert(acts, { text = "Cancel", style = "neutral", fn = function()
 				builder:cancel()
 				refresh()
-			end)
+			end })
+			for _, a in acts do
+				Ui.button(row, a.text, a.style, a.fn, { Size = UDim2.new(1 / #acts, -3, 1, 0), TextSize = 13 })
+			end
 		end
 
 	elseif state.phase == "retreats" and you then
@@ -768,6 +771,7 @@ refresh = function()
 	lastHighlights = highlights
 	view:highlight(highlights, builder.selected or hoverId)
 	view:setOrders(builder:list(), if state.you then factionColors[state.you] else nil)
+	view:setDisbands(builder.disbands)
 	view:setUnits(boardUnits(), factionColors)
 	updateCoach()
 	renderBuildDock()
@@ -927,7 +931,6 @@ playReport = function(report: any, force: boolean?)
 			savedZoom = zoom
 		end
 		view:setPieceScale(1)
-		view:setFar(false) -- replays always show the figures
 		local done: { [string]: boolean } = {} -- units whose arrows are finished
 		local board = if startUnits then table.clone(startUnits) else nil
 		local function redraw()

@@ -261,7 +261,7 @@ local function renderFlags(model: Model, factions: { string })
 		label.Position = UDim2.fromScale(0.3, 0.1)
 		label.Size = UDim2.fromScale(0.68, 0.8)
 		label.BackgroundTransparency = 1
-		label.Font = Enum.Font.GothamBlack
+		label.Font = Enum.Font.BuilderSansExtraBold
 		label.TextScaled = true
 		label.TextColor3 = Color3.new(1, 1, 1)
 		label.TextStrokeTransparency = 0.4

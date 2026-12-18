@@ -248,18 +248,13 @@ local function distanceHome(game: Game, faction: string, from: string): number
 	return d
 end
 
--- Units the faction will lose: its picks first, then the units farthest from home.
+-- Units the faction will lose: every unit it picked (players may disband any of their own
+-- units, any round), then, if it owes more, the units farthest from home.
 function Blitz.disbandsFor(game: Game, faction: string, picks: { string }?): { DisbandEvent }
 	local n = -(Blitz.allowance(game)[faction] or 0)
 	local out: { DisbandEvent } = {}
-	if n <= 0 then
-		return out
-	end
 	local chosen: { [string]: boolean } = {}
 	for _, at in picks or {} do
-		if #out >= n then
-			break
-		end
 		local u = game.units[at]
 		if typeof(at) == "string" and u and u.faction == faction and not chosen[at] then
 			chosen[at] = true
@@ -316,13 +311,11 @@ function Blitz.resolveRound(game: Game, submissions: { [string]: Submission }): 
 	-- 1. Disbands, then builds (the player's own first, then automatic ones).
 	local removed: { [string]: boolean } = {}
 	for _, f in factionIds do
-		if (allowance[f] or 0) < 0 then
-			local sub = submissions[f]
-			for _, d in Blitz.disbandsFor(game, f, sub and sub.disbands) do
-				board[d.at] = nil
-				removed[d.at] = true
-				table.insert(report.disbands, d)
-			end
+		local sub = submissions[f]
+		for _, d in Blitz.disbandsFor(game, f, sub and sub.disbands) do
+			board[d.at] = nil
+			removed[d.at] = true
+			table.insert(report.disbands, d)
 		end
 	end
 	for _, f in factionIds do
