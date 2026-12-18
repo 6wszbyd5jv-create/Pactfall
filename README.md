@@ -75,6 +75,10 @@ Pan with WASD or right-drag, zoom with the mouse wheel. The Output window shows 
 The Workspace attribute `WarRoom` (set in `default.project.json`) turns avatars on and puts
 the match in a council hall. Set it to false for the plain board.
 
+The look is a WW1-era cabinet room to match the hats and units: oak-panelled walls with
+plaster above, plank floor, oxblood carpet, beamed ceiling, a brass chandelier, framed maps,
+and oak doors with brass handles, knockers and levers.
+
 - The hall is a normal-sized room (built far from the board, at x = 1500) with a conference
   table in the middle. A live miniature of the board sits on the table. Press **E** (Use the
   map) at the table: the camera zooms onto the miniature and cuts to the full board.
@@ -86,7 +90,9 @@ the match in a council hall. Set it to false for the plain board.
   for where you stand.
 - The first person in moderates the room (the role passes to whoever has been inside longest,
   and resets when it empties). Anyone inside can shut the door with the lever; a red
-  IN SESSION lamp lights outside. The moderator can kick: the kicked player is put outside
+  IN SESSION lamp lights outside. Each room has a brass ROLL CALL board on the wall listing
+who is inside; the moderator clicks a name there (or Kick on the room card) to remove them:
+the kicked player is put outside
   and can't re-enter for 30 seconds. Outside, **Knock** pings everyone inside and the
   moderator can let you in, even past a shut door or a kick block.
 - The server decides who is in a room from each player's position several times a second.
@@ -101,6 +107,9 @@ the match in a council hall. Set it to false for the plain board.
 - In gunboat games (Workspace attribute `Press` false) room text and voice stay off while a
   game runs; the rooms still work as places to stand.
 - Tests for room rules, layout and pact cards: `luau tests/warroom.luau`.
+- Bot test of the real server script (`tests/sim/warroom_scenario.luau`, part of
+  `sh tests/sim/run.sh`): bots walk in, shut the door, get refused, click the roll call,
+  knock and get let in, and it checks who can read and hear whom, including gunboat.
 
 ## Blitz mode (default)
 
@@ -280,5 +289,6 @@ sh tests/sim/run.sh            # needs python3; runs the real server loop on a v
 - Client blitz controls (drag, builds, disbands, retreats, ready, peace, playback) type-check
   but are not yet confirmed in Studio.
 - Server loop, chat channels and the 3D board: not yet confirmed in Studio.
-- War room: room rules, layout and pacts tested outside Roblox (37 tests); the builder runs
-  under Lune. Doors, voice routing and sealed chat need a multi-client Studio test.
+- War room: room rules, layout and pacts tested outside Roblox (38 tests); the builder runs
+  under Lune; the server script passes a 47-check bot scenario on the Roblox mock. Real
+  voice and the chat UI still need a multi-client Studio test.

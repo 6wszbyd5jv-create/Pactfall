@@ -10,6 +10,7 @@ import os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = sys.argv[1] if len(sys.argv) > 1 else "/tmp/pactfall_sim.luau"
+SCENARIO = sys.argv[2] if len(sys.argv) > 2 else "tests/sim/scenario.luau"
 
 def files():
     for base in ("src/shared", "src/server"):
@@ -30,7 +31,7 @@ for rel in files():
     if rel.endswith("Geometry.luau") or rel.endswith("Europe1900.luau"):
         continue  # big and unused here
     parts.append(wrap(rel))
-for extra in ("tests/sim/mock.luau", "tests/sim/scenario.luau"):
+for extra in ("tests/sim/mock.luau", SCENARIO):
     parts.append(open(os.path.join(ROOT, extra), encoding="utf-8").read())
 open(OUT, "w", encoding="utf-8").write("\n".join(parts))
 print("wrote", OUT)
