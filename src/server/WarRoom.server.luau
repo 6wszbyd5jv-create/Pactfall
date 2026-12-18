@@ -249,7 +249,7 @@ local function renderFlags(model: Model, factions: { string })
 		-- a simple flag: field in the power's colour with a light band and its short name
 		local flag = Instance.new("Frame")
 		flag.LayoutOrder = i
-		flag.Size = UDim2.new(0, 130, 1, 0)
+		flag.Size = UDim2.new(0, 220, 1, 0)
 		flag.BackgroundColor3 = color
 		flag.BorderSizePixel = 0
 		local band = Instance.new("Frame")
@@ -265,7 +265,7 @@ local function renderFlags(model: Model, factions: { string })
 		label.TextScaled = true
 		label.TextColor3 = Color3.new(1, 1, 1)
 		label.TextStrokeTransparency = 0.4
-		label.Text = f
+		label.Text = if info then info.name else f -- names, never codes
 		label.Parent = flag
 		flag.Parent = frame
 	end
