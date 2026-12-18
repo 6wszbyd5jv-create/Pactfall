@@ -1172,7 +1172,7 @@ test("bot: a full 5-bot blitz game on the Fivefold ends with winners", function(
 	for _, c in r.strongholds do
 		total += c
 	end
-	assert(total <= 26)
+	assert(total <= 27)
 end)
 
 test("bot: the same seed replays the same game", function()

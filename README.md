@@ -175,27 +175,28 @@ set the place's **max players** to the map's seat count (5 for the Fivefold).
 
 ## Maps
 
-- `Fivefold` (default in blitz): an original 5-power map of 57 provinces (44 land, 13 sea),
-  26 strongholds, on one continent ringed by open ocean.
+- `Fivefold` (default in blitz): an original 5-power map of 56 provinces (43 land, 13 sea),
+  27 strongholds, on one continent ringed by open ocean.
   - Geology, to explain the shapes: an old core craton in the east (Meridia, Zahrani) with
     a straight, faulted east coast; the Ember Sea is a pull-apart basin on that fault. The
     western terranes (Ostra, Eskdale, Westmarch) docked against the core later, and the one
-    massif marks that suture. The Norhaven isles rifted away from the west, leaving The
+    massif marks that suture: a packed range whose crest runs along the seam. The Norhaven isles rifted away from the west, leaving The
     Sound as a drowned rift. The southern coast is drowned river valleys (Ostra Bay, the
-    Middle Sea), so it is deeply indented.
+    Middle Sea), so it is deeply indented. The north and east coasts sit well in from the board edge.
   - Borders come from a warped Voronoi diagram; coasts get an extra fractal field so they
     are rough like real ones. Every pair of provinces that touch shares a real border of
     at least 7 studs, and no two non-neighbours come within 4 studs (no corner points).
   - Open ocean links the outer seas: the Frost Sea runs down the east coast, and the
     Sunset Sea, Middle Sea and Ilvar Bay meet in the south.
   - Homelands have room: Kirkby, Serra, Lesk and Rimal hold no stronghold.
-  - Norhaven, isles in the north-west: safe, but its armies need fleets to reach the
-    continent. One private stronghold (Fellmoor); Eskdale across The Sound is its first
-    target, and it contests Ostra with Volskaya.
+  - Norhaven, isles in the north-west: three homes that touch, and three fleets, no armies.
+    No private stronghold: its first move is a choice between Eskdale across The Sound,
+    Westmarch on the Grey Sea and Ostra, which Volskaya contests. Kirkby, the southern
+    isle, is room.
   - Aurelia, a peninsula in the south-west joined to the continent by one neck (Brenmoor).
     One backyard (Solenne); contests Thornwick and Glenmouth.
   - Volskaya, landlocked in the heart of the continent: armies only, borders everyone's
-    sphere and reaches more neutrals than anyone; Varnholt is the one it reaches first, and it
+    sphere and reaches more neutrals than anyone; Varnholt and Dunholm are the ones it reaches first, and it
     fights Meridia for Kesra.
   - Meridia, the hinge: a long empire down the east with 4 homes and 4 units, ports on the
     Frost Sea and the Ember Sea, fighting Volskaya for Kesra and Zahrani over Harim and Ilvar
@@ -223,11 +224,10 @@ luau tools/simulate.luau -a Fivefold 5000   # bot games: win, survival, strongho
 
 Both take a map name from `src/shared/Maps`, `Emberreach`, or a path from the repo root.
 On the Fivefold, 5,000 bot games over 10 rounds (builds on any owned fort, three fresh seeds)
-give Norhaven 16%, Aurelia 25 to 26%, Meridia 21 to 22%, Zahrani 19 to 21% and Volskaya 18%
-(largest gap from the 20% average: 24 to 30%; target 50% or less). It also prints wasted orders per power: failed
+give Norhaven 18 to 19%, Aurelia 21 to 22%, Meridia 15 to 17%, Zahrani 21 to 23% and Volskaya 22%
+(largest gap from the 20% average: 18 to 24%; target 50% or less). It also prints wasted orders per power: failed
 moves, moves blocked by the mover's own unit (0 since the build fix) and idle holds (a unit
-holding with no enemy next to it). The island idles most (about 18%), so the bots likely
-undersell Norhaven.
+holding with no enemy next to it). The island idles most, so the bots likely undersell Norhaven.
 The card misses some design targets on purpose: an island and a peninsula have no strong
 neighbours, and the safe corner sees one enemy unit.
 

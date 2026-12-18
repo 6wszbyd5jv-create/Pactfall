@@ -59,13 +59,12 @@ SEEDS = [
     ("MDE", "Ilvar Bay", 274, 246, S, False, None),
     ("EMB", "Ember Sea", 285, 195, S, False, None),
     # Norhaven: the island
-    ("FEL", "Fellmoor", 73, 55, L, True, None),
-    ("NHV", "Norhaven", 44, 45, L, True, "NOR"),
+    ("NHV", "Norhaven", 44, 50, L, True, "NOR"),
     ("SKA", "Skarnes", 83, 69, L, True, "NOR"),
     ("HOL", "Holmvik", 47, 87, L, True, "NOR"),
     ("KRK", "Kirkby", 53, 146, L, False, None),
     # The west
-    ("WMR", "Westmarch", 150, 82, L, False, None),
+    ("WMR", "Westmarch", 150, 82, L, True, None),
     ("OST", "Ostra", 147, 102, L, True, None),
     ("MOR", "Moorland", 180, 80, L, False, None),
     ("MRW", "Marrowdale", 182, 123, L, False, None),
@@ -85,16 +84,16 @@ SEEDS = [
     ("KRA", "Kravets", 186, 76, L, True, "VOL"),
     ("VOL", "Volsk", 205, 107, L, True, "VOL"),
     ("ZEM", "Zemlya", 198, 123, L, True, "VOL"),
-    ("DUN", "Dunholm", 196, 156, L, False, None),
+    ("DUN", "Dunholm", 196, 156, L, True, None),
     # The north cape
     ("TRN", "Tarnholm", 249, 39, L, False, None),
     ("KSR", "Kesra", 245, 83, L, True, None),
     # Meridia: the long eastern empire, the hinge
     ("NPT", "Northport", 277, 47, L, True, "MER"),
-    ("BEL", "Belozem", 327, 93, L, False, None),
+    ("BEL", "Belozem", 318, 110, L, False, None),
     ("MER", "Meridia", 313, 95, L, True, "MER"),
     ("EGT", "Eastgate", 270, 115, L, True, "MER"),
-    ("YAR", "Yarvik", 337, 133, L, False, None),
+    ("YAR", "Yarvik", 326, 133, L, False, None),
     ("SPT", "Southport", 267, 135, L, True, "MER"),
     # The south
     ("EMK", "Eastmark", 229, 121, L, False, None),
@@ -106,7 +105,7 @@ SEEDS = [
     # Zahrani: the safe corner
     ("RIM", "Rimal", 306, 211, L, False, None),
     ("TAM", "Tamar", 303, 160, L, False, None),
-    ("HAR", "Harim", 330, 189, L, True, None),
+    ("HAR", "Harim", 322, 187, L, True, None),
     ("QAS", "Qasr", 280, 228, L, True, "ZAH"),
     ("SAF", "Safir", 325, 202, L, True, "ZAH"),
     ("ZAH", "Zahra", 302, 239, L, True, "ZAH"),
@@ -119,7 +118,7 @@ MOUNTAINS = [(168, 126)]  # one massif where the west, Aurelia and Volskaya meet
 
 # Starting units: province -> "army" | "fleet"
 START = {
-    "NOR": {"NHV": "fleet", "SKA": "fleet", "HOL": "army"},
+    "NOR": {"NHV": "fleet", "SKA": "fleet", "HOL": "fleet"},
     "AUR": {"CAS": "fleet", "VIN": "army", "AUR": "army"},
     "MER": {"NPT": "fleet", "SPT": "fleet", "MER": "army", "EGT": "army"},
     "ZAH": {"ZAH": "army", "QAS": "fleet", "SAF": "army"},
@@ -146,6 +145,7 @@ COAST = [(40, 5.0), (20, 3.0), (10, 1.6), (5, 0.8), (2.5, 0.4)]
 # Open ocean rings the continent: within MARGIN studs of the board's edge (give or take the
 # OUTLINE noise) only the OUTER seas may claim the water, so they link up around the coast.
 MARGIN = 16.0
+PAD_N, PAD_E = 20.0, 16.0  # the north and east coasts sit further in, so the land does not fill the board
 OUTLINE = [(140, 10.0), (60, 5.0)]
 LOST = []          # seeds whose own spot was taken by a neighbour (a layout error)
 SEA_IDX = set()    # filled by build_graph: indices of sea seeds
@@ -206,7 +206,7 @@ def voronoi(seeds, weights=None):
     label = np.zeros(xs.shape, dtype=np.int32)
     swx, swy = _warp_field(np.array([q[0] for q in seeds], float), np.array([q[1] for q in seeds], float))
     coast = _fbm(xs, ys, COAST, WARP_SEED + 1)
-    edge = np.minimum(np.minimum(xs, W - xs), np.minimum(ys, H - ys)) + _fbm(xs, ys, OUTLINE, WARP_SEED + 2)
+    edge = np.minimum(np.minimum(xs, W - xs - PAD_E), np.minimum(ys - PAD_N * np.clip((xs - 110) / 60, 0, 1), H - ys)) + _fbm(xs, ys, OUTLINE, WARP_SEED + 2) + 1.5 * coast
     ring = edge < MARGIN
     for i, (sx, sy) in enumerate(seeds):
         w = (weights or {}).get(i, 0.0)
@@ -464,28 +464,41 @@ def junction_features(prov, edges):
     return feats
 
 
-def mountain_features(holes, r=3.4, step=6.5):
-    """Peaks scattered over each massif (a MOUNTAINS cell), kept inside its outline."""
+def mountain_features(holes, step=4.4):
+    """A packed range of peaks over each massif (a MOUNTAINS cell): tall in the middle, low
+    foothills at the edge, and the tallest crest running along the suture (south-west to
+    north-east). Kind "ridge": drawn without a scree disc, since the rock is already there."""
     feats = []
+    ax, ay = math.cos(math.radians(-40)), math.sin(math.radians(-40))  # suture direction
     for h in holes:
-        inner = h.buffer(-r * 0.8)
-        if inner.is_empty:
+        if h.buffer(-1.6).is_empty:
             c = h.representative_point()
-            feats.append(["peak", c.x, c.y, r])
+            feats.append(["ridge", c.x, c.y, 3.0])
             continue
-        x0, y0, x1, y1 = inner.bounds
+        c = h.centroid
+        x0, y0, x1, y1 = h.bounds
         rng = random.Random(int(x0 * 7 + y0))
-        y = y0
-        row = 0
+        cand = []
+        y, row = y0, 0
         while y <= y1:
             x = x0 + (step / 2 if row % 2 else 0)
             while x <= x1:
-                px, py = x + rng.uniform(-1.2, 1.2), y + rng.uniform(-1.2, 1.2)
-                if inner.contains(Point(px, py)):
-                    feats.append(["peak", px, py, r * rng.uniform(0.85, 1.2)])
+                px, py = x + rng.uniform(-1.1, 1.1), y + rng.uniform(-1.1, 1.1)
+                pt = Point(px, py)
+                if h.contains(pt):
+                    depth = h.exterior.distance(pt)
+                    # distance across the crest line through the centre
+                    off = abs((px - c.x) * ay - (py - c.y) * ax)
+                    r = 1.5 + 0.45 * min(depth, 6.0) + max(0.0, 1.4 - 0.25 * off) + rng.uniform(-0.3, 0.4)
+                    r = min(r, depth * 0.85 + 0.4)
+                    if r >= 1.3:
+                        cand.append((r, px, py))
                 x += step
             y += step * 0.87
             row += 1
+        # tall peaks last, so they draw over the foothills
+        for r, px, py in sorted(cand):
+            feats.append(["ridge", px, py, r])
     return feats
 
 
@@ -653,7 +666,7 @@ def preview(prov, shapes, edges, path, holes, feats=()):
         if k == "both" or (prov[a]["kind"] == "sea" and prov[b]["kind"] == "sea"):
             continue
     for kind, x, y, r in feats:
-        ax.add_patch(matplotlib.patches.Circle((x, y), r, color=(0.5, 0.46, 0.42) if kind == "peak" else (0.62, 0.58, 0.5), zorder=4))
+        ax.add_patch(matplotlib.patches.Circle((x, y), r, color=(0.5, 0.46, 0.42) if kind == "peak" else (0.4, 0.37, 0.34) if kind == "ridge" else (0.62, 0.58, 0.5), zorder=4))
         ax.plot(x, y, marker="^", ms=r * 2.4, color=(0.36, 0.33, 0.3), mec=(0.95, 0.95, 0.95), zorder=4)
     names = {sd[0]: sd[1] for sd in SEEDS}
     for pid, p in prov.items():
