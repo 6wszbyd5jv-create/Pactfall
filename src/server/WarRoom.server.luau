@@ -69,15 +69,19 @@ end
 
 -- Faction look-ups (GameService sets the Faction attribute when it seats a player)
 local factionInfo: { [string]: any } = {}
+local mapDef: any = nil
+local onMapLoaded: () -> () = function() end
 task.spawn(function()
 	local mapName = workspace:GetAttribute("Map")
 	while mapName == nil do
 		workspace:GetAttributeChangedSignal("Map"):Wait()
 		mapName = workspace:GetAttribute("Map")
 	end
-	for _, f in Registry.get(mapName :: string).def.factions do
+	mapDef = Registry.get(mapName :: string).def
+	for _, f in mapDef.factions do
 		factionInfo[f.id] = f
 	end
+	onMapLoaded()
 end)
 
 local function factionOf(p: Player): string?
@@ -287,6 +291,145 @@ local function renderFlags(model: Model, factions: { string })
 	end
 end
 
+-- The map panel ---------------------------------------------------------------------------------
+-- One framed map per power on each room's wall, a locator map of the board with that power's
+-- homes picked out. Clicking it invites that power's player; if they're inside, the
+-- moderator's click shows them out (they may walk back in while the door is open).
+local function playerFor(f: string): Player?
+	for _, p in Players:GetPlayers() do
+		if factionOf(p) == f then
+			return p
+		end
+	end
+	return nil
+end
+
+local function colorOf(info: any): Color3
+	return Color3.fromRGB(info.color.r, info.color.g, info.color.b)
+end
+
+local function drawLocator(gui: SurfaceGui, info: any)
+	gui:ClearAllChildren()
+	local minX: number, maxX: number, minY: number, maxY: number = math.huge, -math.huge, math.huge, -math.huge
+	for _, prov in mapDef.provinces do
+		if prov.pos then
+			local px: number, py: number = prov.pos.x, prov.pos.y
+			minX, maxX = math.min(minX, px), math.max(maxX, px)
+			minY, maxY = math.min(minY, py), math.max(maxY, py)
+		end
+	end
+	local spanX: number = math.max(1, maxX - minX)
+	local spanY: number = math.max(1, maxY - minY)
+	local field = Instance.new("Frame")
+	field.Name = "Field"
+	field.Position = UDim2.fromScale(0.06, 0.2)
+	field.Size = UDim2.fromScale(0.88, 0.58)
+	field.BackgroundColor3 = Color3.fromRGB(150, 178, 186) -- sea
+	field.BorderSizePixel = 0
+	field.Parent = gui
+	local color = colorOf(info)
+	for _, prov in mapDef.provinces do
+		if prov.pos and prov.kind ~= "sea" then
+			local mine = prov.home == info.id
+			local size = if mine then 0.13 else 0.08
+			local dot = Instance.new("Frame")
+			dot.AnchorPoint = Vector2.new(0.5, 0.5)
+			dot.Position = UDim2.fromScale(0.05 + 0.9 * ((prov.pos.x :: number) - minX) / spanX,
+				0.07 + 0.86 * ((prov.pos.y :: number) - minY) / spanY)
+			dot.Size = UDim2.fromScale(size, size)
+			dot.SizeConstraint = Enum.SizeConstraint.RelativeYY
+			dot.BackgroundColor3 = if mine then color else Color3.fromRGB(196, 176, 132)
+			dot.BorderSizePixel = 0
+			dot.ZIndex = if mine then 3 else 2
+			local corner = Instance.new("UICorner")
+			corner.CornerRadius = UDim.new(0.5, 0)
+			corner.Parent = dot
+			dot.Parent = field
+		end
+	end
+	local title = Instance.new("TextLabel")
+	title.Name = "Title"
+	title.Size = UDim2.fromScale(1, 0.18)
+	title.BackgroundColor3 = color
+	title.BorderSizePixel = 0
+	title.Font = Enum.Font.Garamond
+	title.TextScaled = true
+	title.TextColor3 = Color3.new(1, 1, 1)
+	title.TextStrokeTransparency = 0.5
+	title.Text = info.name
+	title.Parent = gui
+	local status = Instance.new("TextLabel")
+	status.Name = "Status"
+	status.Position = UDim2.fromScale(0, 0.8)
+	status.Size = UDim2.fromScale(1, 0.18)
+	status.BackgroundTransparency = 1
+	status.Font = Enum.Font.SpecialElite
+	status.TextScaled = true
+	status.TextColor3 = Color3.fromRGB(52, 34, 22)
+	status.Text = ""
+	status.Parent = gui
+end
+
+local function mapsOf(id: string): { BasePart }
+	local out = {}
+	local model = roomModels:FindFirstChild(id)
+	local panel = model and model:FindFirstChild("MapPanel")
+	if panel then
+		for i = 1, Builder.MAP_SLOTS do
+			local m = panel:FindFirstChild("Map" .. i)
+			if m then
+				table.insert(out, m :: BasePart)
+			end
+		end
+	end
+	return out
+end
+
+local function refreshMaps(id: string)
+	local r = state.rooms[id]
+	for _, m in mapsOf(id) do
+		local f = m:GetAttribute("Faction")
+		local gui = m:FindFirstChild("Face")
+		local status = gui and gui:FindFirstChild("Status") :: TextLabel?
+		if typeof(f) == "string" and f ~= "" and status then
+			local p = playerFor(f)
+			status.Text = if p == nil then "No envoy"
+				elseif state.where[p.UserId] == id then (if r.moderator == p.UserId then "Here (moderator)" else "In this room")
+				else "Invite"
+		end
+	end
+end
+
+onMapLoaded = function()
+	for _, id in ids do
+		for i, m in mapsOf(id) do
+			local info = mapDef.factions[i]
+			local frame = (m.Parent :: Instance):FindFirstChild("Frame" .. i) :: BasePart?
+			local click = m:FindFirstChildOfClass("ClickDetector")
+			local gui = m:FindFirstChild("Face") :: SurfaceGui?
+			m:SetAttribute("Faction", if info then info.id else "")
+			m.Transparency = if info then 0 else 1
+			if frame then
+				frame.Transparency = m.Transparency
+			end
+			if click then
+				click.MaxActivationDistance = if info then 24 else 0
+			end
+			if gui then
+				if info then
+					drawLocator(gui, info)
+				else
+					gui:ClearAllChildren()
+				end
+			end
+		end
+		refreshMaps(id)
+	end
+end
+if mapDef then -- the map was already known when the script started
+	onMapLoaded()
+end
+
 local function refreshRoom(id: string)
 	local r = state.rooms[id]
 	local model = roomModels:FindFirstChild(id) :: Model
@@ -314,26 +457,7 @@ local function refreshRoom(id: string)
 		model:SetAttribute("Factions", key)
 		renderFlags(model, factions)
 	end
-	-- roll call: one plaque per person inside, in order of entry
-	local board = model:FindFirstChild("RollCall")
-	if board then
-		for i = 1, 6 do
-			local plaque = board:FindFirstChild("Plaque" .. i)
-			if plaque then
-				local uid = r.occupants[i]
-				plaque:SetAttribute("UserId", uid or 0)
-				local gui = plaque:FindFirstChildOfClass("SurfaceGui")
-				local label = gui and gui:FindFirstChild("Name") :: TextLabel?
-				if label then
-					local text = ""
-					if uid then
-						text = plainName(uid) .. (if uid == r.moderator then " (moderator)" else "")
-					end
-					label.Text = text
-				end
-			end
-		end
-	end
+	refreshMaps(id)
 end
 
 local function rootPart(p: Player): BasePart?
@@ -436,6 +560,20 @@ for _, id in ids do
 	refreshRoom(id)
 end
 
+-- Moves someone the moderator admitted inside, past a shut door.
+local function letIn(modId: number, roomId: string, targetPlayer: Player): boolean
+	local ok = Rooms.admit(state, modId, roomId, targetPlayer.UserId, now())
+	if ok then
+		log(modId, "admitted", targetPlayer.UserId, "to", roomId)
+		putInside(targetPlayer, roomId)
+		notify(targetPlayer, "info", displayName(modId) .. " let you in.")
+		observe(targetPlayer)
+		refreshRoom(roomId)
+		updateVoice()
+	end
+	return ok
+end
+
 -- Prompts --------------------------------------------------------------------------------------
 for _, id in ids do
 	local model = roomModels:FindFirstChild(id) :: Model
@@ -462,6 +600,11 @@ for _, id in ids do
 			notify(p, "refused", "Only seated players can use the meeting rooms.")
 			return
 		end
+		local r = state.rooms[id]
+		-- invited and the door is shut: the knock lets them straight in
+		if r.moderator and Rooms.invited(state, p.UserId, id, now()) and letIn(r.moderator, id, p) then
+			return
+		end
 		local ok, inside = Rooms.knock(state, p.UserId, id, now())
 		if ok then
 			for _, uid in inside do
@@ -476,7 +619,7 @@ for _, id in ids do
 end
 
 -- Moderator actions ---------------------------------------------------------------------------
--- The moderator removes someone: from the room card or by clicking their plaque on the wall.
+-- The moderator removes someone: from the room card or by clicking their map on the wall.
 local function kick(p: Player, roomId: string, target: number)
 	local ok, why = Rooms.kick(state, p.UserId, roomId, target, now())
 	if ok then
@@ -485,8 +628,11 @@ local function kick(p: Player, roomId: string, target: number)
 		if targetPlayer then
 			putOutside(targetPlayer, roomId)
 			afterSpaceChange(targetPlayer)
-			notify(targetPlayer, "kicked", string.format("%s removed you from %s. You can't go back in for %d s.",
-				plainName(p.UserId), Layout.roomById[roomId].name, state.config.blockSeconds))
+			local block = state.config.blockSeconds
+			notify(targetPlayer, "kicked", string.format("%s showed you out of %s.%s",
+				plainName(p.UserId), Layout.roomById[roomId].name,
+				if block > 0 then string.format(" You can't go back in for %d s.", block)
+					else " You can walk back in while the door is open."))
 		end
 		refreshRoom(roomId)
 		updateVoice()
@@ -497,17 +643,47 @@ local function kick(p: Player, roomId: string, target: number)
 	end
 end
 
+-- Someone inside clicks a power's map: invite that power's player, or (moderator only) show
+-- them out if they're already inside.
+local function clickMap(p: Player, roomId: string, f: string)
+	observe(p)
+	if state.where[p.UserId] ~= roomId then
+		notify(p, "refused", "Step inside the room to use its maps.")
+		return
+	end
+	local target = playerFor(f)
+	local info = factionInfo[f]
+	local name = if info then info.name else f
+	if target == nil then
+		notify(p, "info", name .. " has no envoy in the war room.")
+		return
+	end
+	if target == p then
+		return
+	end
+	if state.where[target.UserId] == roomId then
+		kick(p, roomId, target.UserId)
+		return
+	end
+	local ok, why = Rooms.invite(state, p.UserId, roomId, target.UserId, now())
+	if ok then
+		log(p.Name, "invited", target.Name, "to", roomId)
+		notify(target, "invite", string.format("%s wants to speak with you in %s.", plainName(p.UserId), Layout.roomById[roomId].name),
+			{ roomId = roomId, userId = p.UserId })
+		notify(p, "info", "You invited " .. name .. ".")
+	elseif why == "too fast" then
+		notify(p, "info", "You just invited " .. name .. ".")
+	end
+end
+
 for _, id in ids do
-	local board = (roomModels:FindFirstChild(id) :: Model):FindFirstChild("RollCall")
-	for i = 1, 6 do
-		local plaque = board and board:FindFirstChild("Plaque" .. i)
-		local click = plaque and plaque:FindFirstChildOfClass("ClickDetector")
+	for _, m in mapsOf(id) do
+		local click = m:FindFirstChildOfClass("ClickDetector")
 		if click then
 			click.MouseClick:Connect(function(p: Player)
-				local target = (plaque :: Instance):GetAttribute("UserId")
-				if typeof(target) == "number" and target ~= 0 and target ~= p.UserId then
-					observe(p)
-					kick(p, id, target)
+				local f = m:GetAttribute("Faction")
+				if typeof(f) == "string" and f ~= "" then
+					clickMap(p, id, f)
 				end
 			end)
 		end
@@ -521,6 +697,25 @@ RoomAction.OnServerEvent:Connect(function(p: Player, action: any, target: any)
 		return
 	end
 	lastAction[p.UserId] = t
+	if action == "accept" then
+		-- clicking an invite: move them into the room that invited them
+		if typeof(target) ~= "string" or state.rooms[target] == nil or factionOf(p) == nil then
+			return
+		end
+		local ok, why = Rooms.acceptInvite(state, p.UserId, target, t)
+		if ok then
+			log(p.Name, "accepted an invite to", target)
+			putInside(p, target)
+			observe(p)
+			refreshRoom(target)
+			updateVoice()
+		elseif why == "empty" then
+			notify(p, "info", "Everyone has left " .. Layout.roomById[target].name .. ".")
+		elseif why == "not invited" then
+			notify(p, "info", "That invite has run out.")
+		end
+		return
+	end
 	if typeof(target) ~= "number" or (action ~= "kick" and action ~= "admit") then
 		return
 	end
@@ -531,16 +726,8 @@ RoomAction.OnServerEvent:Connect(function(p: Player, action: any, target: any)
 	local targetPlayer = Players:GetPlayerByUserId(target)
 	if action == "kick" then
 		kick(p, roomId, target)
-	else
-		local ok = Rooms.admit(state, p.UserId, roomId, target, t)
-		if ok and targetPlayer then
-			log(p.Name, "admitted", target, "to", roomId)
-			putInside(targetPlayer, roomId)
-			notify(targetPlayer, "info", displayName(p.UserId) .. " let you in.")
-			observe(targetPlayer)
-			refreshRoom(roomId)
-			updateVoice()
-		end
+	elseif targetPlayer then
+		letIn(p.UserId, roomId, targetPlayer)
 	end
 end)
 
@@ -554,6 +741,9 @@ local function setup(p: Player)
 	-- a newly seated player may now enter rooms; re-check
 	p:GetAttributeChangedSignal("Faction"):Connect(function()
 		observe(p)
+		for _, id in ids do
+			refreshMaps(id)
+		end
 	end)
 end
 Players.PlayerAdded:Connect(setup)
@@ -570,6 +760,11 @@ Players.PlayerRemoving:Connect(function(p: Player)
 	end
 	textSpace[p.UserId] = nil
 	updateVoice()
+	task.defer(function() -- once they're off the player list
+		for _, id in ids do
+			refreshMaps(id)
+		end
+	end)
 end)
 
 log("ready:", #ids, "rooms")

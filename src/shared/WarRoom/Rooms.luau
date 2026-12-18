@@ -10,8 +10,12 @@
 --     door swings open, so nobody is locked out of an empty room.
 --   * Anyone inside can open or close the door with the lever. A closed door keeps everyone out;
 --     someone found inside a closed room they weren't admitted to is put back outside.
---   * The moderator can kick anyone inside. A kicked player can't come back in for 30 seconds,
---     open door or not, unless the moderator lets them in.
+--   * The moderator can kick anyone inside (from the room card, or by clicking that power's map
+--     on the wall). By default a kicked player may walk straight back in if the door is open
+--     (Noah's rule); config.blockSeconds > 0 keeps them out that long, open door or not.
+--   * Anyone inside can invite a seated player from anywhere (by clicking their map). If the
+--     door is shut when they arrive, their knock lets them straight in; or they click the
+--     invite and are moved straight into the room.
 --   * Anyone outside can knock. The moderator can admit a player who knocked (or was kicked):
 --     the server walks them in, past a closed door.
 --   * Spectators (no seat) can't enter rooms.
@@ -25,6 +29,8 @@ export type Config = {
 	knockCooldown: number,
 	knockSeconds: number, -- how long a knock stays answerable
 	passSeconds: number, -- how long an admit pass is good for
+	inviteSeconds: number, -- how long an invite stays good
+	inviteCooldown: number, -- per inviter and target
 }
 
 export type Room = {
@@ -36,6 +42,7 @@ export type Room = {
 	blocked: { [number]: number }, -- userId -> time the block ends
 	passes: { [number]: number }, -- userId -> time the pass runs out
 	knocks: { [number]: number }, -- userId -> time they knocked
+	invites: { [number]: number }, -- userId -> time they were invited
 	lastKick: number,
 	lastLever: number,
 }
@@ -46,6 +53,7 @@ export type State = {
 	order: { string },
 	where: { [number]: string }, -- userId -> room id
 	lastKnock: { [number]: number },
+	lastInvite: { [string]: number }, -- "inviter:target" -> time
 }
 
 export type Observation = {
@@ -57,12 +65,14 @@ export type Observation = {
 Rooms.HALL = "HALL"
 
 Rooms.defaults = {
-	blockSeconds = 30,
+	blockSeconds = 0,
 	kickCooldown = 1,
 	leverCooldown = 0.5,
 	knockCooldown = 3,
 	knockSeconds = 30,
 	passSeconds = 15,
+	inviteSeconds = 90,
+	inviteCooldown = 5,
 } :: Config
 
 function Rooms.new(ids: { string }, config: { [string]: number }?): State
@@ -81,11 +91,12 @@ function Rooms.new(ids: { string }, config: { [string]: number }?): State
 			blocked = {},
 			passes = {},
 			knocks = {},
+			invites = {},
 			lastKick = -math.huge,
 			lastLever = -math.huge,
 		}
 	end
-	return { config = cfg :: Config, rooms = rooms, order = table.clone(ids), where = {}, lastKnock = {} }
+	return { config = cfg :: Config, rooms = rooms, order = table.clone(ids), where = {}, lastKnock = {}, lastInvite = {} }
 end
 
 local function leave(state: State, uid: number)
@@ -204,7 +215,10 @@ function Rooms.kick(state: State, modId: number, roomId: string, target: number,
 	end
 	r.lastKick = now
 	leave(state, target)
-	r.blocked[target] = now + state.config.blockSeconds
+	if state.config.blockSeconds > 0 then
+		r.blocked[target] = now + state.config.blockSeconds
+	end
+	r.invites[target] = nil
 	r.passes[target] = nil
 	return true, nil
 end
@@ -242,7 +256,54 @@ function Rooms.knockers(state: State, roomId: string, now: number): { number }
 	return out
 end
 
--- The moderator lets in someone who knocked or was kicked. The server then moves them inside;
+-- Someone inside invites a player who is elsewhere. The server tells the target where to go.
+function Rooms.invite(state: State, uid: number, roomId: string, target: number, now: number): (boolean, string?)
+	local r = state.rooms[roomId]
+	if r == nil or state.where[uid] ~= roomId then
+		return false, "not inside"
+	end
+	if target == uid or state.where[target] == roomId then
+		return false, "already inside"
+	end
+	local key = uid .. ":" .. target
+	local last = state.lastInvite[key]
+	if last and now - last < state.config.inviteCooldown then
+		return false, "too fast"
+	end
+	state.lastInvite[key] = now
+	r.invites[target] = now
+	r.blocked[target] = nil
+	return true, nil
+end
+
+-- Was this player invited to the room recently (and not kicked since)?
+function Rooms.invited(state: State, uid: number, roomId: string, now: number): boolean
+	local r = state.rooms[roomId]
+	local t = r and r.invites[uid]
+	return t ~= nil and now - t <= state.config.inviteSeconds
+end
+
+-- An invited player accepts (clicks the invite): they get a pass and the server moves them in,
+-- past a shut door. Only while someone is still inside to talk to.
+function Rooms.acceptInvite(state: State, uid: number, roomId: string, now: number): (boolean, string?)
+	local r = state.rooms[roomId]
+	if r == nil or not Rooms.invited(state, uid, roomId, now) then
+		return false, "not invited"
+	end
+	if state.where[uid] == roomId then
+		return false, "already inside"
+	end
+	if #r.occupants == 0 then
+		r.invites[uid] = nil
+		return false, "empty"
+	end
+	r.passes[uid] = now + state.config.passSeconds
+	r.blocked[uid] = nil
+	r.invites[uid] = nil
+	return true, nil
+end
+
+-- The moderator lets in someone who knocked, was invited or was kicked. The server then moves them inside;
 -- their pass gets them past a closed door or a kick block once.
 function Rooms.admit(state: State, modId: number, roomId: string, target: number, now: number): (boolean, string?)
 	local r = state.rooms[roomId]
@@ -255,12 +316,13 @@ function Rooms.admit(state: State, modId: number, roomId: string, target: number
 	local knocked = r.knocks[target]
 	local recent = knocked ~= nil and now - knocked <= state.config.knockSeconds
 	local wasKicked = r.blocked[target] ~= nil and r.blocked[target] > now
-	if not recent and not wasKicked then
+	if not recent and not wasKicked and not Rooms.invited(state, target, roomId, now) then
 		return false, "didn't knock"
 	end
 	r.passes[target] = now + state.config.passSeconds
 	r.blocked[target] = nil
 	r.knocks[target] = nil
+	r.invites[target] = nil
 	return true, nil
 end
 
