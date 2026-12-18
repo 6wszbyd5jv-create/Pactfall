@@ -470,35 +470,87 @@ end
 -- A fort printed on the board: a flat disc ringed in the owner's colour, with a dark castle
 -- silhouette (three towers and a gate). Forts never move, so they're part of the map.
 -- Returns the model and the ring part to recolour when the fort changes hands.
+-- A supply centre printed on the map: a bronze frame round a cream field. Neutral, the field
+-- shows a small ink castle; owned, the owner's flag fills the frame (Figures.setMapFortOwner).
+-- Returns the model and its frame ring.
 function Figures.mapFort(at: Vector3, r: number): (Model, Part)
 	local m = Instance.new("Model")
 	m.Name = "MapFort"
 	local base = CFrame.new(at)
-	local ring = cylinder(m, 0.12, r * 2, base * CFrame.new(0, 0.06, 0), Color3.fromRGB(90, 76, 60))
+	local ring = cylinder(m, 0.14, r * 2, base * CFrame.new(0, 0.07, 0), Color3.fromRGB(120, 92, 52), Enum.Material.Metal)
 	ring.Name = "Ring"
-	cylinder(m, 0.14, r * 2 - 1.1, base * CFrame.new(0, 0.08, 0), Color3.fromRGB(250, 244, 228))
+	cylinder(m, 0.16, r * 2 - 0.5, base * CFrame.new(0, 0.08, 0), Color3.fromRGB(226, 184, 92), Enum.Material.Metal)
+	cylinder(m, 0.18, r * 2 - 0.9, base * CFrame.new(0, 0.09, 0), Color3.fromRGB(250, 244, 228))
+	local castle = Instance.new("Model")
+	castle.Name = "Castle"
+	castle.Parent = m
 	local ink = Color3.fromRGB(54, 42, 32)
-	local top = base * CFrame.new(0, 0.18, 0)
-	local k = r / 3.6
-	-- wall
-	bar(m, 1.3 * k, 3.6 * k, 0.1, top * CFrame.new(0, 0, 0.55 * k), ink)
-	-- towers with crenels
+	local top = base * CFrame.new(0, 0.2, 0)
+	local k = r / 4.6
+	bar(castle, 1.3 * k, 3.6 * k, 0.1, top * CFrame.new(0, 0, 0.55 * k), ink)
 	for _, x in { -1.55, 0, 1.55 } do
 		local h = if x == 0 then 2.9 else 2.2
 		local w = if x == 0 then 1.25 else 1.0
 		local z = 1.2 - h / 2
-		bar(m, h * k, w * k, 0.1, top * CFrame.new(x * k, 0, z * k), ink)
+		bar(castle, h * k, w * k, 0.1, top * CFrame.new(x * k, 0, z * k), ink)
 		for _, cx in { -w / 3, w / 3 } do
-			bar(m, 0.4 * k, w / 4 * k, 0.1, top * CFrame.new((x + cx) * k, 0, (1.2 - h - 0.2) * k), ink)
+			bar(castle, 0.4 * k, w / 4 * k, 0.1, top * CFrame.new((x + cx) * k, 0, (1.2 - h - 0.2) * k), ink)
 		end
 	end
-	-- gate (cream arch cut into the wall)
-	bar(m, 0.8 * k, 0.6 * k, 0.12, top * CFrame.new(0, 0.01, 0.8 * k), Color3.fromRGB(250, 244, 228))
-	-- a flag on the centre tower in the owner's colour
-	local flag = bar(m, 0.55 * k, 0.9 * k, 0.12, top * CFrame.new(0.5 * k, 0, (1.2 - 2.9 - 0.95) * k), Color3.fromRGB(236, 232, 222))
-	flag.Name = "Flag"
-	bar(m, 1.0 * k, 0.12 * k, 0.12, top * CFrame.new(0.05 * k, 0, (1.2 - 2.9 - 0.7) * k), ink)
+	bar(castle, 0.8 * k, 0.6 * k, 0.12, top * CFrame.new(0, 0.01, 0.8 * k), Color3.fromRGB(250, 244, 228))
+	m:SetAttribute("R", r)
 	return m, ring
+end
+
+-- Puts `faction`'s flag in a map fort's frame (nil: back to the neutral castle).
+function Figures.setMapFortOwner(m: Model, faction: string?, color: Color3?)
+	local old = m:FindFirstChild("Flag")
+	if old then
+		old:Destroy()
+	end
+	local castle = m:FindFirstChild("Castle")
+	if castle then
+		for _, d in castle:GetChildren() do
+			if d:IsA("BasePart") then
+				d.Transparency = if faction then 1 else 0
+			end
+		end
+	end
+	if faction == nil or color == nil then
+		return
+	end
+	local ch = Characters.get(faction)
+	local trim = rgb(ch.trim)
+	local r = (m:GetAttribute("R") :: number?) or 3.6
+	local ri = r - 0.45
+	local w, h = 1.62 * ri, 1.12 * ri -- fits inside the round frame
+	local ring = m:FindFirstChild("Ring") :: BasePart
+	local at = ring.Position - Vector3.new(0, 0.07, 0)
+	local top = CFrame.new(at) * CFrame.new(0, 0.22, 0)
+	local f = Instance.new("Model")
+	f.Name = "Flag"
+	f.Parent = m
+	local edge = color:Lerp(Color3.new(0, 0, 0), 0.35)
+	part(f, nil, Vector3.new(w + 0.3, 0.08, h + 0.3), top * CFrame.new(0, -0.02, 0), edge)
+	part(f, nil, Vector3.new(w, 0.1, h), top, color)
+	local y = 0.08
+	local t = h * 0.22
+	if ch.flag == "cross" then
+		-- a Nordic cross, set toward the hoist
+		part(f, nil, Vector3.new(w, 0.1, t), top * CFrame.new(0, y, 0), trim)
+		part(f, nil, Vector3.new(t, 0.1, h), top * CFrame.new(-w * 0.18, y, 0), trim)
+	elseif ch.flag == "pale" then
+		part(f, nil, Vector3.new(w / 3, 0.1, h), top * CFrame.new(0, y, 0), trim)
+	elseif ch.flag == "bend" then
+		local len = math.sqrt(w * w + h * h) - 0.2
+		part(f, nil, Vector3.new(len, 0.1, t), top * CFrame.new(0, y, 0) * CFrame.Angles(0, math.atan2(h, w), 0), trim)
+	elseif ch.flag == "stripes" then
+		for _, z in { -h / 3, h / 3 } do
+			part(f, nil, Vector3.new(w, 0.1, h / 6), top * CFrame.new(0, y, z), trim)
+		end
+	else -- fess: one band across the middle
+		part(f, nil, Vector3.new(w, 0.1, h / 3), top * CFrame.new(0, y, 0), trim)
+	end
 end
 
 return Figures
