@@ -272,7 +272,7 @@ function Hud.new(parent: Instance): Hud
 		"⛵  Drag an army across your fleets to <b>ferry</b>.",
 		"🏗️  Extra forts = <b>new units</b>. Place them from the bottom left.",
 		"✅  Tap <b>READY</b> (bottom right) when done.",
-		"🖱️  Pan: drag the map or WASD. Zoom: wheel.",
+		"🖱️  Pan: right-drag (or drag the map, or WASD). Zoom: wheel.",
 	} do
 		Ui.text(help, line, { TextSize = 15, LayoutOrder = i })
 	end
