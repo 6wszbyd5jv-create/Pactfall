@@ -12,6 +12,17 @@ local Sounds = require(script.Parent:WaitForChild("Sounds"))
 local C = Ui.colors
 
 local player = Players.LocalPlayer
+
+-- The lobby hall has its own lighting; make sure no board glow from a game is left behind.
+if workspace:GetAttribute("ServerRole") == "lobby" then
+	local Lighting = game:GetService("Lighting")
+	for _, name in { "PactfallBloom", "PactfallGrade" } do
+		local effect = Lighting:FindFirstChild(name)
+		if effect then
+			effect:Destroy()
+		end
+	end
+end
 local remotes = ReplicatedStorage:WaitForChild("Remotes")
 local StateChanged = remotes:WaitForChild("StateChanged") :: RemoteEvent
 local GetState = remotes:WaitForChild("GetState") :: RemoteFunction
