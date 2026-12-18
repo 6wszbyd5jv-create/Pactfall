@@ -8,3 +8,5 @@ python3 tests/sim/bundle.py /tmp/pactfall_sim.luau >/dev/null
 for s in public gunboat queue reserved lobby; do
 	"$LUAU" /tmp/pactfall_sim.luau -a "$s"
 done
+python3 tests/sim/bundle.py /tmp/pactfall_warroom_sim.luau tests/sim/warroom_scenario.luau >/dev/null
+"$LUAU" /tmp/pactfall_warroom_sim.luau

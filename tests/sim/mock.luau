@@ -90,9 +90,19 @@ local function newInstance(className, name)
 	local raw = { ClassName = className, Name = name or className, _children = {}, _attrs = {}, _parent = nil }
 	return setmetatable(raw, InstanceMeta)
 end
+local EVENTS = { ChildAdded = true, AttributeChanged = true, Triggered = true, MouseClick = true, Changed = true, CharacterAdded = true, Died = true }
 InstanceMeta.__index = function(self, k)
 	if k == "Parent" then
 		return rawget(self, "_parent")
+	end
+	if EVENTS[k] then
+		local sig = signal()
+		rawset(self, k, sig)
+		return sig
+	end
+	if k == "Position" then
+		local cf = rawget(self, "CFrame")
+		return cf and cf.Position
 	end
 	local m = InstanceMeta[k]
 	if m then
@@ -120,9 +130,6 @@ InstanceMeta.__newindex = function(self, k, v)
 		if v then
 			table.insert(rawget(v, "_children"), self)
 		end
-	elseif k == "CFrame" then
-		rawset(self, "Position", v.Position)
-		rawset(self, k, v)
 	else
 		rawset(self, k, v)
 	end
@@ -146,17 +153,72 @@ function InstanceMeta.WaitForChild(self, name)
 	assert(c, "WaitForChild: no " .. name .. " in " .. self.Name)
 	return c
 end
+local BASE_PARTS = { Part = true, WedgePart = true, MeshPart = true, TrussPart = true, SpawnLocation = true }
 function InstanceMeta.IsA(self, class)
+	if class == "BasePart" then
+		return BASE_PARTS[self.ClassName] == true
+	elseif class == "GuiObject" then
+		return self.ClassName == "Frame" or self.ClassName == "TextLabel" or self.ClassName == "TextButton"
+	end
 	return self.ClassName == class
 end
+function InstanceMeta.FindFirstChildOfClass(self, class)
+	for _, c in rawget(self, "_children") do
+		if c.ClassName == class then
+			return c
+		end
+	end
+	return nil
+end
+function InstanceMeta.GetDescendants(self)
+	local out = {}
+	local function walk(i)
+		for _, c in rawget(i, "_children") do
+			table.insert(out, c)
+			walk(c)
+		end
+	end
+	walk(self)
+	return out
+end
+function InstanceMeta.ClearAllChildren(self)
+	for _, c in table.clone(rawget(self, "_children")) do
+		c.Parent = nil
+	end
+end
+-- AudioDeviceInput
+function InstanceMeta.SetUserIdAccessList(self, list)
+	rawset(self, "_access", table.clone(list))
+end
+-- Model (a character): move it by its root part
+function InstanceMeta.PivotTo(self, cf)
+	local rp = InstanceMeta.FindFirstChild(self, "HumanoidRootPart")
+	if rp then
+		rp.CFrame = cf
+	end
+end
 function InstanceMeta.SetAttribute(self, k, v)
-	rawget(self, "_attrs")[k] = v
+	local attrs = rawget(self, "_attrs")
+	if attrs[k] == v then
+		return
+	end
+	attrs[k] = v
+	local sigs = rawget(self, "_attrSignals")
+	if sigs and sigs[k] then
+		sigs[k]:Fire()
+	end
 end
 function InstanceMeta.GetAttribute(self, k)
 	return rawget(self, "_attrs")[k]
 end
-function InstanceMeta.GetAttributeChangedSignal(self, _k)
-	return signal()
+function InstanceMeta.GetAttributeChangedSignal(self, k)
+	local sigs = rawget(self, "_attrSignals")
+	if sigs == nil then
+		sigs = {}
+		rawset(self, "_attrSignals", sigs)
+	end
+	sigs[k] = sigs[k] or signal()
+	return sigs[k]
 end
 function InstanceMeta.Destroy(self)
 	self.Parent = nil
@@ -167,9 +229,13 @@ function InstanceMeta.FireAllClients(self, ...)
 	rawset(self, "_fireCount", (rawget(self, "_fireCount") or 0) + 1)
 end
 function InstanceMeta.FireClient(self, player, ...)
-	local per = rawget(self, "_perPlayer") or {}
-	per[player] = table.pack(...)
-	rawset(self, "_perPlayer", per)
+	rawset(self, "_lastFired", table.pack(...))
+	local log = rawget(self, "_clientLog")
+	if log == nil then
+		log = {}
+		rawset(self, "_clientLog", log)
+	end
+	table.insert(log, { player = player, args = table.pack(...) })
 end
 -- TextChannel
 function InstanceMeta.AddUserAsync(self, userId)
@@ -192,58 +258,136 @@ function Instance.new(className)
 	return inst
 end
 
+-- TweenService: tweens finish at once
+local TweenService = newInstance("TweenService", "TweenService")
+function TweenService.Create(_self, inst, _info, goal)
+	local done = signal()
+	return {
+		Play = function()
+			for k, v in goal do
+				inst[k] = v
+			end
+			done:Fire()
+		end,
+		Completed = done,
+	}
+end
+
+local ColorMeta = {}
+ColorMeta.__index = ColorMeta
+function ColorMeta.Lerp(a, b, t)
+	return setmetatable({ R = a.R + (b.R - a.R) * t, G = a.G + (b.G - a.G) * t, B = a.B + (b.B - a.B) * t }, ColorMeta)
+end
 local Color3 = {
 	fromRGB = function(r, g, b)
-		return { R = r / 255, G = g / 255, B = b / 255 }
+		return setmetatable({ R = r / 255, G = g / 255, B = b / 255 }, ColorMeta)
+	end,
+	new = function(r, g, b)
+		return setmetatable({ R = r or 0, G = g or 0, B = b or 0 }, ColorMeta)
 	end,
 }
--- Enum.X.Y -> "X.Y"
-local Enum = setmetatable({}, {
-	__index = function(_, group)
-		return setmetatable({}, {
+-- Any Enum.Kind.Item reads as the string "Kind.Item".
+local Enum = setmetatable({ SortDirection = { Ascending = "Ascending", Descending = "Descending" } }, {
+	__index = function(t, kind)
+		local items = setmetatable({}, {
 			__index = function(_, item)
-				return item
+				return kind .. "." .. item
 			end,
 		})
+		rawset(t, kind, items)
+		return items
 	end,
 })
 
--- Minimal value types (globals, so the bundled modules see them)
+-- Vector3 and a position-only CFrame (rotation is ignored: the server only places and measures).
 local V3 = {}
-V3.__index = V3
-local function v3(x, y, z)
-	return setmetatable({ X = x or 0, Y = y or 0, Z = z or 0 }, V3)
+V3.__index = function(v, k)
+	if k == "Magnitude" then
+		return math.sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z)
+	elseif k == "Unit" then
+		local m = math.sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z)
+		return Vector3.new(v.X / m, v.Y / m, v.Z / m)
+	end
+	return V3[k]
 end
 V3.__add = function(a, b)
-	return v3(a.X + b.X, a.Y + b.Y, a.Z + b.Z)
+	return Vector3.new(a.X + b.X, a.Y + b.Y, a.Z + b.Z)
 end
 V3.__sub = function(a, b)
-	return v3(a.X - b.X, a.Y - b.Y, a.Z - b.Z)
+	return Vector3.new(a.X - b.X, a.Y - b.Y, a.Z - b.Z)
 end
 V3.__mul = function(a, b)
 	if type(a) == "number" then
-		return v3(a * b.X, a * b.Y, a * b.Z)
-	elseif type(b) == "number" then
-		return v3(a.X * b, a.Y * b, a.Z * b)
+		a, b = b, a
 	end
-	return v3(a.X * b.X, a.Y * b.Y, a.Z * b.Z)
+	return Vector3.new(a.X * b, a.Y * b, a.Z * b)
 end
 V3.__div = function(a, b)
-	return v3(a.X / b, a.Y / b, a.Z / b)
+	return Vector3.new(a.X / b, a.Y / b, a.Z / b)
 end
-Vector3 = { new = v3 }
-CFrame = {
+V3.__unm = function(a)
+	return Vector3.new(-a.X, -a.Y, -a.Z)
+end
+function V3.Dot(a, b)
+	return a.X * b.X + a.Y * b.Y + a.Z * b.Z
+end
+function V3.Cross(a, b)
+	return Vector3.new(a.Y * b.Z - a.Z * b.Y, a.Z * b.X - a.X * b.Z, a.X * b.Y - a.Y * b.X)
+end
+Vector3 = {
 	new = function(x, y, z)
-		local p = if type(x) == "table" then x else v3(x, y, z)
-		return { Position = p }
+		return setmetatable({ X = x or 0, Y = y or 0, Z = z or 0 }, V3)
 	end,
 }
-UDim = { new = function(a, b) return { a, b } end }
-UDim2 = {
-	new = function(...) return { ... } end,
-	fromScale = function(...) return { ... } end,
-	fromOffset = function(...) return { ... } end,
+Vector3.zero = Vector3.new(0, 0, 0)
+
+local CF = {}
+CF.__index = CF
+local function cf(pos)
+	return setmetatable({ Position = pos, X = pos.X, Y = pos.Y, Z = pos.Z }, CF)
+end
+CF.__mul = function(a, b)
+	if getmetatable(b) == V3 then
+		return a.Position + b
+	end
+	return cf(a.Position + b.Position)
+end
+CF.__add = function(a, v)
+	return cf(a.Position + v)
+end
+CF.__sub = function(a, v)
+	return cf(a.Position - v)
+end
+function CF.PointToObjectSpace(a, v)
+	return v - a.Position
+end
+function CF.PointToWorldSpace(a, v)
+	return a.Position + v
+end
+CFrame = {
+	new = function(x, y, z)
+		if type(x) == "table" then
+			return cf(x)
+		end
+		return cf(Vector3.new(x or 0, y or 0, z or 0))
+	end,
+	lookAt = function(at, _target)
+		return cf(at)
+	end,
+	Angles = function()
+		return cf(Vector3.zero)
+	end,
+	fromMatrix = function(pos)
+		return cf(pos)
+	end,
 }
+UDim = { new = function(s, o) return { Scale = s, Offset = o } end }
+UDim2 = {
+	new = function(xs, xo, ys, yo) return { xs, xo, ys, yo } end,
+	fromScale = function(x, y) return { x, 0, y, 0 } end,
+	fromOffset = function(x, y) return { 0, x, 0, y } end,
+}
+TweenInfo = { new = function(...) return { ... } end }
 
 -- Services ---------------------------------------------------------------------------------
 local workspace = newInstance("Workspace", "Workspace")
@@ -422,6 +566,7 @@ local services = {
 	DataStoreService = fakeData(),
 	MemoryStoreService = fakeMemory(),
 	TeleportService = TeleportService,
+	TweenService = TweenService,
 }
 local game = newInstance("DataModel", "game")
 game.PlaceId = 1234
@@ -516,17 +661,12 @@ function Sim.join(name, joinData)
 	function p.GetJoinData(_self)
 		return joinData or {}
 	end
-	p.CharacterAdded = signal()
+	-- LoadCharacter: a character at the lobby spawn with a Humanoid (for the lobby script)
 	function p.LoadCharacter(self)
-		local ch = newInstance("Model", self.Name)
+		local char = Sim.spawnCharacter(self, 0, 3, 26)
 		local hum = newInstance("Humanoid", "Humanoid")
-		hum.Died = signal()
-		hum.Parent = ch
-		local root = newInstance("Part", "HumanoidRootPart")
-		root.Position = v3(0, 3, 26)
-		root.Parent = ch
-		self.Character = ch
-		self.CharacterAdded:Fire(ch)
+		hum.Parent = char
+		self.CharacterAdded:Fire(char)
 	end
 	table.insert(playerList, p)
 	Players.PlayerAdded:Fire(p)
@@ -543,16 +683,6 @@ function Sim.leave(p)
 		table.remove(playerList, i)
 	end
 end
-function Sim.moveTo(p, x, z)
-	local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
-	assert(root, "no character for " .. p.Name)
-	root.Position = v3(x, 3, z)
-end
-function Sim.clientState(p, name)
-	local r = Sim.remote(name or "StateChanged")
-	local per = rawget(r, "_perPlayer")
-	return per and per[p] and per[p][1]
-end
 function Sim.remote(name)
 	return ReplicatedStorage:WaitForChild("Remotes"):WaitForChild(name)
 end
@@ -560,6 +690,40 @@ function Sim.state()
 	local r = Sim.remote("StateChanged")
 	local last = rawget(r, "_lastFired")
 	return last and last[1]
+end
+-- Give a player a character standing at (x, y, z).
+function Sim.spawnCharacter(p, x, y, z)
+	local char = newInstance("Model", p.Name)
+	local root = newInstance("Part", "HumanoidRootPart")
+	root.CFrame = CFrame.new(x, y, z)
+	root.Parent = char
+	char.Parent = workspace
+	p.Character = char
+	return char
+end
+-- Move a player's character (as if they walked there).
+function Sim.walk(p, x, y, z)
+	p.Character.HumanoidRootPart.CFrame = CFrame.new(x, y, z)
+end
+-- Walk a character to (x, z) on the floor.
+function Sim.moveTo(p, x, z)
+	Sim.walk(p, x, 3, z)
+end
+-- The last state the server sent one player through StateChanged.
+function Sim.clientState(p)
+	local msgs = Sim.clientMessages(Sim.remote("StateChanged"), p)
+	local last = msgs[#msgs]
+	return last and last[1]
+end
+-- What the server told one player through a RemoteEvent, oldest first.
+function Sim.clientMessages(remote, p)
+	local out = {}
+	for _, e in rawget(remote, "_clientLog") or {} do
+		if e.player == p then
+			table.insert(out, e.args)
+		end
+	end
+	return out
 end
 Sim.workspace = workspace
 Sim.game = game
