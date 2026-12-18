@@ -94,6 +94,7 @@ end
 local ROCK = Color3.fromRGB(150, 136, 118)
 local ROCK_DARK = Color3.fromRGB(116, 106, 96)
 local SNOW = Color3.fromRGB(246, 246, 250)
+local MASSIF = Color3.fromRGB(132, 132, 136) -- impassable ground: plain grey, one mountain on top
 
 -- A small mountain range of radius r on a province corner (y is the ground level): a cluster
 -- of eight-sided peaks with lit and shaded faces, snow caps and a scree base.
@@ -303,9 +304,9 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		for _, m in geometry._mountains do
 			local t = m.tris
 			for i = 1, #t, 6 do
-				for _, w in triangle(massif, Vector3.new(t[i], LAND_Y, t[i + 1]), Vector3.new(t[i + 2], LAND_Y, t[i + 3]), Vector3.new(t[i + 4], LAND_Y, t[i + 5]), ROCK, "") do
+				for _, w in triangle(massif, Vector3.new(t[i], LAND_Y, t[i + 1]), Vector3.new(t[i + 2], LAND_Y, t[i + 3]), Vector3.new(t[i + 4], LAND_Y, t[i + 5]), MASSIF, "") do
 					w.CanQuery = false
-					w.Material = Enum.Material.Slate
+					w.Material = Enum.Material.SmoothPlastic
 					w:SetAttribute("Province", nil)
 				end
 			end
@@ -356,7 +357,10 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		anchor.CanQuery = false
 		anchor.Transparency = 1
 		anchor.Size = Vector3.new(1, 1, 1)
-		anchor.Position = self.centers[id] + Vector3.new(0, 0.6, 5.8)
+		-- generated maps say where the name fits when the default spot would spill over a border
+		anchor.Position = if p.labelAt and geometry
+			then Vector3.new(p.labelAt.x, self.centers[id].Y + 0.6, p.labelAt.y)
+			else self.centers[id] + Vector3.new(0, 0.6, 5.8)
 		anchor.Parent = borders
 		local gui = Instance.new("BillboardGui")
 		gui.Size = UDim2.new(14, 0, 2.2, 0)
@@ -376,7 +380,10 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		text.Parent = gui
 		if p.stronghold then
 			-- printed on the map: a disc ringed in the owner's colour with a castle on it
-			local fort, ringPart = Figures.mapFort(self.centers[id] + Vector3.new(-7.4, 0, -5.2), 3.6)
+			local fortPos = if p.fortAt and geometry
+				then Vector3.new(p.fortAt.x, self.centers[id].Y, p.fortAt.y)
+				else self.centers[id] + Vector3.new(-7.4, 0, -5.2)
+			local fort, ringPart = Figures.mapFort(fortPos, 3.6)
 			fort.Name = id .. "_Stronghold"
 			fort.Parent = borders
 			self.plinths[id] = ringPart
