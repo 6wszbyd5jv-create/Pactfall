@@ -42,6 +42,15 @@ workspace:SetAttribute("Phase", "lobby")
 local services = Services.get()
 local matchmaking: any = services.matchmaking
 local leaderboards: any = services.leaderboards
+local analytics: any = services.analytics
+-- Analytics: one Lobby funnel session per visit (Entered lobby, Stepped in a booth, Match found)
+local visits: { [number]: string } = {}
+local function lobbyStep(userId: number, step: string)
+	local p = Players:GetPlayerByUserId(userId)
+	if p and visits[userId] then
+		analytics:funnel(p, "Lobby", visits[userId], step)
+	end
+end
 
 local CONFIG = {
 	tick = 0.25,
@@ -228,6 +237,9 @@ local function spawnAvatar(player: Player)
 end
 
 local function onPlayer(player: Player)
+	visits[player.UserId] = (if game.JobId ~= "" then game.JobId else "studio") .. "#" .. player.UserId .. "#" .. math.floor(os.clock() * 1000)
+	analytics:onboarding(player, "Arrived")
+	lobbyStep(player.UserId, "Entered lobby")
 	task.spawn(checkChat, player)
 	if leaderboards then
 		task.spawn(function()
@@ -256,6 +268,8 @@ end
 
 Players.PlayerRemoving:Connect(function(player: Player)
 	teleporting[player.UserId] = nil
+	visits[player.UserId] = nil
+	analytics:forget(player.UserId)
 	local id, t = ticketOf(player.UserId)
 	if id and t and not t.booth then
 		cancel(id) -- booth tickets re-form on the next tick, when the booth sees them gone
@@ -292,7 +306,11 @@ local function boothTick()
 	local now = workspace:GetServerTimeNow()
 	for id, b in booths do
 		local bp = boothParts[id]
-		for _, ev in Booths.update(b, insideBooth(bp), now) do
+		local inside = insideBooth(bp)
+		for _, uid in inside do
+			lobbyStep(uid, "Stepped in a booth")
+		end
+		for _, ev in Booths.update(b, inside, now) do
 			local e: any = ev
 			if e.kind == "cancel" then
 				cancel(e.ticket)
@@ -327,6 +345,7 @@ local function matchmakingTick()
 				log("match found for", #t.userIds, "players")
 				for _, uid in t.userIds do
 					teleporting[uid] = true
+					lobbyStep(uid, "Match found")
 				end
 				if t.booth then
 					Booths.matched(booths[t.booth], id)

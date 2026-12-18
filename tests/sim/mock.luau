@@ -581,6 +581,21 @@ local services = {
 	MemoryStoreService = fakeMemory(),
 	TeleportService = TeleportService,
 	TweenService = TweenService,
+	-- records funnel steps and custom events so scenarios can check them
+	AnalyticsService = (function()
+		Sim.analytics = {}
+		local a = {}
+		function a.LogOnboardingFunnelStepEvent(_self, player, step, name)
+			table.insert(Sim.analytics, { kind = "onboarding", userId = player.UserId, step = step, name = name })
+		end
+		function a.LogFunnelStepEvent(_self, player, funnel, session, step, name)
+			table.insert(Sim.analytics, { kind = "funnel", userId = player.UserId, funnel = funnel, session = session, step = step, name = name })
+		end
+		function a.LogCustomEvent(_self, player, name, value)
+			table.insert(Sim.analytics, { kind = "event", userId = player.UserId, name = name, value = value })
+		end
+		return a
+	end)(),
 }
 local game = newInstance("DataModel", "game")
 game.PlaceId = 1234

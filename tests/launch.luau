@@ -11,6 +11,7 @@ local Rating = require("../src/shared/Launch/Rating")
 local Booths = require("../src/shared/Launch/Booths")
 local Matchmaking = require("../src/server/Launch/Matchmaking")
 local Leaderboards = require("../src/server/Launch/Leaderboards")
+local Analytics = require("../src/server/Launch/Analytics")
 
 local passed, failed = 0, 0
 local function test(name, fn)
@@ -732,6 +733,58 @@ test("booth: a match found resets the booth; a refused ticket retries", function
 	eq(#ev, 1, "still standing there: searches again")
 	Booths.ticketed(b, ev[1].userIds, nil)
 	ok(not Booths.status(b, 1).searching, "refused: not searching")
+end)
+
+test("analytics: each step goes out once per player and session, failures never throw", function()
+	local calls = {}
+	local sink = {
+		LogOnboardingFunnelStepEvent = function(_, p, step, name)
+			table.insert(calls, { "onboarding", p.UserId, step, name })
+		end,
+		LogFunnelStepEvent = function(_, p, funnel, session, step, name)
+			table.insert(calls, { funnel, p.UserId, session, step, name })
+		end,
+		LogCustomEvent = function(_, p, name, value)
+			table.insert(calls, { "event", p.UserId, name, value })
+		end,
+	}
+	local a = Analytics.new(sink)
+	local p = { UserId = 7 }
+	eq(a:onboarding(p, "Arrived"), true)
+	eq(a:onboarding(p, "Arrived"), false)
+	eq(calls[1][3], 1)
+	a:onboarding(p, "First order")
+	eq(calls[2][3], 3) -- step numbers follow the list; Roblox fills in skipped steps
+	a:funnel(p, "Match", "job#1", "Seated")
+	a:funnel(p, "Match", "job#1", "Seated")
+	a:funnel(p, "Match", "job#2", "Seated") -- next game: a new session
+	eq(#calls, 4)
+	eq(calls[4][3], "job#2")
+	a:event(p, "GameFinished", 2)
+	eq(calls[5][4], 2)
+	-- leaving forgets sessions, never the one-time onboarding steps
+	a:forget(7)
+	eq(a:onboarding(p, "Arrived"), false)
+	eq(a:funnel(p, "Match", "job#1", "Seated"), true)
+	-- unknown steps are programming errors
+	ok(not pcall(function()
+		a:funnel(p, "Match", "x", "Nope")
+	end), "unknown step")
+	-- a failing service (rate limit, outage) only warns
+	local warned = 0
+	local bad = Analytics.new({
+		LogOnboardingFunnelStepEvent = function()
+			error("rate limited")
+		end,
+	} :: any, function()
+		warned += 1
+	end)
+	bad:onboarding(p, "Arrived")
+	eq(warned, 1)
+	-- Studio: nothing is sent, but the log still fills for tests
+	local studio = Analytics.new(nil)
+	studio:onboarding(p, "Arrived")
+	eq(#studio.sent, 1)
 end)
 
 print(string.format("%d passed, %d failed", passed, failed))
