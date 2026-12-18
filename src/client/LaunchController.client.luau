@@ -19,6 +19,7 @@ local JoinQueue = remotes:WaitForChild("JoinQueue", 5) :: RemoteFunction?
 local LeaveQueue = remotes:WaitForChild("LeaveQueue", 1) :: RemoteFunction?
 local GetLeaderboard = remotes:WaitForChild("GetLeaderboard", 1) :: RemoteFunction?
 local GetProfile = remotes:WaitForChild("GetProfile", 1) :: RemoteFunction?
+local ReturnToLobby = remotes:FindFirstChild("ReturnToLobby") :: RemoteEvent?
 
 if JoinQueue == nil and GetLeaderboard == nil then
 	return -- no launch server in this place
@@ -241,10 +242,16 @@ render = function()
 	if not play.Visible then
 		return
 	end
-	if searching then
+	local inLobby = state.role == "lobby"
+	if state.matchFound then
+		playTitle.Text = "✅ Game found!"
+		playStatus.Text = "Heading to your table..."
+	elseif searching then
 		playTitle.Text = "🔎 Finding players..."
-		playStatus.Text = if searchEta then string.format("About %ds. Bots fill empty seats.", math.ceil(searchEta)) else "Bots fill any empty seats."
-		table.insert(playButtons, Ui.button(buttons, "Cancel", "neutral", function()
+		playStatus.Text = if state.booth then "You're searching with everyone in your booth. Bots fill empty seats."
+			elseif searchEta then string.format("About %ds. Bots fill empty seats.", math.ceil(searchEta))
+			else "Bots fill any empty seats."
+		table.insert(playButtons, Ui.button(buttons, if state.booth then "Leave booth" else "Cancel", "neutral", function()
 			if LeaveQueue then
 				pcall(function()
 					(LeaveQueue :: RemoteFunction):InvokeServer()
@@ -255,17 +262,30 @@ render = function()
 		end, { Size = UDim2.new(0.6, 0, 1, 0) }))
 	else
 		local left = (state.deadline or 0) - workspace:GetServerTimeNow()
-		playTitle.Text = if state.phase == "over" then "Play again?" else "Next game"
-		playStatus.Text = if left > 0 then string.format("Here in %ds, or find a new table:", math.ceil(left)) else "Find a new table:"
-		local canChat = player:GetAttribute("CanChat") ~= false
-		if canChat then
-			table.insert(playButtons, Ui.button(buttons, "💬 Talking game", "primary", function()
-				join("press")
-			end, { Size = UDim2.new(0.5, -4, 1, 0), TextSize = 16 }))
+		if inLobby then
+			playTitle.Text = "Pick a game"
+			playStatus.Text = "Walk into a booth with friends, or play now:"
+		else
+			playTitle.Text = if state.phase == "over" then "Play again?" else "Next game"
+			playStatus.Text = if left > 0 then string.format("Here in %ds, or find a new table:", math.ceil(left)) else "Find a new table:"
 		end
-		table.insert(playButtons, Ui.button(buttons, "🤐 No-talk game", "calm", function()
+		local canChat = player:GetAttribute("CanChat") ~= false
+		local lobbyButton = not inLobby and state.phase == "over" and ReturnToLobby ~= nil
+		local width = if lobbyButton then 0.34 else 0.5
+		if canChat then
+			table.insert(playButtons, Ui.button(buttons, if inLobby then "💬 Talk" else "💬 Talking game", "primary", function()
+				join("press")
+			end, { Size = UDim2.new(width, -4, 1, 0), TextSize = 16 }))
+		end
+		table.insert(playButtons, Ui.button(buttons, if inLobby then "🤐 Silent" else "🤐 No-talk game", "calm", function()
 			join("gunboat")
-		end, { Size = UDim2.new(if canChat then 0.5 else 0.8, -4, 1, 0), TextSize = 16 }))
+		end, { Size = UDim2.new(if canChat then width else 0.6, -4, 1, 0), TextSize = 16 }))
+		if lobbyButton then
+			table.insert(playButtons, Ui.button(buttons, "🏠 Lobby", "neutral", function()
+				(ReturnToLobby :: RemoteEvent):FireServer()
+				playStatus.Text = "Heading to the lobby..."
+			end, { Size = UDim2.new(0.3, -4, 1, 0), TextSize = 16 }))
+		end
 	end
 end
 

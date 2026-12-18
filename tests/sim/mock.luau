@@ -90,7 +90,7 @@ local function newInstance(className, name)
 	local raw = { ClassName = className, Name = name or className, _children = {}, _attrs = {}, _parent = nil }
 	return setmetatable(raw, InstanceMeta)
 end
-local EVENTS = { ChildAdded = true, AttributeChanged = true, Triggered = true, MouseClick = true, Changed = true }
+local EVENTS = { ChildAdded = true, AttributeChanged = true, Triggered = true, MouseClick = true, Changed = true, CharacterAdded = true, Died = true }
 InstanceMeta.__index = function(self, k)
 	if k == "Parent" then
 		return rawget(self, "_parent")
@@ -133,6 +133,9 @@ InstanceMeta.__newindex = function(self, k, v)
 	else
 		rawset(self, k, v)
 	end
+end
+function InstanceMeta.GetPropertyChangedSignal(self, _prop)
+	return signal()
 end
 function InstanceMeta.GetChildren(self)
 	return table.clone(rawget(self, "_children"))
@@ -658,6 +661,13 @@ function Sim.join(name, joinData)
 	function p.GetJoinData(_self)
 		return joinData or {}
 	end
+	-- LoadCharacter: a character at the lobby spawn with a Humanoid (for the lobby script)
+	function p.LoadCharacter(self)
+		local char = Sim.spawnCharacter(self, 0, 3, 26)
+		local hum = newInstance("Humanoid", "Humanoid")
+		hum.Parent = char
+		self.CharacterAdded:Fire(char)
+	end
 	table.insert(playerList, p)
 	Players.PlayerAdded:Fire(p)
 	return p
@@ -694,6 +704,16 @@ end
 -- Move a player's character (as if they walked there).
 function Sim.walk(p, x, y, z)
 	p.Character.HumanoidRootPart.CFrame = CFrame.new(x, y, z)
+end
+-- Walk a character to (x, z) on the floor.
+function Sim.moveTo(p, x, z)
+	Sim.walk(p, x, 3, z)
+end
+-- The last state the server sent one player through StateChanged.
+function Sim.clientState(p)
+	local msgs = Sim.clientMessages(Sim.remote("StateChanged"), p)
+	local last = msgs[#msgs]
+	return last and last[1]
 end
 -- What the server told one player through a RemoteEvent, oldest first.
 function Sim.clientMessages(remote, p)

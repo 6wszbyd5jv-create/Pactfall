@@ -21,6 +21,11 @@ local TweenService = game:GetService("TweenService")
 if workspace:GetAttribute("WarRoom") ~= true then
 	return
 end
+-- Lobby servers have no game, so no war room (Lobby.server builds the lobby hall instead).
+local Role = require(ReplicatedStorage:WaitForChild("Shared"):WaitForChild("Launch"):WaitForChild("Role"))
+if Role.isLobby() then
+	return
+end
 
 local WarRoomShared = ReplicatedStorage:WaitForChild("Shared"):WaitForChild("WarRoom")
 local Layout = require(WarRoomShared:WaitForChild("Layout"))

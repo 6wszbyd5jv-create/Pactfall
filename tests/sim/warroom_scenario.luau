@@ -18,6 +18,7 @@ end
 
 local workspace = Sim.workspace
 workspace:SetAttribute("WarRoom", true)
+workspace:SetAttribute("ServerRole", "match") -- the mock is a live public server, which is a lobby
 workspace:SetAttribute("Map", "Fivefold")
 Sim.runScript("WarRoom")
 Sim.advance(1)

@@ -40,12 +40,18 @@ local Matchmaker = require(Launch:WaitForChild("Matchmaker"))
 local Registry = require(Shared:WaitForChild("Maps"):WaitForChild("Registry"))
 local Negotiation = require(script.Parent:WaitForChild("Negotiation"))
 local LaunchServer = script.Parent:WaitForChild("Launch")
-local Matchmaking = require(LaunchServer:WaitForChild("Matchmaking"))
-local Leaderboards = require(LaunchServer:WaitForChild("Leaderboards"))
+local Services = require(LaunchServer:WaitForChild("Services"))
+local Role = require(Launch:WaitForChild("Role"))
 
 local function log(...)
 	print("[Pactfall]", ...)
 end
+
+-- The lobby (Lobby.server) runs instead of a game on lobby servers.
+if Role.isLobby() then
+	return
+end
+workspace:SetAttribute("ServerRole", "match")
 
 local isStudio = RunService:IsStudio()
 local mode = workspace:GetAttribute("Mode") or "blitz"
@@ -131,55 +137,13 @@ local JoinQueue = remote("RemoteFunction", "JoinQueue") -- (queue?) -> { ok, que
 local LeaveQueue = remote("RemoteFunction", "LeaveQueue") -- () -> true
 local GetLeaderboard = remote("RemoteFunction", "GetLeaderboard") -- (board, count?) -> rows
 local GetProfile = remote("RemoteFunction", "GetProfile") -- () -> { games, wins, rating }
+local ReturnToLobby = remote("RemoteEvent", "ReturnToLobby") -- () sends the player to a lobby
 remotes.Parent = ReplicatedStorage
 
 -- Services (live servers only) ------------------------------------------------------------
-local leaderboards: any = nil
-local matchmaking: any = nil -- set below on live servers
-if not isStudio then
-	leaderboards = Leaderboards.new({
-		data = game:GetService("DataStoreService"),
-		now = function(): number
-			return os.time()
-		end,
-		nameOf = function(userId: number): string
-			return Players:GetNameFromUserIdAsync(userId)
-		end,
-		warn = warn,
-	})
-	local TeleportService = game:GetService("TeleportService")
-	matchmaking = Matchmaking.new({
-		memory = game:GetService("MemoryStoreService"),
-		reserve = function(): string
-			return (TeleportService:ReserveServer(game.PlaceId))
-		end,
-		teleport = function(userIds: { number }, accessCode: string, data: any)
-			local list = {}
-			for _, uid in userIds do
-				local p = Players:GetPlayerByUserId(uid)
-				if p then
-					table.insert(list, p)
-				end
-			end
-			if #list == 0 then
-				return
-			end
-			local options: any = Instance.new("TeleportOptions")
-			options.ReservedServerAccessCode = accessCode
-			options:SetTeleportData(data)
-			TeleportService:TeleportAsync(game.PlaceId, list, options)
-		end,
-		now = function(): number
-			return workspace:GetServerTimeNow() -- the same clock on every server
-		end,
-		jobId = game.JobId,
-		newId = function(): string
-			return HttpService:GenerateGUID(false)
-		end,
-		ascending = Enum.SortDirection.Ascending,
-		warn = warn,
-	})
-end
+local services = Services.get()
+local leaderboards: any = services.leaderboards
+local matchmaking: any = services.matchmaking
 
 -- Match state -----------------------------------------------------------------------
 local table_ = Seats.new(factionIds)
@@ -594,6 +558,10 @@ JoinQueue.OnServerInvoke = function(player: Player, requested: any): any
 	log(player.Name, "queued for", q)
 	return { ok = true, queue = q, eta = Matchmaker.defaults.fillAfter }
 end
+
+ReturnToLobby.OnServerEvent:Connect(function(player: Player)
+	Services.toLobby({ player })
+end)
 
 LeaveQueue.OnServerInvoke = function(player: Player)
 	if matchmaking then

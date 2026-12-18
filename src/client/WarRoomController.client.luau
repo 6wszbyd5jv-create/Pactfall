@@ -16,6 +16,11 @@ local TextChatService = game:GetService("TextChatService")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 
+-- Lobby servers have no game: the lobby hall and the Play card (LaunchController) run there.
+if workspace:GetAttribute("ServerRole") == "lobby" then
+	return
+end
+
 if workspace:GetAttribute("WarRoom") ~= true then
 	return
 end
