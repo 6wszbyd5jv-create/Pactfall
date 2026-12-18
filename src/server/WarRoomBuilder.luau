@@ -1,7 +1,8 @@
 --!strict
--- Builds the war room out of parts at server start, from WarRoom/Layout: the hall, the big map
--- table the client draws the board on, four sealed meeting rooms with doors, levers, knock
--- buttons, flag signs and clocks. Everything is plain parts so it can later be swapped for a
+-- Builds the war room out of parts at server start, from WarRoom/Layout: a wood-panelled
+-- council chamber of the Great War era (oak panelling, brass, oxblood carpet, a brass
+-- chandelier, framed campaign maps), the conference table, and four sealed meeting rooms with
+-- doors, levers, knockers, flag signs, clocks and a roll-call board. Everything is plain parts so it can later be swapped for a
 -- hand-built model that keeps the same names and attributes.
 --
 -- Names and attributes other scripts rely on:
@@ -11,6 +12,7 @@
 --     .KnockButton (ProximityPrompt "KnockPrompt") outside the room
 --     .FlagSign.SurfaceGui.Flags               Frame the server fills with flags
 --     .SessionLamp                             lit while the door is shut
+--     .RollCall.Plaque<1..6> (ClickDetector)   the moderator clicks a name to remove that person
 --   any TextLabel with attribute Clock = true  the client writes the round timer into it
 --   any ProximityPrompt with attribute MapTable = true opens the order screen (client)
 --   Workspace.WarRoom.MapTable.Top (attribute MiniatureTop) the client puts the miniature here
@@ -21,11 +23,18 @@ local Builder = {}
 
 local FLOOR = Layout.FLOOR_Y
 
-local WALL_COLOR = Color3.fromRGB(58, 60, 66)
-local TRIM_COLOR = Color3.fromRGB(34, 35, 40)
-local WOOD = Color3.fromRGB(86, 58, 38)
-local CARPET = Color3.fromRGB(92, 28, 32)
-local ROOM_WALL = Color3.fromRGB(70, 64, 58)
+-- Great War council chamber palette
+local WALL_COLOR = Color3.fromRGB(104, 70, 42) -- oak panelling
+local TRIM_COLOR = Color3.fromRGB(52, 34, 22) -- dark walnut
+local WOOD = Color3.fromRGB(92, 52, 32) -- mahogany furniture
+local CARPET = Color3.fromRGB(110, 32, 30) -- oxblood
+local ROOM_WALL = Color3.fromRGB(96, 64, 40)
+local BRASS = Color3.fromRGB(181, 146, 76)
+local PLASTER = Color3.fromRGB(214, 200, 168) -- the upper wall above the panelling
+local PARCHMENT = Color3.fromRGB(222, 205, 160)
+local LAMP_GLOW = Color3.fromRGB(255, 196, 120)
+local TITLE_FONT = Enum.Font.Garamond
+local CLOCK_FONT = Enum.Font.SpecialElite
 
 local function part(parent: Instance, name: string, size: Vector3, cf: CFrame, color: Color3, material: Enum.Material?): Part
 	local p = Instance.new("Part")
@@ -58,7 +67,7 @@ local function sign(p: BasePart, face: Enum.NormalId, text: string, color: Color
 	local l = Instance.new("TextLabel")
 	l.Size = UDim2.fromScale(1, 1)
 	l.BackgroundTransparency = 1
-	l.Font = if isClock then Enum.Font.RobotoMono else Enum.Font.BuilderSansExtraBold
+	l.Font = if isClock then CLOCK_FONT else TITLE_FONT
 	l.TextScaled = true
 	l.TextColor3 = color
 	l.Text = text
@@ -92,8 +101,8 @@ local function buildHall(root: Instance)
 	local half = Layout.DOOR_WIDTH / 2
 	local dh = Layout.DOOR_HEIGHT
 
-	-- floor: dark stone, with a carpet under the table
-	box(hall, "Floor", OX - hx - w, FLOOR - 1, OZ - hz - w, OX + hx + w, FLOOR, OZ + hz + w, Color3.fromRGB(40, 42, 48), Enum.Material.Slate)
+	-- floor: polished planks, with a carpet under the table
+	box(hall, "Floor", OX - hx - w, FLOOR - 1, OZ - hz - w, OX + hx + w, FLOOR, OZ + hz + w, Color3.fromRGB(122, 84, 52), Enum.Material.WoodPlanks)
 	box(hall, "TableCarpet", OX - Layout.TABLE_HALF.x - 8, FLOOR, OZ - Layout.TABLE_HALF.z - 8, OX + Layout.TABLE_HALF.x + 8, FLOOR + 0.05,
 		OZ + Layout.TABLE_HALF.z + 8, CARPET, Enum.Material.Fabric)
 
@@ -102,17 +111,27 @@ local function buildHall(root: Instance)
 	local function wall(name: string, alongX: boolean, at: number)
 		local len = if alongX then hx + w else hz + w
 		local c = if alongX then OX else OZ
-		local function seg(a0: number, a1: number, y0: number, y1: number, suffix: string, color: Color3?, thick: number?)
+		local function seg(a0: number, a1: number, y0: number, y1: number, suffix: string, color: Color3?, thick: number?, material: Enum.Material?)
 			local t = (thick or w) / 2
 			if alongX then
-				box(hall, name .. suffix, c + a0, y0, at - t, c + a1, y1, at + t, color or WALL_COLOR, Enum.Material.Concrete)
+				box(hall, name .. suffix, c + a0, y0, at - t, c + a1, y1, at + t, color or WALL_COLOR, material or Enum.Material.WoodPlanks)
 			else
-				box(hall, name .. suffix, at - t, y0, c + a0, at + t, y1, c + a1, color or WALL_COLOR, Enum.Material.Concrete)
+				box(hall, name .. suffix, at - t, y0, c + a0, at + t, y1, c + a1, color or WALL_COLOR, material or Enum.Material.WoodPlanks)
 			end
 		end
-		seg(-len, -half, FLOOR, top, "A")
-		seg(half, len, FLOOR, top, "B")
-		seg(-half, half, FLOOR + dh, top, "Lintel")
+		-- oak panelling to the chair rail, plaster above
+		local rail = FLOOR + 7
+		seg(-len, -half, FLOOR, rail, "A")
+		seg(half, len, FLOOR, rail, "B")
+		seg(-len, -half, rail, top, "UpperA", PLASTER, nil, Enum.Material.Plaster)
+		seg(half, len, rail, top, "UpperB", PLASTER, nil, Enum.Material.Plaster)
+		seg(-half, half, FLOOR + dh, top, "Lintel", PLASTER, nil, Enum.Material.Plaster)
+		seg(-len, -half, rail, rail + 0.6, "RailA", TRIM_COLOR, w + 0.4, Enum.Material.Wood)
+		seg(half, len, rail, rail + 0.6, "RailB", TRIM_COLOR, w + 0.4, Enum.Material.Wood)
+		-- a carved frame round the doorway
+		seg(-half - 0.8, -half, FLOOR, FLOOR + dh + 0.8, "JambA", TRIM_COLOR, w + 0.6, Enum.Material.Wood)
+		seg(half, half + 0.8, FLOOR, FLOOR + dh + 0.8, "JambB", TRIM_COLOR, w + 0.6, Enum.Material.Wood)
+		seg(-half - 0.8, half + 0.8, FLOOR + dh, FLOOR + dh + 0.8, "JambTop", TRIM_COLOR, w + 0.6, Enum.Material.Wood)
 		-- a dark skirting band, broken at the doorway
 		seg(-len, -half, FLOOR, FLOOR + 1.2, "SkirtA", TRIM_COLOR, w + 0.4)
 		seg(half, len, FLOOR, FLOOR + 1.2, "SkirtB", TRIM_COLOR, w + 0.4)
@@ -122,40 +141,56 @@ local function buildHall(root: Instance)
 	wall("WestWall", false, OX - hx - w / 2)
 	wall("EastWall", false, OX + hx + w / 2)
 
-	box(hall, "Ceiling", OX - hx - w, top, OZ - hz - w, OX + hx + w, top + 1.5, OZ + hz + w, Color3.fromRGB(26, 27, 31), Enum.Material.Concrete)
+	box(hall, "Ceiling", OX - hx - w, top, OZ - hz - w, OX + hx + w, top + 1.5, OZ + hz + w, Color3.fromRGB(70, 46, 28), Enum.Material.Wood)
+	-- coffered ceiling: dark beams across the room
+	for i = -3, 3 do
+		local x = OX + i * (hx / 3.5)
+		box(hall, "Beam", x - 0.7, top - 1.2, OZ - hz, x + 0.7, top, OZ + hz, TRIM_COLOR, Enum.Material.Wood)
+	end
+	box(hall, "BeamLong", OX - hx, top - 1.2, OZ - 0.7, OX + hx, top, OZ + 0.7, TRIM_COLOR, Enum.Material.Wood)
 
-	-- a big ring light hung over the table, a nod to the films' war room
-	local ringY = FLOOR + 13
-	local radius = Layout.TABLE_HALF.x + 2
-	local segments = 24
+	-- a brass chandelier over the table: a ring of shaded lamps on a chain
 	local lamps = Instance.new("Folder")
-	lamps.Name = "RingLight"
+	lamps.Name = "Chandelier"
 	lamps.Parent = hall
-	for i = 0, segments - 1 do
-		local a0 = i / segments * math.pi * 2
-		local a1 = (i + 1) / segments * math.pi * 2
-		local p0 = Vector3.new(OX + math.cos(a0) * radius, ringY, OZ + math.sin(a0) * radius)
-		local p1 = Vector3.new(OX + math.cos(a1) * radius, ringY, OZ + math.sin(a1) * radius)
-		local len = (p1 - p0).Magnitude
-		local seg = part(lamps, "Ring", Vector3.new(0.8, 0.6, len + 0.3), CFrame.lookAt((p0 + p1) / 2, p1), Color3.fromRGB(255, 236, 190), Enum.Material.Neon)
-		seg.CanCollide = false
-		seg.CastShadow = false
-		if i % 4 == 0 then
-			local light = Instance.new("SpotLight")
-			light.Face = Enum.NormalId.Bottom
-			light.Angle = 110
-			light.Range = 24
-			light.Brightness = 2
-			light.Color = Color3.fromRGB(255, 232, 190)
-			light.Parent = seg
+	local ringY = FLOOR + 12
+	local radius = 6
+	box(lamps, "Chain", OX - 0.15, ringY, OZ - 0.15, OX + 0.15, top - 1.2, OZ + 0.15, BRASS, Enum.Material.Metal).CanCollide = false
+	local hub = part(lamps, "Hub", Vector3.new(1.6, 1.6, 1.6), CFrame.new(OX, ringY, OZ), BRASS, Enum.Material.Metal)
+	hub.Shape = Enum.PartType.Ball
+	hub.CanCollide = false
+	local arms = 8
+	for i = 0, arms - 1 do
+		local a = i / arms * math.pi * 2
+		local tip = Vector3.new(OX + math.cos(a) * radius, ringY, OZ + math.sin(a) * radius)
+		local arm = part(lamps, "Arm", Vector3.new(0.25, 0.25, radius), CFrame.lookAt((Vector3.new(OX, ringY, OZ) + tip) / 2, tip), BRASS, Enum.Material.Metal)
+		arm.CanCollide = false
+		local shade = part(lamps, "Shade", Vector3.new(1.4, 1, 1.4), CFrame.new(tip + Vector3.new(0, 0.6, 0)), Color3.fromRGB(236, 214, 170), Enum.Material.Fabric)
+		shade.CanCollide = false
+		local bulb = part(lamps, "Bulb", Vector3.new(0.6, 0.6, 0.6), CFrame.new(tip), LAMP_GLOW, Enum.Material.Neon)
+		bulb.Shape = Enum.PartType.Ball
+		bulb.CanCollide = false
+		bulb.CastShadow = false
+		if i % 2 == 0 then
+			local light = Instance.new("PointLight")
+			light.Range = 26
+			light.Brightness = 1.4
+			light.Color = LAMP_GLOW
+			light.Parent = bulb
 		end
 	end
-	-- the ring hangs from four thin cables
-	for i = 0, 3 do
-		local a = i / 4 * math.pi * 2 + math.pi / 4
-		local x, z = OX + math.cos(a) * radius, OZ + math.sin(a) * radius
-		local cable = box(lamps, "Cable", x - 0.1, ringY, z - 0.1, x + 0.1, top, z + 0.1, TRIM_COLOR, Enum.Material.Metal)
-		cable.CanCollide = false
+	-- framed campaign maps on the plaster, either side of each doorway
+	for _, r in Layout.rooms do
+		for _, side in { -1, 1 } do
+			local tx, tz = -r.out.z, r.out.x -- along the wall
+			local d = w / 2 + 0.25
+			local px = r.door.x + r.out.x * d + tx * side * 24
+			local pz = r.door.z + r.out.z * d + tz * side * 24
+			local size = if tx ~= 0 then Vector3.new(10, 7, 0.3) else Vector3.new(0.3, 7, 10)
+			part(hall, "MapFrame", size, CFrame.new(px, FLOOR + 11.5, pz), TRIM_COLOR, Enum.Material.Wood)
+			local inner = if tx ~= 0 then Vector3.new(9, 6, 0.35) else Vector3.new(0.35, 6, 9)
+			part(hall, "MapPaper", inner, CFrame.new(px + r.out.x * 0.05, FLOOR + 11.5, pz + r.out.z * 0.05), PARCHMENT, Enum.Material.Fabric)
+		end
 	end
 	-- wall sconces either side of each door
 	for _, r in Layout.rooms do
@@ -163,12 +198,15 @@ local function buildHall(root: Instance)
 			local tx, tz = -r.out.z, r.out.x -- along the wall
 			local px = r.door.x + r.out.x * (w / 2 + 0.6) + tx * side * 14
 			local pz = r.door.z + r.out.z * (w / 2 + 0.6) + tz * side * 14
-			local s = part(hall, "Sconce", Vector3.new(1.2, 2, 1.2), CFrame.new(px, FLOOR + 11, pz), Color3.fromRGB(255, 214, 150), Enum.Material.Neon)
+			local bracket = part(hall, "SconceBracket", Vector3.new(0.6, 1.6, 0.6), CFrame.new(px, FLOOR + 10.2, pz), BRASS, Enum.Material.Metal)
+			bracket.CanCollide = false
+			local s = part(hall, "Sconce", Vector3.new(0.8, 1.2, 0.8), CFrame.new(px, FLOOR + 11.4, pz), LAMP_GLOW, Enum.Material.Neon)
 			s.CanCollide = false
+			s.CastShadow = false
 			local light = Instance.new("PointLight")
-			light.Range = 20
-			light.Brightness = 1.2
-			light.Color = Color3.fromRGB(255, 220, 170)
+			light.Range = 18
+			light.Brightness = 1
+			light.Color = LAMP_GLOW
 			light.Parent = s
 		end
 	end
@@ -238,23 +276,34 @@ local function buildRoom(parent: Instance, r: Layout.Room): Model
 
 	-- floor carpet, three walls and a roof (the fourth wall is the hall wall with the doorway)
 	box(m, "Carpet", r.minX, FLOOR - 0.95, r.minZ, r.maxX, FLOOR + 0.05, r.maxZ, CARPET, Enum.Material.Fabric)
-	box(m, "Roof", r.minX - w, top, r.minZ - w, r.maxX + w, top + 1, r.maxZ + w, ROOM_WALL, Enum.Material.Concrete)
+	box(m, "Roof", r.minX - w, top, r.minZ - w, r.maxX + w, top + 1, r.maxZ + w, Color3.fromRGB(70, 46, 28), Enum.Material.Wood)
 	-- back wall (far from the hall) and two side walls
 	if ox ~= 0 then
 		local backX = if ox > 0 then r.minX - w else r.maxX + w
-		box(m, "BackWall", backX, FLOOR, r.minZ - w, if ox > 0 then r.minX else r.maxX, top, r.maxZ + w, ROOM_WALL, Enum.Material.Concrete)
-		box(m, "SideWallA", r.minX, FLOOR, r.minZ - w, r.maxX, top, r.minZ, ROOM_WALL, Enum.Material.Concrete)
-		box(m, "SideWallB", r.minX, FLOOR, r.maxZ, r.maxX, top, r.maxZ + w, ROOM_WALL, Enum.Material.Concrete)
+		box(m, "BackWall", backX, FLOOR, r.minZ - w, if ox > 0 then r.minX else r.maxX, top, r.maxZ + w, ROOM_WALL, Enum.Material.WoodPlanks)
+		box(m, "SideWallA", r.minX, FLOOR, r.minZ - w, r.maxX, top, r.minZ, ROOM_WALL, Enum.Material.WoodPlanks)
+		box(m, "SideWallB", r.minX, FLOOR, r.maxZ, r.maxX, top, r.maxZ + w, ROOM_WALL, Enum.Material.WoodPlanks)
 	else
 		local backZ = if oz > 0 then r.minZ - w else r.maxZ + w
-		box(m, "BackWall", r.minX - w, FLOOR, backZ, r.maxX + w, top, if oz > 0 then r.minZ else r.maxZ, ROOM_WALL, Enum.Material.Concrete)
-		box(m, "SideWallA", r.minX - w, FLOOR, r.minZ, r.minX, top, r.maxZ, ROOM_WALL, Enum.Material.Concrete)
-		box(m, "SideWallB", r.maxX, FLOOR, r.minZ, r.maxX + w, top, r.maxZ, ROOM_WALL, Enum.Material.Concrete)
+		box(m, "BackWall", r.minX - w, FLOOR, backZ, r.maxX + w, top, if oz > 0 then r.minZ else r.maxZ, ROOM_WALL, Enum.Material.WoodPlanks)
+		box(m, "SideWallA", r.minX - w, FLOOR, r.minZ, r.minX, top, r.maxZ, ROOM_WALL, Enum.Material.WoodPlanks)
+		box(m, "SideWallB", r.maxX, FLOOR, r.minZ, r.maxX + w, top, r.maxZ, ROOM_WALL, Enum.Material.WoodPlanks)
 	end
 	-- the door, in the doorway of the hall wall; slides along the wall to open
 	local dw, dh = Layout.DOOR_WIDTH, Layout.DOOR_HEIGHT
 	local doorSize = if tx ~= 0 then Vector3.new(dw, dh, w * 0.6) else Vector3.new(w * 0.6, dh, dw)
-	local door = part(m, "Door", doorSize, CFrame.new(r.door.x, FLOOR + dh / 2, r.door.z), Color3.fromRGB(110, 76, 46), Enum.Material.Wood)
+	local door = part(m, "Door", doorSize, CFrame.new(r.door.x, FLOOR + dh / 2, r.door.z), Color3.fromRGB(78, 46, 26), Enum.Material.Wood)
+	-- brass handles on both faces (welded so they slide with the door)
+	for _, s in { -1, 1 } do
+		local hx, hz = r.door.x + (if tx ~= 0 then 0 else s * (w * 0.3 + 0.15)), r.door.z + (if tx ~= 0 then s * (w * 0.3 + 0.15) else 0)
+		local handle = part(m, "DoorHandle", Vector3.new(0.35, 0.35, 0.35), CFrame.new(hx + tx * (dw / 2 - 0.8), FLOOR + 4.5, hz + tz * (dw / 2 - 0.8)), BRASS, Enum.Material.Metal)
+		handle.Anchored = false
+		handle.CanCollide = false
+		local weld = Instance.new("WeldConstraint")
+		weld.Part0 = door
+		weld.Part1 = handle
+		weld.Parent = handle
+	end
 	door:SetAttribute("ClosedX", r.door.x)
 	door:SetAttribute("ClosedZ", r.door.z)
 	door:SetAttribute("OpenX", r.door.x + tx * (dw + 0.2))
@@ -265,7 +314,7 @@ local function buildRoom(parent: Instance, r: Layout.Room): Model
 	-- the sign over the door on the hall side: room name, then the flags of everyone inside
 	local signFaceX, signFaceZ = r.door.x + ox * (w / 2 + 0.3), r.door.z + oz * (w / 2 + 0.3)
 	local signSize = if tx ~= 0 then Vector3.new(18, 4.4, 0.4) else Vector3.new(0.4, 4.4, 18)
-	local flagSign = part(m, "FlagSign", signSize, CFrame.new(signFaceX, FLOOR + dh + 3, signFaceZ), Color3.fromRGB(22, 22, 26))
+	local flagSign = part(m, "FlagSign", signSize, CFrame.new(signFaceX, FLOOR + dh + 3, signFaceZ), TRIM_COLOR, Enum.Material.Wood)
 	local g = Instance.new("SurfaceGui")
 	g.Face = faceToward(ox, oz)
 	g.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
@@ -276,9 +325,9 @@ local function buildRoom(parent: Instance, r: Layout.Room): Model
 	title.Name = "Title"
 	title.Size = UDim2.fromScale(1, 0.3)
 	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.BuilderSansExtraBold
+	title.Font = TITLE_FONT
 	title.TextScaled = true
-	title.TextColor3 = Color3.fromRGB(226, 184, 92)
+	title.TextColor3 = BRASS
 	title.Text = string.upper(r.name)
 	title.Parent = g
 	local flags = Instance.new("Frame")
@@ -298,16 +347,16 @@ local function buildRoom(parent: Instance, r: Layout.Room): Model
 	-- "in session" lamp beside the sign
 	local lampPos = Vector3.new(signFaceX + tx * 11, FLOOR + dh + 3, signFaceZ + tz * 11)
 	local lamp = part(m, "SessionLamp", if tx ~= 0 then Vector3.new(3.2, 2.2, 0.5) else Vector3.new(0.5, 2.2, 3.2),
-		CFrame.new(lampPos), Color3.fromRGB(60, 20, 20), Enum.Material.SmoothPlastic)
-	sign(lamp, faceToward(ox, oz), "IN SESSION", Color3.fromRGB(255, 220, 220))
+		CFrame.new(lampPos), Color3.fromRGB(60, 20, 20), Enum.Material.Glass)
+	sign(lamp, faceToward(ox, oz), "IN SESSION", Color3.fromRGB(255, 226, 200))
 
 	-- clock over the sign, facing the hall
 	local clockSize = if tx ~= 0 then Vector3.new(8, 3, 0.4) else Vector3.new(0.4, 3, 8)
-	local hallClock = part(m, "HallClock", clockSize, CFrame.new(signFaceX, FLOOR + dh + 8, signFaceZ), Color3.fromRGB(12, 12, 14))
-	sign(hallClock, faceToward(ox, oz), "--:--", Color3.fromRGB(255, 120, 90), true)
+	local hallClock = part(m, "HallClock", clockSize, CFrame.new(signFaceX, FLOOR + dh + 8, signFaceZ), Color3.fromRGB(30, 22, 16), Enum.Material.Wood)
+	sign(hallClock, faceToward(ox, oz), "--:--", PARCHMENT, true)
 
 	-- the lever, inside beside the door
-	local leverBase = part(m, "LeverBase", Vector3.new(1.4, 2.4, 1.4), CFrame.new(r.lever.x, FLOOR + 4, r.lever.z), TRIM_COLOR, Enum.Material.Metal)
+	local leverBase = part(m, "LeverBase", Vector3.new(1.4, 2.4, 1.4), CFrame.new(r.lever.x, FLOOR + 4, r.lever.z), BRASS, Enum.Material.Metal)
 	leverBase.CanCollide = false
 	local lever = part(m, "Lever", Vector3.new(0.4, 2.6, 0.4), CFrame.new(r.lever.x, FLOOR + 5.4, r.lever.z) * CFrame.Angles(0, 0, math.rad(25)),
 		Color3.fromRGB(190, 40, 40), Enum.Material.Metal)
@@ -322,7 +371,8 @@ local function buildRoom(parent: Instance, r: Layout.Room): Model
 	lp.Parent = lever
 
 	-- the knock button, outside beside the door
-	local knock = part(m, "KnockButton", Vector3.new(1.2, 1.2, 1.2), CFrame.new(r.knock.x, FLOOR + 4.5, r.knock.z), Color3.fromRGB(226, 184, 92), Enum.Material.Metal)
+	local knock = part(m, "KnockButton", Vector3.new(1.2, 1.2, 1.2), CFrame.new(r.knock.x, FLOOR + 4.5, r.knock.z), BRASS, Enum.Material.Metal)
+	knock.Shape = Enum.PartType.Ball -- a brass knocker
 	knock.CanCollide = false
 	local kp = Instance.new("ProximityPrompt")
 	kp.Name = "KnockPrompt"
@@ -337,21 +387,73 @@ local function buildRoom(parent: Instance, r: Layout.Room): Model
 	local cx, cz = (r.minX + r.maxX) / 2, (r.minZ + r.maxZ) / 2
 	local tableTop = part(m, "MeetingTable", Vector3.new(1, 9, 9), CFrame.new(cx, FLOOR + 3, cz) * CFrame.Angles(0, 0, math.rad(90)), WOOD, Enum.Material.Wood)
 	tableTop.Shape = Enum.PartType.Cylinder
-	local leg = part(m, "TableLeg", Vector3.new(1.2, 3, 1.2), CFrame.new(cx, FLOOR + 1.5, cz), TRIM_COLOR, Enum.Material.Metal)
+	local leg = part(m, "TableLeg", Vector3.new(1.2, 3, 1.2), CFrame.new(cx, FLOOR + 1.5, cz), TRIM_COLOR, Enum.Material.Wood)
 	leg.CanCollide = false
-	local bulb = part(m, "Bulb", Vector3.new(1.4, 1.4, 1.4), CFrame.new(cx, top - 1.5, cz), Color3.fromRGB(255, 226, 170), Enum.Material.Neon)
+	-- a green-shaded lamp hanging over the table
+	box(m, "LampCord", cx - 0.08, top - 3, cz - 0.08, cx + 0.08, top, cz + 0.08, TRIM_COLOR, Enum.Material.Metal).CanCollide = false
+	local shade = part(m, "LampShade", Vector3.new(2.6, 1, 2.6), CFrame.new(cx, top - 3.4, cz), Color3.fromRGB(34, 92, 58), Enum.Material.Glass)
+	shade.CanCollide = false
+	local bulb = part(m, "Bulb", Vector3.new(0.7, 0.7, 0.7), CFrame.new(cx, top - 4.1, cz), LAMP_GLOW, Enum.Material.Neon)
 	bulb.Shape = Enum.PartType.Ball
 	bulb.CanCollide = false
+	bulb.CastShadow = false
 	local light = Instance.new("PointLight")
-	light.Range = 26
-	light.Brightness = 1.6
-	light.Color = Color3.fromRGB(255, 220, 170)
+	light.Range = 22
+	light.Brightness = 1.5
+	light.Color = LAMP_GLOW
 	light.Parent = bulb
+	-- four chairs round the table
+	for i = 0, 3 do
+		local a = i / 4 * math.pi * 2 + math.pi / 4
+		local at = Vector3.new(cx + math.cos(a) * 6, FLOOR, cz + math.sin(a) * 6)
+		local look = CFrame.lookAt(at, Vector3.new(cx, FLOOR, cz))
+		local seat = part(m, "Chair", Vector3.new(2.4, 0.5, 2.4), look * CFrame.new(0, 2, 0), Color3.fromRGB(46, 30, 22), Enum.Material.Leather)
+		local back = part(m, "ChairBack", Vector3.new(2.4, 2.8, 0.4), look * CFrame.new(0, 3.6, 1.1), Color3.fromRGB(46, 30, 22), Enum.Material.Leather)
+		seat.CanCollide, back.CanCollide = false, false
+	end
+
+	-- the roll-call board on a side wall: one brass plaque per person inside. The moderator
+	-- clicks a plaque to remove that person (WarRoom.server checks who clicked).
+	local board = Instance.new("Model")
+	board.Name = "RollCall"
+	board.Parent = m
+	local alongX = ox ~= 0 -- east/west rooms: side walls run along x
+	local wallAt = if alongX then r.minZ else r.minX
+	local mid = if alongX then cx else cz
+	local function boardCF(along: number, y: number, out: number): CFrame
+		if alongX then
+			return CFrame.new(along, y, wallAt + out)
+		end
+		return CFrame.new(wallAt + out, y, along)
+	end
+	local face = if alongX then Enum.NormalId.Back else Enum.NormalId.Right
+	local back = part(board, "Backing", if alongX then Vector3.new(11, 7.4, 0.2) else Vector3.new(0.2, 7.4, 11), boardCF(mid, FLOOR + 6.4, 0.1), TRIM_COLOR, Enum.Material.Wood)
+	back.CanCollide = false
+	local header = part(board, "Header", if alongX then Vector3.new(10.4, 1.2, 0.25) else Vector3.new(0.25, 1.2, 10.4), boardCF(mid, FLOOR + 9.4, 0.2), TRIM_COLOR, Enum.Material.Wood)
+	header.CanCollide = false
+	sign(header, face, "ROLL CALL", BRASS)
+	local hint = part(board, "Hint", if alongX then Vector3.new(10.4, 0.6, 0.25) else Vector3.new(0.25, 0.6, 10.4), boardCF(mid, FLOOR + 3.1, 0.2), TRIM_COLOR, Enum.Material.Wood)
+	hint.CanCollide = false
+	sign(hint, face, "Moderator: click a name to remove them", PARCHMENT)
+	for i = 1, 6 do
+		local col, row = (i - 1) % 2, (i - 1) // 2
+		local along = mid + (col - 0.5) * 5
+		local plaque = part(board, "Plaque" .. i, if alongX then Vector3.new(4.6, 1.5, 0.3) else Vector3.new(0.3, 1.5, 4.6),
+			boardCF(along, FLOOR + 8.1 - row * 1.8, 0.25), BRASS, Enum.Material.Metal)
+		plaque.CanCollide = false
+		plaque:SetAttribute("Slot", i)
+		plaque:SetAttribute("UserId", 0)
+		local label = sign(plaque, face, "", Color3.fromRGB(40, 26, 16))
+		label.Name = "Name"
+		local click = Instance.new("ClickDetector")
+		click.MaxActivationDistance = 24
+		click.Parent = plaque
+	end
 	local backX = cx - ox * (Layout.ROOM_DEPTH / 2 - 0.4)
 	local backZ = cz - oz * (Layout.ROOM_DEPTH / 2 - 0.4)
-	local roomClock = part(m, "RoomClock", clockSize, CFrame.new(backX, FLOOR + 7, backZ), Color3.fromRGB(12, 12, 14))
+	local roomClock = part(m, "RoomClock", clockSize, CFrame.new(backX, FLOOR + 7, backZ), Color3.fromRGB(30, 22, 16), Enum.Material.Wood)
 	roomClock.CanCollide = false
-	sign(roomClock, faceToward(ox, oz), "--:--", Color3.fromRGB(255, 120, 90), true)
+	sign(roomClock, faceToward(ox, oz), "--:--", PARCHMENT, true)
 	return m
 end
 

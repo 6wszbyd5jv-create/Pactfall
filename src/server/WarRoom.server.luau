@@ -83,6 +83,17 @@ local function factionOf(p: Player): string?
 	return nil
 end
 
+-- A power's name, or the player's display name, with no markup (for signs).
+local function plainName(uid: number): string
+	local p = Players:GetPlayerByUserId(uid)
+	if p == nil then
+		return "Someone"
+	end
+	local f = factionOf(p)
+	local info = f and factionInfo[f]
+	return if info then info.name else p.DisplayName
+end
+
 local function displayName(uid: number): string
 	local p = Players:GetPlayerByUserId(uid)
 	if p == nil then
@@ -298,6 +309,26 @@ local function refreshRoom(id: string)
 		model:SetAttribute("Factions", key)
 		renderFlags(model, factions)
 	end
+	-- roll call: one plaque per person inside, in order of entry
+	local board = model:FindFirstChild("RollCall")
+	if board then
+		for i = 1, 6 do
+			local plaque = board:FindFirstChild("Plaque" .. i)
+			if plaque then
+				local uid = r.occupants[i]
+				plaque:SetAttribute("UserId", uid or 0)
+				local gui = plaque:FindFirstChildOfClass("SurfaceGui")
+				local label = gui and gui:FindFirstChild("Name") :: TextLabel?
+				if label then
+					local text = ""
+					if uid then
+						text = plainName(uid) .. (if uid == r.moderator then " (moderator)" else "")
+					end
+					label.Text = text
+				end
+			end
+		end
+	end
 end
 
 local function rootPart(p: Player): BasePart?
@@ -440,6 +471,44 @@ for _, id in ids do
 end
 
 -- Moderator actions ---------------------------------------------------------------------------
+-- The moderator removes someone: from the room card or by clicking their plaque on the wall.
+local function kick(p: Player, roomId: string, target: number)
+	local ok, why = Rooms.kick(state, p.UserId, roomId, target, now())
+	if ok then
+		log(p.Name, "kicked", target, "from", roomId)
+		local targetPlayer = Players:GetPlayerByUserId(target)
+		if targetPlayer then
+			putOutside(targetPlayer, roomId)
+			afterSpaceChange(targetPlayer)
+			notify(targetPlayer, "kicked", string.format("%s removed you from %s. You can't go back in for %d s.",
+				plainName(p.UserId), Layout.roomById[roomId].name, state.config.blockSeconds))
+		end
+		refreshRoom(roomId)
+		updateVoice()
+	elseif why == "too fast" then
+		notify(p, "info", "One removal per second.")
+	elseif why == "not moderator" then
+		notify(p, "refused", "Only the room's moderator can remove people.")
+	end
+end
+
+for _, id in ids do
+	local board = (roomModels:FindFirstChild(id) :: Model):FindFirstChild("RollCall")
+	for i = 1, 6 do
+		local plaque = board and board:FindFirstChild("Plaque" .. i)
+		local click = plaque and plaque:FindFirstChildOfClass("ClickDetector")
+		if click then
+			click.MouseClick:Connect(function(p: Player)
+				local target = (plaque :: Instance):GetAttribute("UserId")
+				if typeof(target) == "number" and target ~= 0 and target ~= p.UserId then
+					observe(p)
+					kick(p, id, target)
+				end
+			end)
+		end
+	end
+end
+
 local lastAction: { [number]: number } = {}
 RoomAction.OnServerEvent:Connect(function(p: Player, action: any, target: any)
 	local t = now()
@@ -456,20 +525,7 @@ RoomAction.OnServerEvent:Connect(function(p: Player, action: any, target: any)
 	end
 	local targetPlayer = Players:GetPlayerByUserId(target)
 	if action == "kick" then
-		local ok, why = Rooms.kick(state, p.UserId, roomId, target, t)
-		if ok then
-			log(p.Name, "kicked", target, "from", roomId)
-			if targetPlayer then
-				putOutside(targetPlayer, roomId)
-				afterSpaceChange(targetPlayer)
-				notify(targetPlayer, "kicked", string.format("%s removed you from %s. You can't go back in for %d s.",
-					displayName(p.UserId), Layout.roomById[roomId].name, state.config.blockSeconds))
-			end
-			refreshRoom(roomId)
-			updateVoice()
-		elseif why == "too fast" then
-			notify(p, "info", "One kick per second.")
-		end
+		kick(p, roomId, target)
 	else
 		local ok = Rooms.admit(state, p.UserId, roomId, target, t)
 		if ok and targetPlayer then
