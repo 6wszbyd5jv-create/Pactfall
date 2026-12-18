@@ -211,13 +211,26 @@ function Exhibits.nation(parent: Instance, faction: any, homeNames: { string }, 
 	-- hanging banner on the wall behind (local +Z is toward the wall)
 	part(m, Vector3.new(8.4, 0.5, 0.5), at(0, 25.2, 7.2), GOLD, Enum.Material.Metal)
 	part(m, Vector3.new(7, 15, 0.2), at(0, 17.5, 7.4), color, Enum.Material.Fabric)
-	part(m, Vector3.new(7.02, 0.7, 0.22), at(0, 22.6, 7.38), trim, Enum.Material.Fabric)
-	part(m, Vector3.new(7.02, 0.7, 0.22), at(0, 12.4, 7.38), trim, Enum.Material.Fabric)
-	-- pointed lower end and a gold medallion with the power's colour in its centre
+	-- the power's flag pattern on the banner (the same designs as the board's forts)
+	local function band(size: Vector3, x: number, y: number, rot: number?)
+		part(m, Vector3.new(size.X, size.Y, 0.22), at(x, y, 7.36) * CFrame.Angles(0, 0, rot or 0), trim, Enum.Material.Fabric)
+	end
+	local style = (ch :: any).flag
+	if style == "cross" then
+		band(Vector3.new(7, 1.6, 0), 0, 20)
+		band(Vector3.new(1.6, 15, 0), 0, 17.5)
+	elseif style == "pale" then
+		band(Vector3.new(7 / 3, 15, 0), 0, 17.5)
+	elseif style == "bend" then
+		band(Vector3.new(1.6, math.sqrt(7 * 7 + 15 * 15) - 2.4, 0), 0, 17.5, math.atan2(7, 15))
+	elseif style == "stripes" then
+		band(Vector3.new(7, 2.5, 0), 0, 22.5)
+		band(Vector3.new(7, 2.5, 0), 0, 12.5)
+	else -- fess
+		band(Vector3.new(7, 5, 0), 0, 17.5)
+	end
+	-- pointed lower end
 	triangle(m, at(-3.5, 10, 7.4).Position, at(3.5, 10, 7.4).Position, at(0, 7.4, 7.4).Position, color, 0.2)
-	part(m, Vector3.new(0.2, 3.4, 3.4), at(0, 17.5, 7.25) * CFrame.Angles(0, math.rad(90), 0), GOLD, Enum.Material.Metal, Enum.PartType.Cylinder)
-	part(m, Vector3.new(0.2, 2.4, 2.4), at(0, 17.5, 7.12) * CFrame.Angles(0, math.rad(90), 0), trim, nil, Enum.PartType.Cylinder)
-	part(m, Vector3.new(0.2, 1.4, 1.4), at(0, 17.5, 7.02) * CFrame.Angles(0, math.rad(90), 0), color, nil, Enum.PartType.Cylinder)
 
 	-- plinth and soldier
 	part(m, Vector3.new(5.4, 0.4, 5.4), at(0, 0.2, 0), MARBLE_DARK, Enum.Material.Marble).CanCollide = true
