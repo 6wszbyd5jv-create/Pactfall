@@ -319,8 +319,12 @@ local function renderFactions()
 			elseif seat.bot then " 🔇"
 			elseif seat.autopilot and f.id == state.you then " 🤖"
 			else ""
+		local ch = Characters.get(f.id)
 		table.insert(rows, {
-			name = f.name .. tag,
+			name = f.name,
+			tag = tag,
+			flag = ch.flag,
+			trim = Color3.fromRGB(ch.trim.r, ch.trim.g, ch.trim.b),
 			color = factionColors[f.id],
 			count = counts[f.id] or 0,
 			you = f.id == state.you,
@@ -556,7 +560,7 @@ updateCoach = function()
 			local sites = buildSites()
 			local more = math.min(n, #sites) - countOf(builder.builds)
 			if n > 0 and more > 0 then
-				table.insert(items, { key = "build", icon = "🏗️", text = string.format("Place %d new unit%s", more, s(more)) })
+				-- (the count lives on the build dock's tab)
 				-- a pin over every free site where a new unit can go
 				for _, at in sites do
 					if builder.builds[at] == nil then
@@ -576,12 +580,13 @@ updateCoach = function()
 			end
 		end
 		if not ready and #idle > 0 then
-			table.insert(items, { key = "idle", icon = "🪖", text = string.format("%d unit%s need%s orders", #idle, s(#idle), if #idle == 1 then "s" else "") })
+			-- (the count lives on the dock's "awaiting orders" tab)
 			if #point == 0 then
 				point = idle
 			end
 		end
-		if #items == 0 or (#items == 1 and items[1].key == "time") then
+		local pendingBuilds = blitz and myAllowance() > 0 and math.min(myAllowance(), #buildSites()) - countOf(builder.builds) > 0
+		if (#items == 0 or (#items == 1 and items[1].key == "time")) and (ready or (#idle == 0 and not pendingBuilds)) then
 			if ready then
 				table.insert(items, { key = "waiting", icon = "⏳", text = "Waiting for others..." })
 			else
@@ -1311,6 +1316,18 @@ local dock = Ui.card(hud.gui, {
 })
 Ui.padding(dock, 14, 12)
 Ui.list(dock, 8)
+-- To-do tabs, stacked at the top of the dock: what's left before READY.
+local function dockTab(order: number): TextButton
+	return Ui.button(dock, "", "neutral", function() end, {
+		Size = UDim2.new(1, 0, 0, 40),
+		TextSize = 17,
+		LayoutOrder = order,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	})
+end
+local buildTab = dockTab(-2)
+local idleTab = dockTab(-1)
+local buildParts: { GuiObject } = {}
 local dockTitle = Ui.text(dock, "", { Font = Ui.fonts.button, TextSize = 22, TextColor3 = C.brass, LayoutOrder = 1 })
 local dockCount = Ui.text(dock, "", {
 	Font = Ui.fonts.button,
@@ -1328,6 +1345,24 @@ tokenRow.LayoutOrder = 3
 Ui.list(tokenRow, 10, true).HorizontalAlignment = Enum.HorizontalAlignment.Center
 tokenRow.Parent = dock
 local dockHint = Ui.text(dock, "", { TextSize = 13, TextColor3 = C.muted, TextXAlignment = Enum.TextXAlignment.Center, LayoutOrder = 4 })
+buildParts = { dockTitle, dockCount, tokenRow, dockHint }
+local buildOpen = true -- the build section can be folded away with its tab
+buildTab.Activated:Connect(function()
+	buildOpen = not buildOpen
+	renderBuildDock()
+end)
+idleTab.Activated:Connect(function()
+	-- jump to the next unit still waiting for orders
+	for at, u in state.units or {} do
+		if u.faction == state.you and builder.orders[at] == nil and not builder.disbands[at] then
+			buildKind = nil
+			builder:cancel()
+			clickProvince(at)
+			cameraTarget = view:centerOf(at)
+			return
+		end
+	end
+end)
 
 type Token = { button: TextButton, viewport: ViewportFrame, kind: string, faction: string? }
 local tokens: { Token } = {}
@@ -1384,7 +1419,14 @@ local lastCount = -1
 renderBuildDock = function()
 	local you = state.you
 	local n = myAllowance()
-	local show = blitz and you ~= nil and state.phase == "orders" and n > 0 and boardActive() and not revealing
+	local idle = 0
+	for at, u in state.units or {} do
+		if u.faction == you and builder.orders[at] == nil and not builder.disbands[at] then
+			idle += 1
+		end
+	end
+	local building = blitz and n > 0
+	local show = you ~= nil and state.phase == "orders" and (building or idle > 0) and boardActive() and not revealing
 	dock.Visible = show
 	if not show then
 		lastCount = -1
@@ -1392,7 +1434,20 @@ renderBuildDock = function()
 	end
 	local sites = buildSites()
 	local placed = countOf(builder.builds)
-	local left = math.max(0, math.min(n, #sites) - placed) -- sites still include placed builds
+	local left = if building then math.max(0, math.min(n, #sites) - placed) else 0 -- sites still include placed builds
+	buildTab.Visible = building
+	buildTab.Text = if left > 0 then string.format("  🔨  %d unit%s to build  %s", left, if left == 1 then "" else "s", if buildOpen then "▾" else "▸")
+		else "  ✓  New units placed  " .. (if buildOpen then "▾" else "▸")
+	buildTab.BackgroundColor3 = if left > 0 then C.brass else C.good
+	idleTab.Visible = idle > 0
+	idleTab.Text = string.format("  🪖  %d unit%s awaiting orders", idle, if idle == 1 then "" else "s")
+	for _, g in buildParts do
+		g.Visible = building and buildOpen
+	end
+	if not building then
+		lastCount = -1
+		return
+	end
 	dockTitle.Text = if left > 0 then "NEW UNITS" else "ALL PLACED ✓"
 	dockCount.Text = tostring(left)
 	dockCount.TextColor3 = if left > 0 then C.text else C.good
