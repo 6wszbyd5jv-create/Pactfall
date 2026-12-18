@@ -12,6 +12,8 @@ export type Province = {
 	stronghold: boolean,
 	home: string?, -- faction id whose home stronghold this is
 	pos: { x: number, y: number }, -- 0..100 layout coords for the 2D/3D board
+	labelAt: { x: number, y: number }?, -- where the board prints the name, when not the default spot below pos
+	fortAt: { x: number, y: number }?, -- where the board prints a stronghold's fort, when not the default spot
 }
 
 export type Faction = {

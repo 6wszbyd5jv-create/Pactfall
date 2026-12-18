@@ -45,9 +45,9 @@ POWERS = [
 L, S = "land", "sea"
 SEEDS = [
     # Seas
-    ("WLD", "Wild Sea", 34, 52, S, False, None),
+    ("WLD", "Wild Sea", 24, 58, S, False, None),
     ("WON", "The Deep", 13, 129, S, False, None),
-    ("GRS", "Grey Sea", 101, 50, S, False, None),
+    ("GRS", "Grey Sea", 94, 49, S, False, None),
     ("CHN", "The Sound", 128, 98, S, False, None),
     ("MST", "Mist Strait", 85, 142, S, False, None),
     ("WOC", "Far Ocean", 60, 188, S, False, None),
@@ -67,7 +67,7 @@ SEEDS = [
     ("WMR", "Westmarch", 150, 82, L, True, None),
     ("OST", "Ostra", 147, 102, L, True, None),
     ("MOR", "Moorland", 180, 80, L, False, None),
-    ("MRW", "Marrowdale", 182, 123, L, False, None),
+    ("MRW", "Mardale", 182, 123, L, False, None),
     ("ESK", "Eskdale", 153, 124, L, True, None),
     ("THW", "Thornwick", 162, 145, L, True, None),
     # Aurelia: the peninsula
@@ -464,42 +464,73 @@ def junction_features(prov, edges):
     return feats
 
 
-def mountain_features(holes, step=4.4):
-    """A packed range of peaks over each massif (a MOUNTAINS cell): tall in the middle, low
-    foothills at the edge, and the tallest crest running along the suture (south-west to
-    north-east). Kind "ridge": drawn without a scree disc, since the rock is already there."""
+def mountain_features(holes):
+    """One mountain symbol on each massif (a MOUNTAINS cell), at its widest point. The board
+    paints the massif itself solid grey. Kind "ridge": drawn without a scree disc."""
     feats = []
-    ax, ay = math.cos(math.radians(-40)), math.sin(math.radians(-40))  # suture direction
     for h in holes:
-        if h.buffer(-1.6).is_empty:
-            c = h.representative_point()
-            feats.append(["ridge", c.x, c.y, 3.0])
-            continue
-        c = h.centroid
-        x0, y0, x1, y1 = h.bounds
-        rng = random.Random(int(x0 * 7 + y0))
-        cand = []
-        y, row = y0, 0
-        while y <= y1:
-            x = x0 + (step / 2 if row % 2 else 0)
-            while x <= x1:
-                px, py = x + rng.uniform(-1.1, 1.1), y + rng.uniform(-1.1, 1.1)
-                pt = Point(px, py)
-                if h.contains(pt):
-                    depth = h.exterior.distance(pt)
-                    # distance across the crest line through the centre
-                    off = abs((px - c.x) * ay - (py - c.y) * ax)
-                    r = 1.5 + 0.45 * min(depth, 6.0) + max(0.0, 1.4 - 0.25 * off) + rng.uniform(-0.3, 0.4)
-                    r = min(r, depth * 0.85 + 0.4)
-                    if r >= 1.3:
-                        cand.append((r, px, py))
-                x += step
-            y += step * 0.87
-            row += 1
-        # tall peaks last, so they draw over the foothills
-        for r, px, py in sorted(cand):
-            feats.append(["ridge", px, py, r])
+        c = polylabel(h, tolerance=0.3)
+        r = max(2.5, min(6.0, h.exterior.distance(c) * 0.75))
+        feats.append(["ridge", c.x, c.y, r])
     return feats
+
+
+LABEL_DY = 5.8                 # BoardView's default: the name sits this far below the pos
+FORT_DX, FORT_DY = -7.4, -5.2  # ... and the fort disc up and to the left
+
+
+def _name_box(name, x, y):
+    """The board's name label centred at (x, y): 2.2 studs tall, about 1.35 studs a letter,
+    at most 14 wide (BoardView scales longer names down)."""
+    w = min(14.0, 1.35 * len(name))
+    return box(x - w / 2, y - 1.1, x + w / 2, y + 1.1)
+
+
+def _best_spot(inner, shape_at, want, avoid, step=0.6):
+    """The point nearest `want` where shape_at(point) lies inside `inner` and clear of `avoid`."""
+    x0, y0, x1, y1 = inner.bounds
+    best, bc = want, None
+    y = y0
+    while y <= y1:
+        x = x0
+        while x <= x1:
+            g = shape_at(x, y)
+            c = 20 * g.difference(inner).area + 20 * (g.intersection(avoid).area if avoid is not None else 0)
+            c += 0.05 * math.hypot(x - want[0], y - want[1])
+            if bc is None or c < bc:
+                best, bc = (x, y), c
+            x += step
+        y += step
+    return best
+
+
+def place_marks(p, shape, pos):
+    """Where the board puts a land province's name and fort: the default spots around its pos
+    when they fit inside it, otherwise the nearest spots that do, clear of the unit token."""
+    if p["kind"] == "sea":
+        return None, None
+    inner = shape.buffer(-0.6)
+    if inner.is_empty:
+        return None, None
+    if inner.geom_type != "Polygon":
+        inner = max(inner.geoms, key=lambda g: g.area)
+    x, y = pos
+    token = Point(x, y).buffer(3.2)
+    want = (x, y + LABEL_DY)
+    if _name_box(p["name"], *want).difference(inner).area < 0.05:
+        label = want
+    else:
+        label = _best_spot(inner, lambda a, b: _name_box(p["name"], a, b), want, token)
+    fort = None
+    if p["sc"]:
+        taken = unary_union([token, _name_box(p["name"], *label).buffer(0.4)])
+        want = (x + FORT_DX, y + FORT_DY)
+        disc = lambda a, b: Point(a, b).buffer(3.6, quad_segs=4)
+        if disc(*want).difference(inner).area < 0.05 and not disc(*want).intersects(taken):
+            fort = want
+        else:
+            fort = _best_spot(inner, disc, want, taken)
+    return label, fort
 
 
 def carve(shapes, feats):
@@ -555,8 +586,16 @@ def lua_def(prov, edges):
         p = prov[s[0]]
         x, y = to_studs(*p["label"])
         home = '"%s"' % p["home"] if p["home"] else "nil"
-        lines.append('\t\t{ id = "%s", name = "%s", kind = "%s", stronghold = %s, home = %s, pos = { x = %s, y = %s } },'
-                     % (p["id"], p["name"], p["kind"], "true" if p["sc"] else "false", home, x, y))
+        extra = ""
+        for key, field in (("name_at", "labelAt"), ("fort_at", "fortAt")):
+            at = p.get(key)
+            # only where it differs from the board's default spot
+            dflt = (p["label"][0], p["label"][1] + LABEL_DY) if key == "name_at" else (p["label"][0] + FORT_DX, p["label"][1] + FORT_DY)
+            if at and math.hypot(at[0] - dflt[0], at[1] - dflt[1]) > 0.3:
+                ax, ay = to_studs(*at)
+                extra += ", %s = { x = %s, y = %s }" % (field, ax, ay)
+        lines.append('\t\t{ id = "%s", name = "%s", kind = "%s", stronghold = %s, home = %s, pos = { x = %s, y = %s }%s },'
+                     % (p["id"], p["name"], p["kind"], "true" if p["sc"] else "false", home, x, y, extra))
     lines.append("\t},")
     lines.append("\tedges = {")
     for a, b, k in sorted(edges):
@@ -649,7 +688,7 @@ def preview(prov, shapes, edges, path, holes, feats=()):
         if not hid.startswith("#"):
             continue
         xs, ys = h.exterior.xy
-        ax.fill(xs, ys, color=(0.45, 0.42, 0.38))
+        ax.fill(xs, ys, color=(0.52, 0.52, 0.53), ec=(0.3, 0.3, 0.3), lw=0.8)
     for pid, poly in shapes.items():
         if pid.startswith("#"):
             continue
@@ -666,25 +705,29 @@ def preview(prov, shapes, edges, path, holes, feats=()):
         if k == "both" or (prov[a]["kind"] == "sea" and prov[b]["kind"] == "sea"):
             continue
     for kind, x, y, r in feats:
-        ax.add_patch(matplotlib.patches.Circle((x, y), r, color=(0.5, 0.46, 0.42) if kind == "peak" else (0.4, 0.37, 0.34) if kind == "ridge" else (0.62, 0.58, 0.5), zorder=4))
+        if kind != "ridge":
+            ax.add_patch(matplotlib.patches.Circle((x, y), r, color=(0.5, 0.46, 0.42) if kind == "peak" else (0.62, 0.58, 0.5), zorder=4))
         ax.plot(x, y, marker="^", ms=r * 2.4, color=(0.36, 0.33, 0.3), mec=(0.95, 0.95, 0.95), zorder=4)
     names = {sd[0]: sd[1] for sd in SEEDS}
     for pid, p in prov.items():
         x, y = p["label"]
         sea = p["kind"] == "sea"
-        ax.text(x, y + 4, names[pid].upper() if sea else names[pid], ha="center", va="center",
+        # the same spots the board uses: name below the pos, fort up-left, unless moved to fit
+        tx, ty = p.get("name_at") or (x, y + (4 if sea else LABEL_DY))
+        ax.text(tx, ty, names[pid].upper() if sea else names[pid], ha="center", va="center",
                 fontsize=8 if sea else 9, style="italic" if sea else "normal",
                 color=(0.15, 0.3, 0.5) if sea else (0.18, 0.13, 0.09), weight="normal" if sea else "bold")
         if p["sc"]:
             # Strongholds: a big gold star, ringed in the owner's colour at the start.
             ring = colours[p["home"]] if p["home"] else (0.25, 0.2, 0.15)
-            ax.plot(x, y - 3, marker="*", ms=24, color=(0.98, 0.8, 0.2), mec=ring, mew=2.2, zorder=5)
+            fx, fy = p.get("fort_at") or (x + FORT_DX, y + FORT_DY)
+            ax.plot(fx, fy, marker="*", ms=22, color=(0.98, 0.8, 0.2), mec=ring, mew=2.2, zorder=5)
         unit = None
         for fid, units in START.items():
             if pid in units:
                 unit = (fid, units[pid])
         if unit:
-            ax.plot(x + 8, y - 3, marker="o" if unit[1] == "army" else "^", ms=10, color=colours[unit[0]], mec="k", zorder=6)
+            ax.plot(x, y, marker="o" if unit[1] == "army" else "^", ms=10, color=colours[unit[0]], mec="k", zorder=6)
     ax.set_xlim(0, W)
     ax.set_ylim(H, 0)
     ax.set_aspect("equal")
@@ -715,6 +758,7 @@ def main():
             lab = shapes[pid]
         c = polylabel(lab if lab.geom_type == "Polygon" else max(lab.geoms, key=lambda g: g.area), tolerance=0.5)
         p["label"] = (c.x, c.y)
+        p["name_at"], p["fort_at"] = place_marks(p, shapes[pid], p["label"])
     if not args.no_write:
         with open(os.path.join(args.out, "Fivefold.luau"), "w") as f:
             f.write(lua_def(prov, edges))
