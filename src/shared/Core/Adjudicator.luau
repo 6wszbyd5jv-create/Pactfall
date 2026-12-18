@@ -20,6 +20,9 @@ export type Order = {
 	to: string?, -- move: destination; support/ferry: destination of the supported/ferried move (nil = support hold)
 	target: string?, -- support/ferry: province of the unit being supported/ferried
 	viaFerry: boolean?, -- move: prefer travel by ferry even if adjacent
+	-- support with no target: backs whichever unit of this faction moves into `to`
+	-- ("support a Zahrani attack"), bound to the actual mover before adjudication
+	faction: string?,
 }
 
 export type MapLike = {
@@ -113,9 +116,55 @@ end
 
 -- Validates orders against the board. Units without a valid order hold.
 -- Returns normalized orders and a map of province -> reason for anything rewritten.
-function Adjudicator.normalize(map: MapLike, units: Units, orders: { Order }, options: Options?): ({ [string]: Order }, { [string]: string })
-	local byUnit: { [string]: Order } = {}
+-- Binds each "support a <faction> attack into X" to the unit of that faction actually
+-- ordered to move into X (the one with the most other support, then by province), so the
+-- rest of adjudication only sees ordinary supports. With no such move it is void.
+function Adjudicator.bindFactionSupports(units: Units, orders: { Order }): ({ Order }, { [string]: string })
+	local first: { [string]: Order } = {}
+	for _, o in orders do
+		if typeof(o) == "table" and type(o.unit) == "string" and first[o.unit] == nil then
+			first[o.unit] = o
+		end
+	end
+	local backing: { [string]: number } = {}
+	for _, o in first do
+		if o.type == "support" and o.target then
+			local key = o.target .. ">" .. tostring(o.to)
+			backing[key] = (backing[key] or 0) + 1
+		end
+	end
+	local out: { Order } = {}
 	local notes: { [string]: string } = {}
+	for _, o in orders do
+		if typeof(o) == "table" and o.type == "support" and o.target == nil and o.faction and o.to then
+			local best: string? = nil
+			local bestN = -1
+			for at, m in first do
+				local u = units[at]
+				if m.type == "move" and m.to == o.to and u and u.faction == o.faction and at ~= o.unit then
+					local n = backing[at .. ">" .. o.to] or 0
+					if n > bestN or (n == bestN and best ~= nil and at < best) then
+						best, bestN = at, n
+					end
+				end
+			end
+			if best then
+				local bound: Order = { unit = o.unit, type = "support", target = best, to = o.to }
+				table.insert(out, bound)
+			else
+				table.insert(out, hold(o.unit))
+				notes[o.unit] = "no " .. o.faction .. " attack to support"
+			end
+		else
+			table.insert(out, o)
+		end
+	end
+	return out, notes
+end
+
+function Adjudicator.normalize(map: MapLike, units: Units, rawOrders: { Order }, options: Options?): ({ [string]: Order }, { [string]: string })
+	local byUnit: { [string]: Order } = {}
+	local orders, notes = Adjudicator.bindFactionSupports(units, rawOrders)
 	for _, o in orders do
 		local u = units[o.unit]
 		if u == nil then

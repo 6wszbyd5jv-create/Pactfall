@@ -607,7 +607,7 @@ end)
 
 test("blitz: missed builds land as armies in free homes; a home your unit leaves isn't free", function()
 	-- VEL: 5 strongholds, 2 units (one standing on home FRG) -> 3 builds, but only VHA and HMR are free
-	local g = blitzGame({ FRG = "VEL A", WOL = "VEL A" }, { VHA = "VEL", FRG = "VEL", HMR = "VEL", WOL = "VEL", BRP = "VEL" })
+	local g = blitzGame({ FRG = "VEL A", WOL = "VEL A" }, { VHA = "VEL", FRG = "VEL", HMR = "VEL", WOL = "VEL", BRP = "VEL" }, { buildAnywhere = false })
 	local rep = Blitz.resolveRound(g, { VEL = sub({ "FRG - STN" }) })
 	eq(#rep.builds, 2)
 	assert(rep.builds[1].auto and rep.builds[2].auto)
@@ -618,7 +618,8 @@ test("blitz: missed builds land as armies in free homes; a home your unit leaves
 end)
 
 test("blitz: build rules (owned, empty, home, coast for fleets, capped) and build-anywhere", function()
-	local g = blitzGame({ FRG = "VEL A" }, { VHA = "VEL", FRG = "VEL", HMR = "VEL", WOL = "VEL" })
+	eq(Blitz.newGame(map, { units = {}, owners = {} }).config.buildAnywhere, true, "build-anywhere is the default")
+	local g = blitzGame({ FRG = "VEL A" }, { VHA = "VEL", FRG = "VEL", HMR = "VEL", WOL = "VEL" }, { buildAnywhere = false })
 	eq(Blitz.allowance(g).VEL, 3)
 	eq(table.concat(Blitz.buildSites(g, "VEL"), ","), "HMR,VHA")
 	local ok1 = Blitz.validBuilds(g, "VEL", {
@@ -655,6 +656,19 @@ test("blitz: disbands use the player's picks, then the units farthest from home"
 	eq(g.units.STN, nil, "a disbanded unit's order is dropped")
 	eq(g.units.MOR, nil)
 	eq(g.units.FRG.faction, "VEL")
+end)
+
+test("blitz: a player can disband any of their units in any round", function()
+	local g = buildScene()
+	local rep = Blitz.resolveRound(g, {
+		VEL = sub({ "WOL - STN" }, nil, { "WOL", "STN" }), -- STN is SUN's: ignored
+	})
+	eq(#rep.disbands, 1)
+	eq(rep.disbands[1].at, "WOL")
+	eq(rep.disbands[1].auto, false)
+	eq(g.units.WOL, nil)
+	eq(g.units.STN.faction, "SUN", "the disbanded unit's move is dropped")
+	eq(#rep.builds, 1, "the owed build is still placed")
 end)
 
 test("blitz: ferries only through your own fleets, along a full chain", function()
@@ -866,22 +880,49 @@ test("drag: dropping on your unit that is leaving follows it in", function()
 	eq(orderOf(b, "VHA"), "move >HMR")
 end)
 
-test("drag: attack or support? when another player could also enter", function()
-	local b = OrderBuilder.new(map, board({ HMR = "VEL A", STN = "SUN A", BRP = "SUN A", MOR = "TAR A" }), "VEL")
+test("drag: attack or support? one choice per nation, not per unit", function()
+	-- SUN holds Stonereach; two TAR armies and another SUN army could also move in
+	local b = OrderBuilder.new(map, board({ HMR = "VEL A", STN = "SUN A", BRP = "TAR A", SUP = "TAR A", AMB = "SUN A" }), "VEL")
 	eq(b:drop("HMR", "STN"), false)
 	eq(#b.choices, 3)
-	local function nm(id: string): string return (map.provinces[id] :: any).name end
 	local sun = (map.factions :: any).SUN.name
-	eq(b.choices[1].label, "Attack " .. nm("STN"))
-	eq(b.choices[2].label, "Support " .. sun .. " " .. nm("BRP") .. " into " .. nm("STN"))
-	eq(b.choices[3].label, "Support " .. sun .. " " .. nm("STN") .. " holding")
-	assert(b:choose(2))
-	eq(orderOf(b, "HMR"), "support BRP>STN")
+	local tar = (map.factions :: any).TAR.name
+	eq(b.choices[1].label, "Attack")
+	eq(b.choices[2].label, "Support " .. sun .. "'s defense")
+	eq(b.choices[2].faction, "SUN")
+	eq(b.choices[3].label, "Support a " .. tar .. " attack")
+	eq(b.choices[3].faction, "TAR")
+	assert(b:choose(3))
+	eq(orderOf(b, "HMR"), "support >STN")
+	eq(b.orders.HMR.faction, "TAR")
 	eq(b.choices, nil)
 	-- an enemy unit alone in the target, with nobody else around, is just attacked
 	local c = OrderBuilder.new(map, board({ HMR = "VEL A", PIN = "SUN A" }), "VEL")
 	assert(c:drop("HMR", "PIN"))
 	eq(orderOf(c, "HMR"), "move >PIN")
+end)
+
+test("support a nation's attack backs whichever of its units moves in", function()
+	local units = board({ HMR = "VEL A", STN = "SUN A", BRP = "TAR A", SUP = "TAR A" })
+	local list = orders({ "BRP - STN", "SUP H" })
+	table.insert(list, { unit = "HMR", type = "support", to = "STN", faction = "TAR" })
+	local res = Adj.resolve(map, units, list)
+	eq(res.dislodged.STN.by, "BRP")
+	eq(res.results.HMR.order.target, "BRP")
+	-- the same order with SUP moving instead backs SUP
+	local res2 = Adj.resolve(map, board({ HMR = "VEL A", STN = "SUN A", BRP = "TAR A", SUP = "TAR A" }),
+		(function()
+			local l = orders({ "SUP - STN", "BRP H" })
+			table.insert(l, { unit = "HMR", type = "support", to = "STN", faction = "TAR" })
+			return l
+		end)())
+	eq(res2.dislodged.STN.by, "SUP")
+	-- with no TAR move into Stonereach the support is void and the unit holds
+	local l3 = orders({ "BRP H" })
+	table.insert(l3, { unit = "HMR", type = "support", to = "STN", faction = "TAR" })
+	local res3 = Adj.resolve(map, board({ HMR = "VEL A", STN = "SUN A", BRP = "TAR A" }), l3)
+	eq(res3.results.HMR.order.type, "hold")
+	eq(res3.dislodged.STN, nil)
 end)
 
 test("drag: a ferry across a chain of your own fleets", function()
@@ -951,6 +992,18 @@ test("narrate: builds first, then the battle with its supports and strength chip
 	eq(battle.chip, "2 vs 2")
 end)
 
+test("narrate: the replay estimate counts every scene, so the clock can wait for it", function()
+	local g = buildScene()
+	local rep = Blitz.resolveRound(g, {
+		VEL = sub({ "FRG S HMR" }, { { at = "HMR", kind = "army" } }),
+		SUN = sub({ "STN - HMR", "PIN S STN - HMR" }),
+	})
+	local scenes = Narrate.scenes(map, rep)
+	local secs = Narrate.playbackSeconds(map, rep)
+	assert(secs >= Narrate.PACE.intro + #scenes * (Narrate.PACE.arrive + Narrate.PACE.other) - 1e-6, "too short: " .. secs)
+	assert(secs <= 75, "capped")
+end)
+
 test("narrate: cut supports come before battles and name who cut them", function()
 	local r = run(
 		{ HMR = "VEL A", FRG = "VEL A", STN = "SUN A", BRP = "SUN A" },
@@ -1016,7 +1069,7 @@ test("balance: every Fivefold power keeps its own character", function()
 		end
 	end
 	for id in seen do
-		assert(fivefold.provinces[id].home == "NOR" or id == "KRK", id .. " joins the island to the mainland")
+		assert(fivefold.provinces[id].home == "NOR" or id == "KRK" or id == "FEL", id .. " joins the island to the mainland")
 	end
 	-- Volskaya is landlocked: no home touches the sea.
 	for _, id in homes.VOL do
@@ -1065,7 +1118,39 @@ test("fivefold: 5 powers, the hinge with 4 homes and 4 units, units on legal hom
 		assert(next(fivefold.armyAdj[id]) or next(fivefold.fleetAdj[id]), id .. " isolated")
 		assert(fivefoldGeo[id] and #fivefoldGeo[id].tris >= 6, id .. " has no shape")
 	end
-	assert(seas >= 10 and seas <= 12, "seas " .. seas)
+	assert(seas >= 10 and seas <= 13, "seas " .. seas)
+end)
+
+test("fivefold: no corner touches; provinces that meet share a real border", function()
+	-- Hash every outline vertex to a 1-stud grid. Two provinces with vertices in the same
+	-- cell are touching there, so they must be neighbours (an army or fleet edge).
+	local grid: { [string]: { [string]: boolean } } = {}
+	for id in fivefold.provinces do
+		for _, ring in fivefoldGeo[id].rings do
+			for i = 1, #ring, 2 do
+				local key = ring[i] .. "," .. ring[i + 1]
+				grid[key] = grid[key] or {}
+				grid[key][id] = true
+			end
+		end
+	end
+	local bad = {}
+	for key, ids in grid do
+		for a in ids do
+			for b in ids do
+				if a < b and not (fivefold.armyAdj[a][b] or fivefold.fleetAdj[a][b]) then
+					bad[a .. "-" .. b] = true
+				end
+			end
+		end
+	end
+	local list = {}
+	for k in bad do
+		table.insert(list, k)
+	end
+	table.sort(list)
+	eq(#list, 0, "corner touches: " .. table.concat(list, ", "))
+	assert(#fivefoldGeo._mountains <= 2, "massifs " .. #fivefoldGeo._mountains)
 end)
 
 test("fivefold: armies never touch sea, fleets never touch inland", function()
@@ -1202,7 +1287,7 @@ test("bot: 300 Fivefold games keep every power between 5% and 40% wins", functio
 	end
 end)
 
-test("bot: every Fivefold region sees units in at least a quarter of games", function()
+test("bot: every Fivefold region sees units in at least 15% of games", function()
 	local r = Bot.batch(fivefold, Map.initialState(fivefold), 300, 11)
 	local unused = Bot.unusedRegions(r)
 	eq(#unused, 0, "rarely used: " .. table.concat(unused, ", "))

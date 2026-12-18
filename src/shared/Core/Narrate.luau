@@ -124,6 +124,27 @@ end
 
 local CATEGORY = { held = 1, moved = 1, bounced = 2, dislodged = 3 }
 
+-- How long the client's replay takes, scene by scene, at normal speed (BoardController uses
+-- the same numbers). The server holds the next round's clock this long so nobody loses
+-- order time to watching the replay.
+Narrate.PACE = {
+	intro = 1.7, -- "ORDERS REVEALED" over the whole board
+	arrive = 0.5, -- camera travel before each scene
+	battle = 2.7,
+	moves = 1.8,
+	other = 1.4,
+	walk = 2.0, -- a contested walk; quiet moves walk 1.45
+}
+
+function Narrate.playbackSeconds(map: MapLike, report: any): number
+	local P = Narrate.PACE
+	local total = P.intro
+	for _, sc in Narrate.scenes(map, report) do
+		total += P.arrive + ((P :: any)[sc.kind] or P.other)
+	end
+	return math.min(total, 75)
+end
+
 function Narrate.scenes(map: MapLike, report: any): { Scene }
 	local scenes: { Scene } = {}
 	local res = report.resolution
@@ -239,19 +260,20 @@ function Narrate.scenes(map: MapLike, report: any): { Scene }
 		})
 	end
 
-	-- Quiet moves in one montage.
+	-- Quiet moves, one territory at a time, so the camera can follow each unit in.
 	local quiet: { string } = {}
-	local n = 0
-	for from, to in explain.uncontested do
-		n += 1
+	for from in explain.uncontested do
 		table.insert(quiet, from)
-		table.insert(quiet, to)
 	end
-	if n > 0 then
+	table.sort(quiet, function(a: string, b: string)
+		return pname(map, explain.uncontested[a]) < pname(map, explain.uncontested[b])
+	end)
+	for _, from in quiet do
+		local to = explain.uncontested[from]
 		table.insert(scenes, {
 			kind = "moves",
-			focus = quiet,
-			text = if n == 1 then "One other unit moves unopposed." else "Everyone else moves: " .. n .. " units move unopposed.",
+			focus = { to, from },
+			text = "A unit from " .. pname(map, from) .. " moves into " .. pname(map, to) .. " unopposed.",
 		})
 	end
 

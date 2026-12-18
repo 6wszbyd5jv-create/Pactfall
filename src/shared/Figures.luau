@@ -143,11 +143,18 @@ local function soldier(parent: Instance, ch: Characters.Character, color: Color3
 	local function at(x: number, y: number, z: number): CFrame
 		return cf * CFrame.new(x * s, y * s, z * s)
 	end
-	part(parent, nil, Vector3.new(0.3 * s, 0.9 * s, 0.36 * s), at(-0.2, 0.45, 0), DARK)
-	part(parent, nil, Vector3.new(0.3 * s, 0.9 * s, 0.36 * s), at(0.2, 0.45, 0), DARK)
+	-- Limbs that swing when the figure walks carry a Swing direction and a Hinge (the hip or
+	-- shoulder, in the limb's own space); see BoardView.animateMove.
+	local function limb(size: Vector3, cf2: CFrame, color2: Color3, swing: number, hinge: number)
+		local q = part(parent, nil, size, cf2, color2)
+		q:SetAttribute("Swing", swing)
+		q:SetAttribute("Hinge", Vector3.new(0, hinge, 0))
+	end
+	limb(Vector3.new(0.3 * s, 0.9 * s, 0.36 * s), at(-0.2, 0.45, 0), DARK, 1, 0.45 * s)
+	limb(Vector3.new(0.3 * s, 0.9 * s, 0.36 * s), at(0.2, 0.45, 0), DARK, -1, 0.45 * s)
 	part(parent, nil, Vector3.new(0.84 * s, 1.0 * s, 0.46 * s), at(0, 1.4, 0), color)
 	part(parent, nil, Vector3.new(0.86 * s, 0.12 * s, 0.48 * s), at(0, 1.0, 0), trim)
-	part(parent, nil, Vector3.new(0.22 * s, 0.85 * s, 0.26 * s), at(-0.54, 1.45, 0), color)
+	limb(Vector3.new(0.22 * s, 0.85 * s, 0.26 * s), at(-0.54, 1.45, 0), color, -1, 0.38 * s)
 	part(parent, nil, Vector3.new(0.22 * s, 0.85 * s, 0.26 * s), at(0.54, 1.45, 0), color)
 	ball(parent, 0.66 * s, at(0, 2.2, 0), SKIN)
 	ball(parent, 0.09 * s, at(-0.12, 2.25, -0.3), DARK)
@@ -165,27 +172,67 @@ local function soldier(parent: Instance, ch: Characters.Character, color: Color3
 	end
 end
 
-local function flag(parent: Instance, color: Color3, trim: Color3, height: number, cf: CFrame)
-	cylinder(parent, height, 0.16, cf * CFrame.new(0, height / 2, 0), WOOD, Enum.Material.Wood)
-	ball(parent, 0.3, cf * CFrame.new(0, height + 0.1, 0), Color3.fromRGB(226, 184, 92), Enum.Material.Metal)
-	part(parent, nil, Vector3.new(1.7, 1.05, 0.08), cf * CFrame.new(0.9, height - 0.6, 0), color)
-	part(parent, nil, Vector3.new(1.7, 0.22, 0.09), cf * CFrame.new(0.9, height - 0.6, 0), trim)
+local function flag(parent: Instance, color: Color3, trim: Color3, height: number, cf: CFrame, k: number?)
+	local s = k or 1
+	cylinder(parent, height, 0.16 * s, cf * CFrame.new(0, height / 2, 0), WOOD, Enum.Material.Wood)
+	ball(parent, 0.3 * s, cf * CFrame.new(0, height + 0.1 * s, 0), Color3.fromRGB(226, 184, 92), Enum.Material.Metal)
+	part(parent, nil, Vector3.new(1.7 * s, 1.05 * s, 0.08 * s), cf * CFrame.new(0.9 * s, height - 0.6 * s, 0), color)
+	part(parent, nil, Vector3.new(1.7 * s, 0.22 * s, 0.09 * s), cf * CFrame.new(0.9 * s, height - 0.6 * s, 0), trim)
 end
 
--- An army: a squad of three soldiers and a flag on a round base. Returns the model.
+-- An invisible root at the model's origin, so PivotTo and turning work on a plain frame.
+local function root(m: Model, cf: CFrame): Part
+	local r = part(m, nil, Vector3.new(0.2, 0.2, 0.2), cf, DARK)
+	r.Name = "Root"
+	r.Transparency = 1
+	m.PrimaryPart = r
+	return r
+end
+
+-- An army: one chunky toy soldier in the power's colour (big head, big hat, short legs, so
+-- the silhouette and colour read from across the board), on a thick base with a white rim
+-- like a board-game pawn, and a banner on his back. Built to walk (see Swing/Hinge above).
 function Figures.army(faction: string, color: Color3, at: Vector3, yaw: number?): Model
 	local ch = Characters.get(faction)
 	local trim = rgb(ch.trim)
 	local m = Instance.new("Model")
 	local cf = CFrame.new(at) * CFrame.Angles(0, yaw or math.pi, 0)
-	local base = cylinder(m, 0.5, 6.4, cf * CFrame.new(0, 0.25, 0), color:Lerp(Color3.new(0, 0, 0), 0.45))
-	cylinder(m, 0.3, 5.8, cf * CFrame.new(0, 0.62, 0), color:Lerp(Color3.new(1, 1, 1), 0.15))
-	local top = cf * CFrame.new(0, 0.77, 0)
-	soldier(m, ch, color, 1.25, top * CFrame.new(0, 0, -1.2))
-	soldier(m, ch, color, 1.1, top * CFrame.new(-1.75, 0, 0.8))
-	soldier(m, ch, color, 1.1, top * CFrame.new(1.75, 0, 0.8))
-	flag(m, color, trim, 6.2, top * CFrame.new(-0.3, 0, 2.1))
-	m.PrimaryPart = base
+	root(m, cf)
+	cylinder(m, 0.9, 7.2, cf * CFrame.new(0, 0.45, 0), Color3.new(1, 1, 1))
+	cylinder(m, 0.95, 6.4, cf * CFrame.new(0, 0.5, 0), color)
+	local s = 3.0
+	local top = cf * CFrame.new(0, 0.95, 0)
+	local function at2(x: number, y: number, z: number): CFrame
+		return top * CFrame.new(x * s, y * s, z * s)
+	end
+	local function limb(size: Vector3, c: CFrame, col: Color3, swing: number, hinge: number)
+		local q = part(m, nil, size, c, col)
+		q:SetAttribute("Swing", swing)
+		q:SetAttribute("Hinge", Vector3.new(0, hinge, 0))
+	end
+	local dark = color:Lerp(Color3.new(0, 0, 0), 0.55)
+	limb(Vector3.new(0.38 * s, 0.6 * s, 0.42 * s), at2(-0.24, 0.3, 0), dark, 1, 0.3 * s)
+	limb(Vector3.new(0.38 * s, 0.6 * s, 0.42 * s), at2(0.24, 0.3, 0), dark, -1, 0.3 * s)
+	part(m, nil, Vector3.new(1.05 * s, 0.95 * s, 0.6 * s), at2(0, 1.05, 0), color)
+	part(m, nil, Vector3.new(1.07 * s, 0.16 * s, 0.62 * s), at2(0, 0.7, 0), trim)
+	part(m, nil, Vector3.new(0.18 * s, 0.95 * s, 0.63 * s), at2(0, 1.05, 0), trim) -- cross strap
+	limb(Vector3.new(0.28 * s, 0.85 * s, 0.32 * s), at2(-0.68, 1.1, 0), color, -1, 0.35 * s)
+	part(m, nil, Vector3.new(0.28 * s, 0.85 * s, 0.32 * s), at2(0.68, 1.1, -0.1), color)
+	ball(m, 1.0 * s, at2(0, 1.95, 0), SKIN)
+	ball(m, 0.13 * s, at2(-0.17, 2.0, -0.45), DARK)
+	ball(m, 0.13 * s, at2(0.17, 2.0, -0.45), DARK)
+	Figures.hat(m, ch.hat, color, trim, 1.05 * s, at2(0, 2.3, 0))
+	-- weapon in the right hand, chunky so it reads
+	if ch.weapon == "spear" then
+		part(m, nil, Vector3.new(0.14 * s, 2.6 * s, 0.14 * s), at2(0.78, 1.5, -0.15), WOOD)
+		part(m, nil, Vector3.new(0.3 * s, 0.5 * s, 0.1 * s), at2(0.78, 2.9, -0.15), STEEL, Enum.Material.Metal)
+	elseif ch.weapon == "sabre" then
+		part(m, nil, Vector3.new(0.12 * s, 1.2 * s, 0.22 * s), at2(0.8, 1.6, -0.35) * CFrame.Angles(math.rad(-25), 0, 0), STEEL, Enum.Material.Metal)
+	else
+		part(m, nil, Vector3.new(0.16 * s, 2.0 * s, 0.16 * s), at2(0.8, 1.55, -0.15) * CFrame.Angles(math.rad(8), 0, 0), WOOD)
+	end
+	-- banner on his back
+	flag(m, color, trim, 11.5, top * CFrame.new(-1.1, 0, 1.2), 2.2)
 	return m
 end
 
@@ -195,11 +242,12 @@ function Figures.fleet(faction: string, color: Color3, at: Vector3, yaw: number?
 	local trim = rgb(ch.trim)
 	local m = Instance.new("Model")
 	local cf = CFrame.new(at) * CFrame.Angles(0, yaw or math.pi, 0)
-	local hull = part(m, nil, Vector3.new(2.8, 1.1, 5.6), cf * CFrame.new(0, 0.75, 0.3), WOOD, Enum.Material.Wood)
+	root(m, cf)
+	part(m, nil, Vector3.new(2.8, 1.1, 5.6), cf * CFrame.new(0, 0.75, 0.3), color:Lerp(Color3.new(0, 0, 0), 0.15))
 	part(m, nil, Vector3.new(2.6, 0.12, 5.4), cf * CFrame.new(0, 1.32, 0.3), Color3.fromRGB(196, 150, 96), Enum.Material.WoodPlanks)
-	part(m, nil, Vector3.new(0.3, 0.55, 5.7), cf * CFrame.new(1.35, 1.3, 0.3), color)
-	part(m, nil, Vector3.new(0.3, 0.55, 5.7), cf * CFrame.new(-1.35, 1.3, 0.3), color)
-	part(m, nil, Vector3.new(2.95, 0.3, 0.3), cf * CFrame.new(0, 1.3, 3.05), color)
+	part(m, nil, Vector3.new(0.3, 0.55, 5.7), cf * CFrame.new(1.35, 1.3, 0.3), trim)
+	part(m, nil, Vector3.new(0.3, 0.55, 5.7), cf * CFrame.new(-1.35, 1.3, 0.3), trim)
+	part(m, nil, Vector3.new(2.95, 0.3, 0.3), cf * CFrame.new(0, 1.3, 3.05), trim)
 	part(m, nil, Vector3.new(2.0, 0.9, 2.0), cf * CFrame.new(0, 0.75, -2.45) * CFrame.Angles(0, math.rad(45), 0), WOOD, Enum.Material.Wood)
 	part(m, nil, Vector3.new(2.4, 0.5, 1.4), cf * CFrame.new(0, 1.55, 2.4), WOOD:Lerp(Color3.new(0, 0, 0), 0.2), Enum.Material.Wood)
 	soldier(m, ch, color, 0.75, cf * CFrame.new(0, 1.8, 2.3))
@@ -212,8 +260,8 @@ function Figures.fleet(faction: string, color: Color3, at: Vector3, yaw: number?
 		else
 			-- billowing back so the sail reads from the camera above
 			local sail = cf * CFrame.new(0, 1.6 + height * 0.5, z + 0.3) * CFrame.Angles(math.rad(-35), 0, 0)
-			part(m, nil, Vector3.new(3.2, height * 0.6, 0.12), sail, color:Lerp(Color3.new(1, 1, 1), 0.2))
-			part(m, nil, Vector3.new(3.22, height * 0.13, 0.13), sail, trim)
+			part(m, nil, Vector3.new(3.4, height * 0.62, 0.12), sail, IVORY)
+			part(m, nil, Vector3.new(3.42, height * 0.2, 0.13), sail, color)
 		end
 		part(m, nil, Vector3.new(1.0, 0.6, 0.06), cf * CFrame.new(0.5, 1.15 + height, z), trim)
 	end
@@ -223,7 +271,6 @@ function Figures.fleet(faction: string, color: Color3, at: Vector3, yaw: number?
 	else
 		mast(0, 4.6)
 	end
-	m.PrimaryPart = hull
 	return m
 end
 
@@ -366,6 +413,92 @@ function Figures.fort(style: string, at: Vector3, yaw: number?): (Model, BasePar
 		cloth = fortFlag(m, cf * CFrame.new(0, 3.8, 0.2), 2.4)
 	end
 	return m, cloth
+end
+
+-- Board tokens -----------------------------------------------------------------------------
+-- Chunky game-piece chips seen from straight above: a dark edge, a disc in the power's
+-- colour, a white ring and a raised white icon (crossed swords for an army, a ship for a
+-- fleet). Flat and bold, so colour and kind read at any zoom. Origin at the bottom centre.
+local CHIP_R = 4.6
+local WHITE = Color3.fromRGB(255, 255, 255)
+
+local function bar(m: Model, len: number, wide: number, tall: number, cf: CFrame, color: Color3): Part
+	return part(m, nil, Vector3.new(wide, tall, len), cf, color)
+end
+
+function Figures.token(kind: string, color: Color3, at: Vector3, ghost: boolean?): Model
+	local m = Instance.new("Model")
+	m.Name = "Token"
+	local base = CFrame.new(at)
+	root(m, base)
+	local edge = color:Lerp(Color3.new(0, 0, 0), 0.45)
+	cylinder(m, 1.1, CHIP_R * 2, base * CFrame.new(0, 0.55, 0), edge)
+	cylinder(m, 0.4, CHIP_R * 2 - 0.5, base * CFrame.new(0, 1.2, 0), color)
+	-- white ring (a white disc with a coloured disc on top)
+	cylinder(m, 0.06, CHIP_R * 2 - 1.3, base * CFrame.new(0, 1.43, 0), if ghost then Color3.fromRGB(255, 206, 64) else WHITE)
+	cylinder(m, 0.08, CHIP_R * 2 - 2.2, base * CFrame.new(0, 1.46, 0), color)
+	local top = base * CFrame.new(0, 1.56, 0)
+	local ic = if ghost then Color3.fromRGB(255, 230, 150) else WHITE
+	if kind == "fleet" then
+		-- hull (a trapezoid: a bar with two wedge ends), mast, sail, pennant
+		bar(m, 2.6, 0.9, 0.22, top * CFrame.new(0, 0, 1.2) * CFrame.Angles(0, math.rad(90), 0), ic)
+		triangle(m, (top * CFrame.new(-1.3, 0, 0.75)).Position, (top * CFrame.new(-2.1, 0, 0.75)).Position, (top * CFrame.new(-1.3, 0, 1.65)).Position, ic, 0.22)
+		triangle(m, (top * CFrame.new(1.3, 0, 0.75)).Position, (top * CFrame.new(2.1, 0, 0.75)).Position, (top * CFrame.new(1.3, 0, 1.65)).Position, ic, 0.22)
+		bar(m, 3.0, 0.28, 0.22, top * CFrame.new(0, 0, -0.85), ic)
+		triangle(m, (top * CFrame.new(0.3, 0, -2.2)).Position, (top * CFrame.new(0.3, 0, 0.35)).Position, (top * CFrame.new(1.8, 0, 0.35)).Position, ic, 0.22)
+		triangle(m, (top * CFrame.new(-0.3, 0, -1.6)).Position, (top * CFrame.new(-0.3, 0, 0.35)).Position, (top * CFrame.new(-1.3, 0, 0.35)).Position, ic, 0.22)
+	else
+		-- two crossed swords: blade, crossguard, pommel
+		for _, a in { 1, -1 } do
+			local sw = top * CFrame.Angles(0, math.rad(45) * a, 0)
+			bar(m, 3.6, 0.42, 0.22, sw * CFrame.new(0, 0, -0.45), ic)
+			bar(m, 0.34, 1.5, 0.24, sw * CFrame.new(0, 0, 1.35), ic)
+			bar(m, 0.8, 0.3, 0.22, sw * CFrame.new(0, 0, 1.9), ic)
+			cylinder(m, 0.24, 0.55, sw * CFrame.new(0, 0, 2.35), ic)
+		end
+	end
+	if ghost then
+		for _, q in m:GetDescendants() do
+			if q:IsA("BasePart") and q.Name ~= "Root" then
+				q.Transparency = 0.35
+			end
+		end
+	end
+	return m
+end
+
+-- A fort printed on the board: a flat disc ringed in the owner's colour, with a dark castle
+-- silhouette (three towers and a gate). Forts never move, so they're part of the map.
+-- Returns the model and the ring part to recolour when the fort changes hands.
+function Figures.mapFort(at: Vector3, r: number): (Model, Part)
+	local m = Instance.new("Model")
+	m.Name = "MapFort"
+	local base = CFrame.new(at)
+	local ring = cylinder(m, 0.12, r * 2, base * CFrame.new(0, 0.06, 0), Color3.fromRGB(90, 76, 60))
+	ring.Name = "Ring"
+	cylinder(m, 0.14, r * 2 - 1.1, base * CFrame.new(0, 0.08, 0), Color3.fromRGB(250, 244, 228))
+	local ink = Color3.fromRGB(54, 42, 32)
+	local top = base * CFrame.new(0, 0.18, 0)
+	local k = r / 3.6
+	-- wall
+	bar(m, 1.3 * k, 3.6 * k, 0.1, top * CFrame.new(0, 0, 0.55 * k), ink)
+	-- towers with crenels
+	for _, x in { -1.55, 0, 1.55 } do
+		local h = if x == 0 then 2.9 else 2.2
+		local w = if x == 0 then 1.25 else 1.0
+		local z = 1.2 - h / 2
+		bar(m, h * k, w * k, 0.1, top * CFrame.new(x * k, 0, z * k), ink)
+		for _, cx in { -w / 3, w / 3 } do
+			bar(m, 0.4 * k, w / 4 * k, 0.1, top * CFrame.new((x + cx) * k, 0, (1.2 - h - 0.2) * k), ink)
+		end
+	end
+	-- gate (cream arch cut into the wall)
+	bar(m, 0.8 * k, 0.6 * k, 0.12, top * CFrame.new(0, 0.01, 0.8 * k), Color3.fromRGB(250, 244, 228))
+	-- a flag on the centre tower in the owner's colour
+	local flag = bar(m, 0.55 * k, 0.9 * k, 0.12, top * CFrame.new(0.5 * k, 0, (1.2 - 2.9 - 0.95) * k), Color3.fromRGB(236, 232, 222))
+	flag.Name = "Flag"
+	bar(m, 1.0 * k, 0.12 * k, 0.12, top * CFrame.new(0.05 * k, 0, (1.2 - 2.9 - 0.7) * k), ink)
+	return m, ring
 end
 
 return Figures

@@ -22,12 +22,13 @@ Ui.colors = {
 }
 
 Ui.fonts = {
-	title = Enum.Font.FredokaOne,
-	bold = Enum.Font.GothamBold,
-	medium = Enum.Font.GothamMedium,
-	body = Enum.Font.Gotham,
+	-- Builder Sans: Roblox's own UI face, clear at small sizes and on phones
+	title = Enum.Font.BuilderSansExtraBold,
+	bold = Enum.Font.BuilderSansBold,
+	medium = Enum.Font.BuilderSansMedium,
+	body = Enum.Font.BuilderSansMedium,
 	mono = Enum.Font.RobotoMono,
-	button = Enum.Font.FredokaOne,
+	button = Enum.Font.BuilderSansBold,
 }
 
 local Sounds = require(script.Parent:WaitForChild("Sounds"))
@@ -138,15 +139,16 @@ function Ui.heading(parent: Instance, text: string, order: number?): TextLabel
 end
 
 -- A button with hover and press feedback. style: "primary" | "good" | "bad" | "calm" | "ghost" | "neutral"
-function Ui.button(parent: Instance, text: string, style: string?, onClick: () -> (), props: { [string]: any }?): TextButton
-	local base = ({
+-- style may also be a Color3 (e.g. a power's colour).
+function Ui.button(parent: Instance, text: string, style: (string | Color3)?, onClick: () -> (), props: { [string]: any }?): TextButton
+	local base = if typeof(style) == "Color3" then style else ({
 		primary = Ui.colors.brass,
 		good = Ui.colors.good,
 		bad = Ui.colors.bad,
 		calm = Ui.colors.calm,
 		ghost = Ui.colors.cardHi,
 		neutral = Ui.colors.neutral,
-	})[style or "neutral"] or Ui.colors.neutral
+	})[(style :: string?) or "neutral"] or Ui.colors.neutral
 	local b = Instance.new("TextButton")
 	b.AutoButtonColor = false
 	b.BackgroundColor3 = base

@@ -58,7 +58,7 @@ local function sign(p: BasePart, face: Enum.NormalId, text: string, color: Color
 	local l = Instance.new("TextLabel")
 	l.Size = UDim2.fromScale(1, 1)
 	l.BackgroundTransparency = 1
-	l.Font = if isClock then Enum.Font.RobotoMono else Enum.Font.GothamBlack
+	l.Font = if isClock then Enum.Font.RobotoMono else Enum.Font.BuilderSansExtraBold
 	l.TextScaled = true
 	l.TextColor3 = color
 	l.Text = text
@@ -276,7 +276,7 @@ local function buildRoom(parent: Instance, r: Layout.Room): Model
 	title.Name = "Title"
 	title.Size = UDim2.fromScale(1, 0.3)
 	title.BackgroundTransparency = 1
-	title.Font = Enum.Font.GothamBlack
+	title.Font = Enum.Font.BuilderSansExtraBold
 	title.TextScaled = true
 	title.TextColor3 = Color3.fromRGB(226, 184, 92)
 	title.Text = string.upper(r.name)

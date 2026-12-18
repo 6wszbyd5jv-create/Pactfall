@@ -94,7 +94,7 @@ Blitz.defaults = {
 	roundSeconds = 300,
 	readyCountdown = 5,
 	retreatSeconds = 20,
-	buildAnywhere = false,
+	buildAnywhere = true, -- Noah (2026-12-17): build on any owned fort
 	movesPerYear = 1,
 } :: Config
 
@@ -248,18 +248,13 @@ local function distanceHome(game: Game, faction: string, from: string): number
 	return d
 end
 
--- Units the faction will lose: its picks first, then the units farthest from home.
+-- Units the faction will lose: every unit it picked (players may disband any of their own
+-- units, any round), then, if it owes more, the units farthest from home.
 function Blitz.disbandsFor(game: Game, faction: string, picks: { string }?): { DisbandEvent }
 	local n = -(Blitz.allowance(game)[faction] or 0)
 	local out: { DisbandEvent } = {}
-	if n <= 0 then
-		return out
-	end
 	local chosen: { [string]: boolean } = {}
 	for _, at in picks or {} do
-		if #out >= n then
-			break
-		end
 		local u = game.units[at]
 		if typeof(at) == "string" and u and u.faction == faction and not chosen[at] then
 			chosen[at] = true
@@ -316,13 +311,11 @@ function Blitz.resolveRound(game: Game, submissions: { [string]: Submission }): 
 	-- 1. Disbands, then builds (the player's own first, then automatic ones).
 	local removed: { [string]: boolean } = {}
 	for _, f in factionIds do
-		if (allowance[f] or 0) < 0 then
-			local sub = submissions[f]
-			for _, d in Blitz.disbandsFor(game, f, sub and sub.disbands) do
-				board[d.at] = nil
-				removed[d.at] = true
-				table.insert(report.disbands, d)
-			end
+		local sub = submissions[f]
+		for _, d in Blitz.disbandsFor(game, f, sub and sub.disbands) do
+			board[d.at] = nil
+			removed[d.at] = true
+			table.insert(report.disbands, d)
 		end
 	end
 	for _, f in factionIds do
@@ -338,14 +331,17 @@ function Blitz.resolveRound(game: Game, submissions: { [string]: Submission }): 
 			if missing > 0 then
 				local free: { string } = {}
 				for at, owner in game.owners do
-					if owner == f and game.map.provinces[at].home == f and board[at] == nil and startUnits[at] == nil then
+					local p = game.map.provinces[at]
+					if owner == f and (game.config.buildAnywhere or p.home == f) and board[at] == nil and startUnits[at] == nil then
 						table.insert(free, at)
 					end
 				end
 				table.sort(free)
 				for k = 1, math.min(missing, #free) do
-					board[free[k]] = { faction = f, kind = "army" }
-					local ev: BuildEvent = { faction = f, at = free[k], kind = "army", auto = true }
+					-- an army, unless it could never walk anywhere from there (an island fort)
+					local kind = if next(game.map.armyAdj[free[k]] or {}) == nil and game.map.provinces[free[k]].kind == "coast" then "fleet" else "army"
+					board[free[k]] = { faction = f, kind = kind }
+					local ev: BuildEvent = { faction = f, at = free[k], kind = kind, auto = true }
 					table.insert(report.builds, ev)
 				end
 				if missing > #free then

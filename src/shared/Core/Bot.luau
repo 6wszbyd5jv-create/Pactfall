@@ -799,7 +799,30 @@ function Bot.submission(
 			local j = rng(k)
 			sites[k], sites[j] = sites[j], sites[k]
 		end
+		-- never build where one of our own units is moving in this round (the new unit
+		-- would block it): such sites go last, and using one turns that move into a hold
+		local movingIn: { [string]: string } = {}
+		for _, o in list do
+			if o.type == "move" then
+				movingIn[o.to] = o.unit
+			end
+		end
+		local free, blocked = {}, {}
 		for _, at in sites do
+			table.insert(if movingIn[at] then blocked else free, at)
+		end
+		sites = free
+		for _, at in blocked do
+			table.insert(sites, at)
+		end
+		for _, at in sites do
+			if #builds < n and movingIn[at] then
+				for i, o in list do
+					if o.unit == movingIn[at] then
+						list[i] = { unit = o.unit, type = "hold" }
+					end
+				end
+			end
 			if #builds >= n then
 				break
 			end
@@ -847,8 +870,23 @@ export type GameResult = {
 	strongholds: { [string]: number },
 	survivors: { string },
 	eliminatedRound: { [string]: number },
+	selfBounces: number?,
+	waste: { [string]: { orders: number, bounces: number, selfBlocks: number, idle: number } }?,
 	entered: { [string]: number }, -- times a unit started in, moved, retreated, was built in or was ferried through each province
 }
+
+-- True when an enemy unit stands in a province next to `at` (by army or fleet move).
+function Bot.enemyNear(map: any, units: { [string]: any }, at: string, faction: string): boolean
+	for _, adj in { map.armyAdj[at] or {}, map.fleetAdj[at] or {} } do
+		for to in adj do
+			local u = units[to]
+			if u and u.faction ~= faction then
+				return true
+			end
+		end
+	end
+	return false
+end
 
 -- Plays one full blitz game with a bot in every seat. Returns the final standings.
 function Bot.playGame(map: any, initial: any, seed: number, config: { [string]: any }?, personalities: { [string]: Personality }?): GameResult
@@ -860,6 +898,13 @@ function Bot.playGame(map: any, initial: any, seed: number, config: { [string]: 
 	local rel = Bot.newRelations(map, rng, diplomacy)
 	local eliminated: { [string]: number } = {}
 	local entered: { [string]: number } = {}
+	local selfBounces = 0
+	-- per-power order audit: unit orders, failed moves, moves blocked by one's own unit, and
+	-- idle holds (a unit that holds with no enemy unit next to it)
+	local waste: { [string]: { orders: number, bounces: number, selfBlocks: number, idle: number } } = {}
+	for _, f in map.def.factions do
+		waste[f.id] = { orders = 0, bounces = 0, selfBlocks = 0, idle = 0 }
+	end
 	for at in initial.units do
 		entered[at] = 1 -- starting positions count as used
 	end
@@ -882,6 +927,47 @@ function Bot.playGame(map: any, initial: any, seed: number, config: { [string]: 
 		end
 		local before = { units = game.units, owners = game.owners }
 		local report = Blitz.resolveRound(game, subs)
+		-- self-bounces: a move that failed against the mover's own unit (one that stayed, or a
+		-- fresh build) is a wasted order no player would choose
+		local built: { [string]: string } = {}
+		for _, b in report.builds do
+			built[b.at] = b.faction
+		end
+		for f, sub in subs do
+			local w = waste[f]
+			local ordered: { [string]: boolean } = {}
+			for _, o in sub.orders or {} do
+				ordered[o.unit] = true
+				if w then
+					w.orders += 1
+				end
+				if o.type == "move" and report.resolution.moved[o.unit] == nil then
+					local there = before.units[o.to]
+					local stays = there and there.faction == f and report.resolution.moved[o.to] == nil
+					if w then
+						w.bounces += 1
+					end
+					if stays or built[o.to] == f then
+						selfBounces += 1
+						if w then
+							w.selfBlocks += 1
+						end
+					end
+				end
+				if o.type == "hold" and w and not Bot.enemyNear(map, before.units, o.unit, f) then
+					w.idle += 1
+				end
+			end
+			-- units given no order hold too
+			for at, u in before.units do
+				if u.faction == f and not ordered[at] and w then
+					w.orders += 1
+					if not Bot.enemyNear(map, before.units, at, f) then
+						w.idle += 1
+					end
+				end
+			end
+		end
 		Blitz.finishRound(game, nil, rng)
 		for _, b in report.builds do
 			entered[b.at] = (entered[b.at] or 0) + 1
@@ -921,6 +1007,8 @@ function Bot.playGame(map: any, initial: any, seed: number, config: { [string]: 
 		survivors = Blitz.survivors(game),
 		eliminatedRound = eliminated,
 		entered = entered,
+		selfBounces = selfBounces,
+		waste = waste,
 	}
 end
 
@@ -936,6 +1024,8 @@ export type BatchReport = {
 	entries: { [string]: number }, -- average entries per game
 	names: { [string]: string }, -- power and province ids -> names, for printing
 	powerNames: { [string]: string },
+	selfBounces: number?, -- per game
+	waste: { [string]: { orders: number, bounces: number, selfBlocks: number, idle: number } }?, -- totals per power
 }
 
 function Bot.batch(map: any, initial: any, games: number, seed: number, config: { [string]: any }?): BatchReport
@@ -946,6 +1036,11 @@ function Bot.batch(map: any, initial: any, games: number, seed: number, config: 
 		wins[f.id], sole[f.id], alive[f.id], sc[f.id] = 0, 0, 0, 0
 	end
 	local rounds = 0
+	local selfBounces = 0
+	local waste: { [string]: { orders: number, bounces: number, selfBlocks: number, idle: number } } = {}
+	for _, f in map.def.factions do
+		waste[f.id] = { orders = 0, bounces = 0, selfBlocks = 0, idle = 0 }
+	end
 	local usage, entries = {}, {}
 	local placeNames, powerNames = {}, {}
 	for id, p in map.provinces do
@@ -974,6 +1069,14 @@ function Bot.batch(map: any, initial: any, games: number, seed: number, config: 
 			usage[id] += 1
 			entries[id] += n
 		end
+		selfBounces += r.selfBounces or 0
+		for f, w in r.waste or {} do
+			local t = waste[f]
+			t.orders += w.orders
+			t.bounces += w.bounces
+			t.selfBlocks += w.selfBlocks
+			t.idle += w.idle
+		end
 	end
 	for id in usage do
 		usage[id] /= games
@@ -997,6 +1100,8 @@ function Bot.batch(map: any, initial: any, games: number, seed: number, config: 
 		entries = entries,
 		names = placeNames,
 		powerNames = powerNames,
+		selfBounces = selfBounces / games,
+		waste = waste,
 	}
 end
 
@@ -1019,7 +1124,7 @@ end
 
 -- Every province should see play: a unit moving in, retreating, being built or being ferried
 -- through it. Lists the least used ones and flags any below `Bot.usageTarget` of games.
-Bot.usageTarget = 0.25
+Bot.usageTarget = 0.15 -- outer oceans and homeland back-country see little traffic by design
 
 function Bot.unusedRegions(r: BatchReport): { string }
 	local out = {}

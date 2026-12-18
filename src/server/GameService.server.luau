@@ -32,6 +32,7 @@ local Adjudicator = require(Core:WaitForChild("Adjudicator"))
 local Phases = require(Core:WaitForChild("Phases"))
 local Blitz = require(Core:WaitForChild("Blitz"))
 local Pacts = require(Core:WaitForChild("Pacts"))
+local Narrate = require(Core:WaitForChild("Narrate"))
 local Seats = require(Launch:WaitForChild("Seats"))
 local BotSeats = require(Launch:WaitForChild("BotSeats"))
 local Rating = require(Launch:WaitForChild("Rating"))
@@ -189,6 +190,8 @@ local match = {
 	season = "Spring" :: string, -- Spring/Autumn, or Round/Final round in blitz
 	phase = "lobby" :: "lobby" | "orders" | "retreats" | "muster" | "over",
 	deadline = 0,
+	replayUntil = 0,
+	replayGrace = 0, -- seconds of replay still owed to the next window
 	units = {} :: any,
 	owners = {} :: any,
 	seats = {} :: { [string]: number }, -- faction -> userId of people present
@@ -290,6 +293,7 @@ local function publicState()
 		season = match.season,
 		phase = match.phase,
 		deadline = match.deadline,
+		replayUntil = match.replayUntil, -- the clock holds still until the replay has played
 		units = match.units,
 		owners = match.owners,
 		seats = match.seats,
@@ -387,6 +391,7 @@ SubmitOrders.OnServerInvoke = function(player: Player, payload: any)
 					to = if typeof(o.to) == "string" then o.to else nil,
 					target = if typeof(o.target) == "string" then o.target else nil,
 					viaFerry = o.viaFerry == true,
+					faction = if typeof(o.faction) == "string" then o.faction else nil,
 				})
 			end
 		end
@@ -707,7 +712,11 @@ end
 -- Runs a round or retreat window. Ends at the deadline, after the ready countdown, or at
 -- once when nobody who could act is here (bots never make anyone wait).
 local function blitzWindow(seconds: number, countdown: number)
-	match.clock = Blitz.newClock(workspace:GetServerTimeNow(), seconds, countdown)
+	-- the clock starts once the last round's replay has played (only when someone watches)
+	local grace = if Seats.humanCount(table_) > 0 then match.replayGrace else 0
+	match.replayGrace = 0
+	match.replayUntil = workspace:GetServerTimeNow() + grace
+	match.clock = Blitz.newClock(workspace:GetServerTimeNow(), seconds + grace, countdown)
 	match.ready = match.clock.ready
 	match.deadline = match.clock.endsAt
 	broadcast()
@@ -796,6 +805,7 @@ local function runBlitz()
 		end
 		match.lastResolution = report.resolution
 		match.lastReport = report
+		match.replayGrace = Narrate.playbackSeconds(map :: any, report)
 		match.units = g.units
 
 		local choices = BotSeats.retreats(match.bots, g, botFactions)
