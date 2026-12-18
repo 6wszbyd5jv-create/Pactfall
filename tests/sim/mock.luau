@@ -120,9 +120,15 @@ InstanceMeta.__newindex = function(self, k, v)
 		if v then
 			table.insert(rawget(v, "_children"), self)
 		end
+	elseif k == "CFrame" then
+		rawset(self, "Position", v.Position)
+		rawset(self, k, v)
 	else
 		rawset(self, k, v)
 	end
+end
+function InstanceMeta.GetPropertyChangedSignal(self, _prop)
+	return signal()
 end
 function InstanceMeta.GetChildren(self)
 	return table.clone(rawget(self, "_children"))
@@ -160,8 +166,10 @@ function InstanceMeta.FireAllClients(self, ...)
 	rawset(self, "_lastFired", table.pack(...))
 	rawset(self, "_fireCount", (rawget(self, "_fireCount") or 0) + 1)
 end
-function InstanceMeta.FireClient(self, _player, ...)
-	rawset(self, "_lastFired", table.pack(...))
+function InstanceMeta.FireClient(self, player, ...)
+	local per = rawget(self, "_perPlayer") or {}
+	per[player] = table.pack(...)
+	rawset(self, "_perPlayer", per)
 end
 -- TextChannel
 function InstanceMeta.AddUserAsync(self, userId)
@@ -189,7 +197,53 @@ local Color3 = {
 		return { R = r / 255, G = g / 255, B = b / 255 }
 	end,
 }
-local Enum = { SortDirection = { Ascending = "Ascending", Descending = "Descending" } }
+-- Enum.X.Y -> "X.Y"
+local Enum = setmetatable({}, {
+	__index = function(_, group)
+		return setmetatable({}, {
+			__index = function(_, item)
+				return item
+			end,
+		})
+	end,
+})
+
+-- Minimal value types (globals, so the bundled modules see them)
+local V3 = {}
+V3.__index = V3
+local function v3(x, y, z)
+	return setmetatable({ X = x or 0, Y = y or 0, Z = z or 0 }, V3)
+end
+V3.__add = function(a, b)
+	return v3(a.X + b.X, a.Y + b.Y, a.Z + b.Z)
+end
+V3.__sub = function(a, b)
+	return v3(a.X - b.X, a.Y - b.Y, a.Z - b.Z)
+end
+V3.__mul = function(a, b)
+	if type(a) == "number" then
+		return v3(a * b.X, a * b.Y, a * b.Z)
+	elseif type(b) == "number" then
+		return v3(a.X * b, a.Y * b, a.Z * b)
+	end
+	return v3(a.X * b.X, a.Y * b.Y, a.Z * b.Z)
+end
+V3.__div = function(a, b)
+	return v3(a.X / b, a.Y / b, a.Z / b)
+end
+Vector3 = { new = v3 }
+CFrame = {
+	new = function(x, y, z)
+		local p = if type(x) == "table" then x else v3(x, y, z)
+		return { Position = p }
+	end,
+}
+UDim = { new = function(a, b) return { a, b } end }
+UDim2 = {
+	new = function(...) return { ... } end,
+	fromScale = function(...) return { ... } end,
+	fromOffset = function(...) return { ... } end,
+}
 
 -- Services ---------------------------------------------------------------------------------
 local workspace = newInstance("Workspace", "Workspace")
@@ -462,6 +516,18 @@ function Sim.join(name, joinData)
 	function p.GetJoinData(_self)
 		return joinData or {}
 	end
+	p.CharacterAdded = signal()
+	function p.LoadCharacter(self)
+		local ch = newInstance("Model", self.Name)
+		local hum = newInstance("Humanoid", "Humanoid")
+		hum.Died = signal()
+		hum.Parent = ch
+		local root = newInstance("Part", "HumanoidRootPart")
+		root.Position = v3(0, 3, 26)
+		root.Parent = ch
+		self.Character = ch
+		self.CharacterAdded:Fire(ch)
+	end
 	table.insert(playerList, p)
 	Players.PlayerAdded:Fire(p)
 	return p
@@ -476,6 +542,16 @@ function Sim.leave(p)
 	if i then
 		table.remove(playerList, i)
 	end
+end
+function Sim.moveTo(p, x, z)
+	local root = p.Character and p.Character:FindFirstChild("HumanoidRootPart")
+	assert(root, "no character for " .. p.Name)
+	root.Position = v3(x, 3, z)
+end
+function Sim.clientState(p, name)
+	local r = Sim.remote(name or "StateChanged")
+	local per = rawget(r, "_perPlayer")
+	return per and per[p] and per[p][1]
 end
 function Sim.remote(name)
 	return ReplicatedStorage:WaitForChild("Remotes"):WaitForChild(name)

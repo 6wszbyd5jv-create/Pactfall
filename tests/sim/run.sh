@@ -5,6 +5,6 @@ set -e
 LUAU="${1:-luau}"
 cd "$(dirname "$0")/../.."
 python3 tests/sim/bundle.py /tmp/pactfall_sim.luau >/dev/null
-for s in public gunboat queue reserved; do
+for s in public gunboat queue reserved lobby; do
 	"$LUAU" /tmp/pactfall_sim.luau -a "$s"
 done

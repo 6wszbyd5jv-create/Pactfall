@@ -125,6 +125,18 @@ Fivefold unless the Workspace attribute `Map` names another map; classic plays E
 
 ## Launch: bots, queues, matchmaking, leaderboards
 
+**Lobby.** Live public servers are lobbies; games run on servers reserved by matchmaking (and
+on private servers friends own). Players land in a wooden hall with two booths:
+**TALK** (players talk: voice and chat) and **SILENT** (no talking, orders only). Walking into
+a booth starts a 10-second countdown; everyone standing in the booth when it ends (or when it
+fills up) searches together as one party, so friends always land in the same game. Walking
+out of a searching booth takes you out of the search; the rest keep searching. The Play card
+on screen queues you on your own. A leaderboard wall shows this week's top winners. After a
+game, the results card offers a **Lobby** button (`ReturnToLobby`). To try the lobby in
+Studio, set the Workspace attribute `ServerRole` to `lobby` (matchmaking itself only runs on
+live servers, so in Studio the booths count down and then say so). Code: `Lobby.server`,
+`Launch/LobbyBuilder`, `Launch/Booths` (tested), `Launch/Role` (which kind of server this is).
+
 Nobody waits. Every server runs game after game:
 
 - **Lobby**: once someone is here, a 20-second countdown (3 s in Studio) starts the game; it

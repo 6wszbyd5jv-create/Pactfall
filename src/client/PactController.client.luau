@@ -6,6 +6,11 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+-- Lobby servers have no game: the lobby hall and the Play card (LaunchController) run there.
+if workspace:GetAttribute("ServerRole") == "lobby" then
+	return
+end
+
 local Ui = require(script.Parent:WaitForChild("Ui"))
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local Pacts = require(Shared:WaitForChild("WarRoom"):WaitForChild("Pacts"))
