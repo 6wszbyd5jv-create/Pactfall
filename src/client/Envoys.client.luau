@@ -60,7 +60,7 @@ gui.Parent = player:WaitForChild("PlayerGui")
 
 local card = Instance.new("Frame")
 card.AnchorPoint = Vector2.new(1, 0)
-card.Position = UDim2.new(1, -14, 0, 130) -- right edge, under the pacts button
+card.Position = UDim2.new(1, -14, 0, 130) -- right edge, under the pacts button (this gui sits below the top bar)
 card.Size = UDim2.fromOffset(0, 0)
 card.AutomaticSize = Enum.AutomaticSize.XY
 card.BackgroundColor3 = C.bg

@@ -51,15 +51,15 @@ local searchEta: number? = nil
 -- Top-left: profile chip and leaderboard button -------------------------------------------
 local corner = Instance.new("Frame")
 corner.BackgroundTransparency = 1
-corner.Position = UDim2.fromOffset(16, 14)
+corner.Position = UDim2.fromOffset(16, 66) -- clear of Roblox's top bar (58 px)
 corner.Size = UDim2.fromOffset(0, 44)
 corner.AutomaticSize = Enum.AutomaticSize.X
 Ui.list(corner, 8, true)
 corner.Parent = gui
 
-local boardButton = Ui.button(corner, "🏆", "primary", function() end, {
-	Size = UDim2.fromOffset(48, 44),
-	TextSize = 22,
+local boardButton = Ui.button(corner, "🏆 Leaderboard", "primary", function() end, {
+	Size = UDim2.fromOffset(150, 44),
+	TextSize = 16,
 	LayoutOrder = 1,
 	Visible = GetLeaderboard ~= nil,
 })

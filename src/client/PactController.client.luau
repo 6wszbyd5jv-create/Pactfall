@@ -113,14 +113,14 @@ gui.Parent = player:WaitForChild("PlayerGui")
 -- Top right: the bottom corners belong to the build dock and the READY dock.
 local openButton = Ui.button(gui, "🤝 Pacts", "calm", function() end, {
 	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -14, 0, 14),
+	Position = UDim2.new(1, -14, 0, 66), -- clear of Roblox's top bar
 	Size = UDim2.fromOffset(120, 44),
 	TextSize = 17,
 })
 
 local panel = Ui.card(gui, {
 	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -14, 0, 66),
+	Position = UDim2.new(1, -14, 0, 118),
 	Size = UDim2.fromOffset(330, 0),
 	Visible = false,
 })
@@ -130,7 +130,7 @@ Ui.list(panel, 6)
 local offers = Instance.new("Frame") -- incoming offers, shown even when the panel is shut
 offers.BackgroundTransparency = 1
 offers.AnchorPoint = Vector2.new(1, 0)
-offers.Position = UDim2.new(1, -14, 0, 66)
+offers.Position = UDim2.new(1, -14, 0, 118)
 offers.Size = UDim2.fromOffset(330, 0)
 offers.AutomaticSize = Enum.AutomaticSize.Y
 offers.Parent = gui
