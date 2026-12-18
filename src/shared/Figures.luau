@@ -542,7 +542,7 @@ function Figures.setMapFortOwner(m: Model, faction: string?, color: Color3?)
 	elseif ch.flag == "pale" then
 		part(f, nil, Vector3.new(w / 3, 0.1, h), top * CFrame.new(0, y, 0), trim)
 	elseif ch.flag == "bend" then
-		local len = math.sqrt(w * w + h * h) - 0.2
+		local len = math.sqrt(w * w + h * h) - t * 1.5 -- keep the band's corners inside the flag
 		part(f, nil, Vector3.new(len, 0.1, t), top * CFrame.new(0, y, 0) * CFrame.Angles(0, math.atan2(h, w), 0), trim)
 	elseif ch.flag == "stripes" then
 		for _, z in { -h / 3, h / 3 } do
