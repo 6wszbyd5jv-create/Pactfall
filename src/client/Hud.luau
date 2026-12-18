@@ -410,43 +410,80 @@ function Hud.setTop(self: Hud, round: string, phase: string, secondsLeft: number
 end
 
 -- Faction chips: { name, color, count, you, out, winner }
-function Hud.setFactions(self: Hud, rows: { { name: string, color: Color3, count: number, you: boolean, out: boolean, winner: boolean } })
+export type FactionRow = { name: string, color: Color3, count: number, you: boolean, out: boolean, winner: boolean, flag: string?, trim: Color3?, tag: string? }
+
+-- A round flag like the ones on the map's forts: field in the power's colour, a bold band in
+-- its trim, clipped to the circle.
+function Hud.flagDisc(parent: Instance, size: number, color: Color3, trim: Color3, pattern: string?): CanvasGroup
+	local disc = Instance.new("CanvasGroup")
+	disc.Size = UDim2.fromOffset(size, size)
+	disc.BackgroundColor3 = color
+	disc.BorderSizePixel = 0
+	Ui.corner(disc, size / 2)
+	disc.Parent = parent
+	local function band(w: number, h: number, rot: number?, x: number?, y: number?)
+		local f = Instance.new("Frame")
+		f.AnchorPoint = Vector2.new(0.5, 0.5)
+		f.Position = UDim2.fromScale(x or 0.5, y or 0.5)
+		f.Size = UDim2.fromScale(w, h)
+		f.Rotation = rot or 0
+		f.BackgroundColor3 = trim
+		f.BorderSizePixel = 0
+		f.Parent = disc
+	end
+	if pattern == "cross" then
+		band(1.2, 0.21)
+		band(0.21, 1.2)
+	elseif pattern == "pale" then
+		band(0.35, 1.2)
+	elseif pattern == "bend" then
+		band(1.6, 0.21, -35)
+	elseif pattern == "stripes" then
+		band(1.2, 0.15, 0, 0.5, 0.25)
+		band(1.2, 0.15, 0, 0.5, 0.75)
+	else
+		band(1.2, 0.31)
+	end
+	return disc
+end
+
+-- Scoreboard: a flag disc and a fort count per power, leader on top.
+function Hud.setFactions(self: Hud, rows: { FactionRow })
 	Hud.clear(self.strip)
-	for i, r in rows do
-		local label = (if r.winner then "♛ " else "") .. r.name .. "  <b>" .. r.count .. "</b>" .. (if r.you then "  <font color=\"#E2B85C\">you</font>" else "")
-		-- chip plus a thin bar under it: strongholds as a share of the leader's
-		local holder = Instance.new("Frame")
-		holder.BackgroundTransparency = 1
-		holder.Size = UDim2.fromOffset(0, 32)
-		holder.AutomaticSize = Enum.AutomaticSize.X
-		holder.LayoutOrder = i
-		holder.Parent = self.strip
-		local chip = Ui.chip(holder, label, r.color)
-		local best = 1
-		for _, o in rows do
-			best = math.max(best, o.count)
+	local sorted = table.clone(rows)
+	table.sort(sorted, function(a: FactionRow, b: FactionRow): boolean
+		if a.count ~= b.count then
+			return a.count > b.count
 		end
-		local bar = Instance.new("Frame")
-		bar.AnchorPoint = Vector2.new(0, 1)
-		bar.Position = UDim2.new(0, 10, 1, 0)
-		bar.Size = UDim2.new(r.count / best, -20, 0, 3)
-		bar.BackgroundColor3 = r.color
-		bar.BorderSizePixel = 0
-		Ui.corner(bar, 2)
-		bar.Parent = holder
+		return a.name < b.name
+	end)
+	for i, r in sorted do
+		local row = Instance.new("Frame")
+		row.BackgroundTransparency = 1
+		row.Size = UDim2.fromOffset(0, 34)
+		row.AutomaticSize = Enum.AutomaticSize.X
+		row.LayoutOrder = i
+		Ui.list(row, 8, true).VerticalAlignment = Enum.VerticalAlignment.Center
+		row.Parent = self.strip
+		local disc = Hud.flagDisc(row, 32, r.color, r.trim or Color3.new(1, 1, 1), r.flag)
+		disc.LayoutOrder = 1
+		local stroke = Instance.new("UIStroke")
+		stroke.Thickness = if r.you then 3 else 1.5
+		stroke.Color = if r.you then C.brass else Color3.fromRGB(30, 24, 18)
+		stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		stroke.Parent = disc
 		if r.out then
-			chip.BackgroundTransparency = 0.6
-			local l = chip:FindFirstChild("Label") :: TextLabel?
-			if l then
-				l.TextTransparency = 0.5
-			end
+			disc.GroupTransparency = 0.6
 		end
-		if r.you then
-			local s = chip:FindFirstChildOfClass("UIStroke")
-			if s then
-				s.Color, s.Transparency = r.color, 0.1
-			end
-		end
+		local count = Ui.text(row, (if r.winner then "♛ " else "") .. tostring(r.count) .. (r.tag or ""), {
+			Font = Ui.fonts.title,
+			TextSize = 22,
+			TextStrokeTransparency = 0.4,
+			TextWrapped = false,
+			LayoutOrder = 2,
+			TextTransparency = if r.out then 0.5 else 0,
+		})
+		count.Name = r.name
 	end
 end
 
