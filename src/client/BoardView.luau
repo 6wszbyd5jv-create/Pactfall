@@ -294,6 +294,28 @@ function BoardView.new(map: any, geometry: any?, factionColors: { [string]: Colo
 		end
 	end
 
+	-- Impassable massifs: rocky ground no province covers, ringed like a border.
+	if geometry and geometry._mountains then
+		local massif = Instance.new("Model")
+		massif.Name = "Mountains"
+		massif.Parent = borders
+		for _, m in geometry._mountains do
+			local t = m.tris
+			for i = 1, #t, 6 do
+				for _, w in triangle(massif, Vector3.new(t[i], LAND_Y, t[i + 1]), Vector3.new(t[i + 2], LAND_Y, t[i + 3]), Vector3.new(t[i + 4], LAND_Y, t[i + 5]), ROCK, "") do
+					w.CanQuery = false
+					w.Material = Enum.Material.Slate
+					w:SetAttribute("Province", nil)
+				end
+			end
+			for _, ring in m.rings or {} do
+				for i = 1, #ring - 3, 2 do
+					bar(borders, Vector3.new(ring[i], LAND_Y + THICK / 2 + 0.05, ring[i + 1]), Vector3.new(ring[i + 2], LAND_Y + THICK / 2 + 0.05, ring[i + 3]), 0.85, BORDER_COLOR)
+				end
+			end
+		end
+	end
+
 	-- Corner peaks: where two provinces that aren't neighbours meet at a point, a little
 	-- mountain (or a rocky islet at sea) sits on the corner so nobody reads them as touching.
 	if geometry and geometry._features then
