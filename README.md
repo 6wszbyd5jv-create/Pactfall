@@ -176,7 +176,7 @@ set the place's **max players** to the map's seat count (5 for the Fivefold).
 ## Maps
 
 - `Fivefold` (default in blitz): an original 5-power map of 56 provinces (43 land, 13 sea),
-  27 strongholds, on one continent ringed by open ocean.
+  26 strongholds, on one continent ringed by open ocean.
   - Geology, to explain the shapes: an old core craton in the east (Meridia, Zahrani) with
     a straight, faulted east coast; the Ember Sea is a pull-apart basin on that fault. The
     western terranes (Ostra, Eskdale, Westmarch) docked against the core later, and the one
@@ -187,22 +187,22 @@ set the place's **max players** to the map's seat count (5 for the Fivefold).
     are rough like real ones. Every pair of provinces that touch shares a real border of
     at least 7 studs, and no two non-neighbours come within 4 studs (no corner points).
   - Open ocean links the outer seas: the Frost Sea runs down the east coast, and the
-    Sunset Sea, Middle Sea and Ilvar Bay meet in the south.
-  - Homelands have room: Kirkby, Serra, Lesk and Rimal hold no stronghold.
-  - Norhaven, isles in the north-west: three homes that touch, and three fleets, no armies.
-    No private stronghold: its first move is a choice between Eskdale across The Sound,
-    Westmarch on the Grey Sea and Ostra, which Volskaya contests. Kirkby, the southern
-    isle, is room.
-  - Aurelia, a peninsula in the south-west joined to the continent by one neck (Brenmoor).
-    One backyard (Solenne); contests Thornwick and Glenmouth.
-  - Volskaya, landlocked in the heart of the continent: armies only, borders everyone's
-    sphere and reaches more neutrals than anyone; Varnholt and Dunholm are the ones it reaches first, and it
-    fights Meridia for Kesra.
+    Sunset Sea, Middle Sea and Ilvar Bay meet in the south; the Ember Sea opens into Ilvar Bay.
+  - Every opening is a race: each neutral stronghold is reached first by two or more powers
+    in the same number of moves (a test checks it), so players either talk or guess. The
+    only exceptions are two backyards out of the way, Solenne (Aurelia) and Kirkby
+    (Norhaven): taking one costs tempo away from the front.
+    - Norhaven and Aurelia race for Eskdale; Norhaven and Volskaya for Ostra.
+    - Aurelia and Volskaya race for Thornwick; Aurelia and Zahrani for Glenmouth.
+    - Meridia and Volskaya race for Kesra and Eastmark; Meridia and Zahrani for Harim.
+    - Ilvar is a three-way race: Meridia, Zahrani and Volskaya.
+  - Norhaven, isles in the north-west: three homes that touch, three fleets, no armies.
+  - Aurelia, a peninsula in the south-west joined to the continent by one neck (Brenmoor);
+    two of its three units are fleets.
+  - Volskaya, landlocked in the heart of the continent: armies only, borders everyone's sphere.
   - Meridia, the hinge: a long empire down the east with 4 homes and 4 units, ports on the
-    Frost Sea and the Ember Sea, fighting Volskaya for Kesra and Zahrani over Harim and Ilvar
-    in the south.
-  - Zahrani, the safe corner in the south-east behind the Ember Sea: it reaches Harim and
-    Ilvar first; Volskaya also reaches Ilvar, and Aurelia contests Glenmouth.
+    Frost Sea and the Ember Sea.
+  - Zahrani, the safe corner in the south-east behind the Ember Sea; two fleets and an army.
   Rebuild it with `python tools/mapgen/fivefold.py` (needs shapely 2.1+; `--preview out.png`
   draws it with matplotlib).
 
@@ -224,8 +224,8 @@ luau tools/simulate.luau -a Fivefold 5000   # bot games: win, survival, strongho
 
 Both take a map name from `src/shared/Maps`, `Emberreach`, or a path from the repo root.
 On the Fivefold, 5,000 bot games over 10 rounds (builds on any owned fort, three fresh seeds)
-give Norhaven 18 to 19%, Aurelia 21 to 22%, Meridia 15 to 17%, Zahrani 21 to 23% and Volskaya 22%
-(largest gap from the 20% average: 18 to 24%; target 50% or less). It also prints wasted orders per power: failed
+give Norhaven 19 to 21%, Aurelia 17%, Meridia 27 to 28%, Zahrani 18% and Volskaya 17 to 18%
+(largest gap from the 20% average: about 40%; the hinge is strongest in short games; target 50% or less). It also prints wasted orders per power: failed
 moves, moves blocked by the mover's own unit (0 since the build fix) and idle holds (a unit
 holding with no enemy next to it). The island idles most, so the bots likely undersell Norhaven.
 The card misses some design targets on purpose: an island and a peninsula have no strong

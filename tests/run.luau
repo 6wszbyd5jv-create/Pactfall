@@ -1046,6 +1046,19 @@ test("balance: the Emberreach card counts its board", function()
 	end
 end)
 
+test("balance: every Fivefold neutral stronghold is a race between two or more powers", function()
+	-- Openings should force a talk or a guess: two or more powers reach each neutral fort in
+	-- the same number of moves. Only the backyards (out of the way, so taking one costs
+	-- tempo away from the front) may belong to one power.
+	local backyards = { SOL = true, KRK = true }
+	local card = Balance.card(fivefold)
+	for _, nr in card.neutralReach do
+		if not backyards[nr.id] then
+			assert(#nr.nearest >= 2, fivefold.provinces[nr.id].name .. " goes to one power first")
+		end
+	end
+end)
+
 test("balance: every Fivefold power keeps its own character", function()
 	local card = Balance.card(fivefold)
 	eq(card.hinge, "MER")
