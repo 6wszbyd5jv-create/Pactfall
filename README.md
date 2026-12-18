@@ -136,16 +136,22 @@ Fivefold unless the Workspace attribute `Map` names another map; classic plays E
 ## Launch: bots, queues, matchmaking, leaderboards
 
 **Lobby.** Live public servers are lobbies; games run on servers reserved by matchmaking (and
-on private servers friends own). Players land in a wooden hall with two booths:
+on private servers friends own). Players land in a grand palace entrance hall: a marble
+floor and columns, chandeliers, a big painted map of the Fivefold on the far wall (whole
+countries only, no provinces), and along both walls a life-size soldier of each power in its
+uniform and hat, with its banner and a plaque telling its story. Two doors flank the painting:
 **TALK** (players talk: voice and chat) and **SILENT** (no talking, orders only). Walking into
 a booth starts a 10-second countdown; everyone standing in the booth when it ends (or when it
 fills up) searches together as one party, so friends always land in the same game. Walking
 out of a searching booth takes you out of the search; the rest keep searching. The Play card
-on screen queues you on your own. A leaderboard wall shows this week's top winners. After a
+on screen queues you on your own. The Hall of Victors shows this week's top winners. After a
 game, the results card offers a **Lobby** button (`ReturnToLobby`). To try the lobby in
 Studio, set the Workspace attribute `ServerRole` to `lobby` (matchmaking itself only runs on
 live servers, so in Studio the booths count down and then say so). Code: `Lobby.server`,
-`Launch/LobbyBuilder`, `Launch/Booths` (tested), `Launch/Role` (which kind of server this is).
+`Launch/LobbyBuilder` (the hall), `Launch/Painting` (the wall map, drawn from
+`Maps/FivefoldPainting`, which `tools/mapgen/painting.py` generates from the map),
+`Launch/Exhibits` (soldiers and plaques; story text in `shared/Lore`), `Launch/Booths`
+(tested), `Launch/Role` (which kind of server this is).
 
 Nobody waits. Every server runs game after game:
 

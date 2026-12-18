@@ -240,6 +240,29 @@ elseif scenario == "lobby" then
 	Sim.advance(0.1)
 	check(Sim.workspace:GetAttribute("ServerRole") == "lobby", "live public server is a lobby")
 	check(Sim.workspace:FindFirstChild("PactfallLobby") ~= nil, "lobby hall built")
+	local hall = Sim.workspace.PactfallLobby
+	local displays = hall:FindFirstChild("Displays")
+	check(displays ~= nil and #displays:GetChildren() == 5, "a museum display for each of the five powers")
+	local plaqueText = {}
+	for _, d in displays and displays:GetDescendants() or {} do
+		if d.ClassName == "TextLabel" then
+			table.insert(plaqueText, d.Text)
+		end
+	end
+	local joined = table.concat(plaqueText, " | ")
+	check(string.find(joined, "Norhaven", 1, true) ~= nil and string.find(joined, "Starts with 3 fleets", 1, true) ~= nil, "plaques tell each power's story and start")
+	local painting = hall:FindFirstChild("Painting")
+	local names, provinceNames = 0, 0
+	for _, d in painting and painting:GetDescendants() or {} do
+		if d.ClassName == "TextLabel" then
+			if d.Text == "V O L S K A Y A" or d.Text == "M E R I D I A" then
+				names += 1
+			elseif d.Text == "Mardale" or d.Text == "Eskdale" then
+				provinceNames += 1
+			end
+		end
+	end
+	check(names == 2 and provinceNames == 0, "painted map names whole countries, not provinces")
 	check(Sim.workspace:GetAttribute("Phase") == "lobby", "phase lobby")
 	local names = { "Ana", "Ben", "Cat", "Dee", "Eve", "Fay" }
 	local P = {}
@@ -252,14 +275,14 @@ elseif scenario == "lobby" then
 	check(s0.role == "lobby" and s0.phase == "lobby" and s0.inQueue == false, "lobby state")
 	local talk = Sim.workspace.PactfallLobby.Talk
 	-- friends walk into the Talk booth, two others into Silent
-	Sim.moveTo(P.Ana, -26, -26)
-	Sim.moveTo(P.Ben, -24, -24)
-	Sim.moveTo(P.Eve, 26, -26)
-	Sim.moveTo(P.Fay, 27, -27)
+	Sim.moveTo(P.Ana, -31, -61) -- the TALK door, north-west
+	Sim.moveTo(P.Ben, -29, -59)
+	Sim.moveTo(P.Eve, 31, -61) -- the SILENT door, north-east
+	Sim.moveTo(P.Fay, 32, -62)
 	Sim.advance(4)
 	check(talk.Status.SurfaceGui:GetChildren()[1].Text == "2 / 5", "sign shows the count")
 	check(string.find(talk.Status.SurfaceGui:GetChildren()[2].Text, "Starting in") ~= nil, "sign shows the countdown")
-	Sim.moveTo(P.Cat, -28, -25) -- a third friend hops in during the countdown
+	Sim.moveTo(P.Cat, -33, -60) -- a third friend hops in during the countdown
 	Sim.advance(8)
 	local sa = Sim.clientState(P.Ana)
 	check(sa and sa.inQueue == true and sa.booth == "Talk" and sa.queue == "press", "booth group searching for a talk game")
