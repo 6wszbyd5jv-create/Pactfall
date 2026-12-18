@@ -697,6 +697,25 @@ RoomAction.OnServerEvent:Connect(function(p: Player, action: any, target: any)
 		return
 	end
 	lastAction[p.UserId] = t
+	if action == "accept" then
+		-- clicking an invite: move them into the room that invited them
+		if typeof(target) ~= "string" or state.rooms[target] == nil or factionOf(p) == nil then
+			return
+		end
+		local ok, why = Rooms.acceptInvite(state, p.UserId, target, t)
+		if ok then
+			log(p.Name, "accepted an invite to", target)
+			putInside(p, target)
+			observe(p)
+			refreshRoom(target)
+			updateVoice()
+		elseif why == "empty" then
+			notify(p, "info", "Everyone has left " .. Layout.roomById[target].name .. ".")
+		elseif why == "not invited" then
+			notify(p, "info", "That invite has run out.")
+		end
+		return
+	end
 	if typeof(target) ~= "number" or (action ~= "kick" and action ~= "admit") then
 		return
 	end

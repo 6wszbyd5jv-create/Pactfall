@@ -14,7 +14,8 @@
 --     on the wall). By default a kicked player may walk straight back in if the door is open
 --     (Noah's rule); config.blockSeconds > 0 keeps them out that long, open door or not.
 --   * Anyone inside can invite a seated player from anywhere (by clicking their map). If the
---     door is shut when they arrive, their knock lets them straight in.
+--     door is shut when they arrive, their knock lets them straight in; or they click the
+--     invite and are moved straight into the room.
 --   * Anyone outside can knock. The moderator can admit a player who knocked (or was kicked):
 --     the server walks them in, past a closed door.
 --   * Spectators (no seat) can't enter rooms.
@@ -280,6 +281,26 @@ function Rooms.invited(state: State, uid: number, roomId: string, now: number): 
 	local r = state.rooms[roomId]
 	local t = r and r.invites[uid]
 	return t ~= nil and now - t <= state.config.inviteSeconds
+end
+
+-- An invited player accepts (clicks the invite): they get a pass and the server moves them in,
+-- past a shut door. Only while someone is still inside to talk to.
+function Rooms.acceptInvite(state: State, uid: number, roomId: string, now: number): (boolean, string?)
+	local r = state.rooms[roomId]
+	if r == nil or not Rooms.invited(state, uid, roomId, now) then
+		return false, "not invited"
+	end
+	if state.where[uid] == roomId then
+		return false, "already inside"
+	end
+	if #r.occupants == 0 then
+		r.invites[uid] = nil
+		return false, "empty"
+	end
+	r.passes[uid] = now + state.config.passSeconds
+	r.blocked[uid] = nil
+	r.invites[uid] = nil
+	return true, nil
 end
 
 -- The moderator lets in someone who knocked, was invited or was kicked. The server then moves them inside;
