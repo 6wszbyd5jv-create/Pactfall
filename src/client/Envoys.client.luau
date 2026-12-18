@@ -59,8 +59,8 @@ gui.IgnoreGuiInset = false
 gui.Parent = player:WaitForChild("PlayerGui")
 
 local card = Instance.new("Frame")
-card.AnchorPoint = Vector2.new(0.5, 0)
-card.Position = UDim2.new(0.5, 0, 0, 140) -- under the top bar and the power strip
+card.AnchorPoint = Vector2.new(1, 0)
+card.Position = UDim2.new(1, -14, 0, 130) -- right edge, under the pacts button
 card.Size = UDim2.fromOffset(0, 0)
 card.AutomaticSize = Enum.AutomaticSize.XY
 card.BackgroundColor3 = C.bg

@@ -276,7 +276,7 @@ local function renderSheet()
 	local choices = builder.choices
 	sheet.Visible = choices ~= nil
 	-- the sheet takes the action slot's place at the bottom centre
-	hud.panel.Visible = choices == nil and boardActive()
+	hud.panel.Visible = choices == nil and boardActive() and not revealing
 	if choices == nil then
 		return
 	end
