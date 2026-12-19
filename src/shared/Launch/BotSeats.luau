@@ -17,14 +17,16 @@
 --     homes, and fights back only against powers that attacked it, until they have left it
 --     alone for Bot.forgiveAfter rounds. People can read it from its moves alone.
 
-local Bot: any, Blitz: any
+local Bot: any, Blitz: any, Favors: any
 if script then
 	local Core = (script :: any).Parent.Parent:WaitForChild("Core")
 	Bot = require(Core:WaitForChild("Bot"))
 	Blitz = require(Core:WaitForChild("Blitz"))
+	Favors = require(Core:WaitForChild("Favors"))
 else
 	Bot = require("../Core/Bot")
 	Blitz = require("../Core/Blitz")
+	Favors = require("../Core/Favors")
 end
 
 export type Controller = {
@@ -95,13 +97,16 @@ end
 
 -- Submissions for the bot-played factions this round. Bots choose one after another in a
 -- random order and each sees the orders its partners already chose, as in Bot.playGame.
--- `isCaretaker` says which powers get a caretaker instead of a full bot.
+-- `isCaretaker` says which powers get a caretaker instead of a full bot. `pins`: orders a bot
+-- gives no matter what (promises it made to people, attacks it asked them to support; see
+-- Core/Favors), by faction and unit.
 function BotSeats.submissions(
 	ctrl: Controller,
 	game: any,
 	factions: { string },
 	isHuman: (string) -> boolean,
-	isCaretaker: ((string) -> boolean)?
+	isCaretaker: ((string) -> boolean)?,
+	pins: { [string]: { [string]: any } }?
 ): { [string]: any }
 	setCaretakers(ctrl, game, isHuman, isCaretaker)
 	ctrl.before = { units = game.units, owners = game.owners }
@@ -125,6 +130,10 @@ function BotSeats.submissions(
 			end
 		end
 		subs[f] = Bot.submission(game, f, ctrl.rng, nil, ctrl.relations, seen)
+		local mine = pins and pins[f]
+		if mine and not (isCaretaker and isCaretaker(f)) then
+			subs[f].orders = Favors.applyPins(subs[f].orders, mine)
+		end
 	end
 	return subs
 end

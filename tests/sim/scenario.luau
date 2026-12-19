@@ -213,15 +213,87 @@ if scenario == "public" then
 	Sim.advance(21)
 	check(Sim.state().phase == "orders" and Sim.state().round == 1, "second game starts")
 	check(Sim.state().gameNumber == 2, "game number 2")
+elseif scenario == "requests" then
+	-- unit requests: a person asks bots for things, bots answer; bots ask the person
+	Sim.runScript("GameService")
+	local ana = Sim.join("Ana")
+	Sim.advance(25)
+	local s = Sim.state()
+	check(s.phase == "orders", "game running")
+	local me = ana:GetAttribute("Faction")
+	local GetRequests = Sim.remote("GetRequests")
+	local SendRequest = Sim.remote("SendRequest")
+	local AnswerRequest = Sim.remote("AnswerRequest")
+	-- ask up to three bot units to hold
+	local sent = 0
+	for at, u in s.units do
+		if u.faction ~= me and sent < 3 then
+			local ok = SendRequest.OnServerInvoke(ana, at, { type = "hold" })
+			check(ok == true, "request sent for " .. at)
+			sent += 1
+			Sim.advance(2)
+		end
+	end
+	local own
+	for at, u in s.units do
+		if u.faction == me then
+			own = at
+		end
+	end
+	check(SendRequest.OnServerInvoke(ana, own, { type = "hold" }) == false, "can't ask your own unit")
+	Sim.advance(5)
+	local v = GetRequests.OnServerInvoke(ana)
+	local answered = 0
+	for _, r in v.requests do
+		if r.from == me and r.status ~= "pending" then
+			answered += 1
+		end
+	end
+	check(answered == sent, "every bot answered, got " .. answered .. " of " .. sent)
+	-- bots may ask Ana for help within the round; say yes to anything
+	local asked = 0
+	for _ = 1, 30 do
+		Sim.advance(1)
+		for _, r in GetRequests.OnServerInvoke(ana).requests do
+			if r.to == me and r.status == "pending" then
+				asked += 1
+				check(AnswerRequest.OnServerInvoke(ana, r.id, true) == true, "answered a bot")
+			end
+		end
+	end
+	check(asked <= 1, "at most one bot request per round, got " .. asked)
+	nextRound({ ana })
+	local after = GetRequests.OnServerInvoke(ana)
+	local judged = 0
+	for _, r in after.results or {} do
+		check(r.outcome == "kept" or r.outcome == "broken", "promise judged")
+		judged += 1
+	end
+	print("  bots asked " .. asked .. ", promises judged " .. judged)
+	for _ = 1, 3 do
+		nextRound({ ana })
+	end
+	check(Sim.state().phase ~= nil, "game keeps running")
+
 elseif scenario == "gunboat" then
 	Sim.workspace:SetAttribute("Queue", "gunboat")
+	Sim.workspace:SetAttribute("WarRoom", true) -- the place has a war room...
 	Sim.runScript("GameService")
 	local ana = Sim.join("Ana")
 	Sim.advance(22)
 	check(Sim.workspace:GetAttribute("Press") == false, "gunboat sets Press=false")
+	check(Sim.workspace:GetAttribute("WarRoom") == false, "...but silent games play on the map, not in the war room")
+	check(Sim.services.Players.CharacterAutoLoads == false, "no walking avatars in silent games")
 	check(Sim.state().press == false, "state says no press")
 	local channels = Sim.services.TextChatService:FindFirstChild("PactfallChannels")
 	check(channels == nil or #channels:GetChildren() == 0, "no talk channels in gunboat")
+	-- requests work in silent games too: ask a bot unit to hold
+	for at, u in Sim.state().units do
+		if u.faction ~= ana:GetAttribute("Faction") then
+			check(Sim.remote("SendRequest").OnServerInvoke(ana, at, { type = "hold" }) == true, "requests work in silent games")
+			break
+		end
+	end
 	-- a solo player finishes a whole game against bots, unranked
 	for _ = 1, 12 do
 		if Sim.state().phase == "over" then
@@ -231,6 +303,7 @@ elseif scenario == "gunboat" then
 	end
 	check(Sim.state().phase == "over", "solo gunboat game ends")
 	check(Sim.state().results.ranked == false, "solo vs bots is unranked")
+	check(Sim.state().results.promises ~= nil, "results carry the promise totals")
 	Sim.advance(1)
 	check(ana:GetAttribute("GamesPlayed") == 1, "still counts as a game played")
 	local board = Sim.remote("GetLeaderboard").OnServerInvoke(ana, "Wins", 10)

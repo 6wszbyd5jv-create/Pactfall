@@ -184,7 +184,7 @@ local function moveText(player: Player, space: string)
 		local c = channels[space]
 		if sourceIn(c, uid) == nil then
 			-- AddUserAsync gives nothing back for players who can't chat; that's fine, they
-			-- still have pact cards.
+			-- can still ask with unit requests on the board.
 			local ok, err = pcall(function()
 				c:AddUserAsync(uid)
 			end)

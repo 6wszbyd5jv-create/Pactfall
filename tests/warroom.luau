@@ -1,9 +1,8 @@
 --!nocheck
--- War room rules: room membership, doors, moderator, kicks, knocks, layout and pact cards.
+-- War room rules: room membership, doors, moderator, kicks, knocks and layout.
 -- Run with: luau tests/warroom.luau   (from the repo root)
 local Rooms = require("../src/shared/WarRoom/Rooms")
 local Layout = require("../src/shared/WarRoom/Layout")
-local Pacts = require("../src/shared/WarRoom/Pacts")
 local Map = require("../src/shared/Core/Map")
 
 local passed, failed = 0, 0
@@ -366,84 +365,6 @@ test("spawn is in the hall, off the table, outside every room", function()
 	eq(Layout.roomAt(x, Layout.FLOOR_Y + 3, z), nil)
 end)
 
--- Pacts ---------------------------------------------------------------------------------
-local map = Map.build(Map.Emberreach)
-local seated = { VEL = true, SUN = true, TAR = true }
-
-test("propose and accept a pact", function()
-	local s = Pacts.new()
-	local p = assert(Pacts.propose(s, map, seated, "VEL", "SUN", "peace", nil, 1, 0))
-	eq(p.status, "pending")
-	local r = assert(Pacts.respond(s, "SUN", p.id, true))
-	eq(r.status, "accepted")
-	eq((Pacts.respond(s, "SUN", p.id, false)), nil, "can't answer twice")
-end)
-
-test("only the receiver answers", function()
-	local s = Pacts.new()
-	local p = assert(Pacts.propose(s, map, seated, "VEL", "SUN", "peace", nil, 1, 0))
-	eq((Pacts.respond(s, "VEL", p.id, true)), nil)
-	eq((Pacts.respond(s, "TAR", p.id, true)), nil)
-end)
-
-test("province templates need a real province, power templates a third power", function()
-	local s = Pacts.new()
-	eq((Pacts.propose(s, map, seated, "VEL", "SUN", "support", nil, 1, 0)), nil)
-	eq((Pacts.propose(s, map, seated, "VEL", "SUN", "support", "NOPE", 1, 0)), nil)
-	assert(Pacts.propose(s, map, seated, "VEL", "SUN", "support", "DUN", 1, 0))
-	eq((Pacts.propose(s, map, seated, "VEL", "SUN", "ally", "SUN", 1, 5)), nil)
-	assert(Pacts.propose(s, map, seated, "VEL", "SUN", "ally", "KES", 1, 5))
-end)
-
-test("no pacts with yourself, unseated powers or unknown templates", function()
-	local s = Pacts.new()
-	eq((Pacts.propose(s, map, seated, "VEL", "VEL", "peace", nil, 1, 0)), nil)
-	eq((Pacts.propose(s, map, seated, "VEL", "KES", "peace", nil, 1, 0)), nil)
-	eq((Pacts.propose(s, map, seated, "VEL", "SUN", "nuke", nil, 1, 0)), nil)
-end)
-
-test("pacts are rate-limited, capped and not duplicated", function()
-	local s = Pacts.new()
-	assert(Pacts.propose(s, map, seated, "VEL", "SUN", "peace", nil, 1, 0))
-	eq(select(2, Pacts.propose(s, map, seated, "VEL", "TAR", "peace", nil, 1, 1)), "too fast")
-	eq(select(2, Pacts.propose(s, map, seated, "VEL", "SUN", "peace", nil, 1, 2)), "already sent")
-	assert(Pacts.propose(s, map, seated, "VEL", "TAR", "peace", nil, 1, 4))
-	assert(Pacts.propose(s, map, seated, "VEL", "TAR", "bounce", "DUN", 1, 6))
-	assert(Pacts.propose(s, map, seated, "VEL", "TAR", "bounce", "SUP", 1, 8))
-	eq(select(2, Pacts.propose(s, map, seated, "VEL", "TAR", "bounce", "AMB", 1, 10)), "too many waiting")
-end)
-
-test("unanswered pacts lapse at the next round; old ones are dropped", function()
-	local s = Pacts.new()
-	local p = assert(Pacts.propose(s, map, seated, "VEL", "SUN", "peace", nil, 1, 0))
-	local q = assert(Pacts.propose(s, map, seated, "SUN", "VEL", "peace", nil, 1, 0))
-	Pacts.respond(s, "VEL", q.id, true)
-	Pacts.newRound(s, 2)
-	eq(p.status, "expired")
-	eq(q.status, "accepted")
-	eq((Pacts.respond(s, "SUN", p.id, true)), nil)
-	Pacts.newRound(s, 4)
-	eq(#Pacts.visibleTo(s, "VEL"), 0)
-end)
-
-test("each power sees only its own cards", function()
-	local s = Pacts.new()
-	assert(Pacts.propose(s, map, seated, "VEL", "SUN", "peace", nil, 1, 0))
-	eq(#Pacts.visibleTo(s, "SUN"), 1)
-	eq(#Pacts.visibleTo(s, "TAR"), 0)
-end)
-
-test("card text fills in names", function()
-	local name = function(id)
-		return map.provinces[id] and map.provinces[id].name or id
-	end
-	local fac = function(id)
-		return map.factions[id] and map.factions[id].name or id
-	end
-	eq(Pacts.describe({ template = "support", arg = "DUN" }, name, fac), "Support me into " .. map.provinces.DUN.name)
-	eq(Pacts.describe({ template = "ally", arg = "KES" }, name, fac), "Ally against Kesh")
-	eq(Pacts.describe({ template = "peace" }, name, fac), "Peace on our border")
-end)
 
 print(string.format("%d passed, %d failed", passed, failed))
 if failed > 0 then

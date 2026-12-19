@@ -16,7 +16,9 @@ src/shared/Core/Blitz.luau     Blitz rules: timed rounds, hidden builds, random 
 src/shared/Core/Narrate.luau   Turns a round's results into captioned playback scenes
 src/shared/Core/Balance.luau   Balance card: per-power structure measured against the design targets
 src/shared/Core/Bot.luau       No-chat bots with pacts and chosen enemies, and a headless game runner
-src/shared/Core/OrderBuilder.luau  Drag- and click-to-order, builds and disbands (tested)
+src/shared/Core/OrderBuilder.luau  Drag- and click-to-order, builds and disbands, asking other powers' units (tested)
+src/shared/Core/Requests.luau  Unit requests: ask another power's unit, promises kept/broken, the tally (tested)
+src/shared/Core/Favors.luau    How bots deal in requests: trust, favors owed, answering, lying, asking (tested)
 src/shared/Maps/               Playable maps (Europe1900 is the default) + Registry
 src/client/BoardView.luau      3D board: province shapes, units, order arrows, move animations
 src/client/Hud.luau, Ui.luau   Screen layout and shared styling
@@ -26,14 +28,14 @@ src/client/BoardController.client.luau   Camera, input, HUD; sends orders as you
 src/client/NegotiationController.client.luau  Pick who you're talking to (outside the war room)
 src/shared/WarRoom/Layout.luau  War room geometry: hall, conference table, rooms, doors (pure, tested)
 src/shared/WarRoom/Rooms.luau   Room rules: membership, doors, moderator, kicks, knocks (pure, tested)
-src/shared/WarRoom/Pacts.luau   One-tap pact cards (pure, tested)
 src/server/WarRoomBuilder.luau  Builds the hall, table and rooms from parts at server start
 src/server/WarRoom.server.luau  Room membership from position, doors, kicks, sealed text and voice
-src/server/Pacts.server.luau    Pact card remotes
+src/server/RequestService.luau  Request remotes, bots answering and asking, judging promises
 src/client/WarRoomController.client.luau  Map table prompt, room card, notices, clocks, chat target
-src/client/PactController.client.luau     Pacts button, offers with Accept/Decline
+src/client/RequestsUi.luau     Request chips (click to preview on the board, Yes/No), request arrows, tally card
 src/client/Miniature.luau      The live miniature of the board on the conference table
-tests/warroom.luau             War room and pact tests
+tests/warroom.luau             War room tests
+tests/requests.luau            Requests, promises, bot favors and drag-to-ask tests
 tests/run.luau                 Adjudicator, rules, order-entry and map tests
 src/shared/Launch/             Seats (people and bots), BotSeats, Matchmaker, Rating (pure, tested)
 src/server/Launch/             Matchmaking (MemoryStore + teleports) and Leaderboards (DataStores)
@@ -101,15 +103,14 @@ and oak doors with brass handles, knockers and levers.
 - The server decides who is in a room from each player's position several times a second.
   Anyone found inside a room they weren't let into is put back outside; spectators can't
   enter rooms.
-- **Pacts** (bottom left): pick a power and a template (peace, support me into X, let's both
-  attack X, bounce in X, stay out of X, ally against a power). The other player gets Accept or
-  Decline. Nothing is typed, so it works for players who can't chat. Unanswered cards lapse
-  at the next round. Pacts don't bind orders.
+- Deals are made by talking. The one deal the game tracks is a **unit request** (see below).
 - Voice routing needs `VoiceChatService.UseAudioApi = Enabled` (set in the project) and
   voice enabled for the place and the players.
 - In gunboat games (Workspace attribute `Press` false) room text and voice stay off while a
   game runs; the rooms still work as places to stand.
-- Tests for room rules, layout and pact cards: `luau tests/warroom.luau`.
+- Tests for room rules and layout: `luau tests/warroom.luau`.
+- Silent (gunboat) games skip the war room: GameService turns the Workspace attribute
+  `WarRoom` off and stops loading avatars, so the whole game happens on the map.
 - Bot test of the real server script (`tests/sim/warroom_scenario.luau`, part of
   `sh tests/sim/run.sh`): bots walk in, shut the door, get refused, click the wall maps to
   show out and invite, knock and get let in, and it checks who can read and hear whom, including gunboat.
@@ -317,12 +318,39 @@ sh tests/sim/run.sh            # needs python3; runs the real server loop on a v
 3. `rojo serve`, open a new Baseplate in Studio, and connect from the Rojo plugin.
 4. Use Test > Clients and Servers with 2+ players. Chat must be TextChatService (the default).
 
+## Unit requests
+
+Drag another power's unit as if it were yours: instead of moving it, that asks its owner for
+the move. Same drop rules as your own units; drop it where one of your units is attacking and
+you ask for support. No ferries.
+
+- Your request shows as a grey, see-through arrow with a **?** over the unit. A Yes turns it
+  solid with a 🤝; a No makes it disappear; no answer keeps it grey until the round ends. Tap
+  the unit to take the request back.
+- Requests you receive are small chips at the top right ("Meridia asks"), with no sound and no
+  camera jump. Click one to look: the camera goes there and the board shows what they want;
+  then Yes or No. Yes fills in that order for your unit. Order the unit differently and the
+  promise stays on the board as a grey ghost with a **!**, and READY reminds you.
+- After the round each accepted request is judged on orders, not results: kept or broken.
+  Denied and unanswered requests count for nothing. A broken promise gets a replay scene shown
+  only to the two powers. A power whose player wasn't really playing (a bot stood in) has its
+  promises voided.
+- Click a power's flag on the scoreboard for your private tally with it (kept, broken, who owes
+  whom). The end screen names who kept and who broke the most promises.
+- Bots (`Core/Favors`): trust per player (starts 0.5, +0.1 per promise kept to it, -0.3 per
+  promise broken, drifts back), plus favors owed from the tally. Free asks get a Yes; costly
+  ones need trust or favors; outrageous ones (attack itself or its ally, leave its stronghold
+  open to you, help the leader) always get a No. A bot that dislikes you may say a false Yes.
+  An honest Yes is pinned into its orders. Bots ask people for support at most once per person
+  per round, and stop asking people who keep saying No. Bots never send requests to each
+  other, so the bot balance simulations are unchanged.
+
 ## Status
 
 - Rules engine, blitz rules, order entry, narration and maps: tested outside Roblox (76 tests + importer round-trip).
 - Client blitz controls (drag, builds, disbands, retreats, ready, peace, playback) type-check
   but are not yet confirmed in Studio.
 - Server loop, chat channels and the 3D board: not yet confirmed in Studio.
-- War room: room rules, layout and pacts tested outside Roblox (42 tests); the builder runs
+- War room: room rules and layout tested outside Roblox; the builder runs
   under Lune; the server script passes a 57-check bot scenario on the Roblox mock. Real
   voice and the chat UI still need a multi-client Studio test.

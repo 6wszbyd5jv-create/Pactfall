@@ -80,7 +80,7 @@ local function add(rec: Recap, round: number, score: number, text: string, focus
 	table.insert(rec.moments, { round = round, score = score, text = text, focus = focus or {} })
 end
 
--- Record a finished round. `report` is the Blitz round report (captured, betrayals);
+-- Record a finished round. `report` is the Blitz round report (captured, broken promises);
 -- owners and units are the board after the round.
 function Recap.addRound(rec: Recap, map: MapLike, round: number, report: any, owners: { [string]: string }, units: { [string]: any })
 	local prev = rec.frames[#rec.frames]
@@ -131,9 +131,9 @@ function Recap.addRound(rec: Recap, map: MapLike, round: number, report: any, ow
 		add(rec, round, 100, string.format("%s is wiped off the map.", fname(map, f)))
 	end
 
-	for _, b in (report and report.betrayals) or {} do
-		local what = if b.kind == "peace" then "breaks the peace with" elseif b.kind == "alliance" then "turns on its ally" else "breaks its promise to"
-		add(rec, round, 80, string.format("%s %s %s.", fname(map, b.by), what, fname(map, b.against)), if b.at then { b.at } else nil)
+	-- broken promises are private during the game; the end-of-game story tells them
+	for _, b in (report and report.broken) or {} do
+		add(rec, round, 80, string.format("%s breaks its promise to %s.", fname(map, b.by), fname(map, b.against)), if b.at then { b.at } else nil)
 	end
 
 	-- a new sole leader

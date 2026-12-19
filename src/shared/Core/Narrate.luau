@@ -7,11 +7,12 @@
 -- moves, retreats, then strongholds that changed hands.
 
 export type Scene = {
-	kind: string, -- build | disband | cut | battle | ferry | moves | retreat | capture
+	kind: string, -- build | disband | cut | battle | ferry | moves | retreat | promise | capture
 	focus: { string }, -- provinces the camera should frame
 	text: string,
 	chip: string?, -- strength chip such as "2 vs 1"
 	outcome: string?, -- battles: moved | dislodged | bounced | held
+	onlyFor: { string }?, -- shown only to these powers (a broken promise is private)
 }
 
 type MapLike = {
@@ -145,7 +146,9 @@ function Narrate.playbackSeconds(map: MapLike, report: any): number
 	return math.min(total, 75)
 end
 
-function Narrate.scenes(map: MapLike, report: any): { Scene }
+-- viewer: the power watching. Private scenes (broken promises) are left out for everyone
+-- else; with no viewer they are all kept (the server times the replay by the longest one).
+function Narrate.scenes(map: MapLike, report: any, viewer: string?): { Scene }
 	local scenes: { Scene } = {}
 	local res = report.resolution
 	local explain = res and res.explain
@@ -288,14 +291,18 @@ function Narrate.scenes(map: MapLike, report: any): { Scene }
 		})
 	end
 
-	-- broken pacts: the drama of the round
-	for _, b in report.betrayals or {} do
-		table.insert(scenes, {
-			kind = "betrayal",
-			focus = { b.at },
-			text = "Betrayal! " .. fname(map, b.by) .. (if b.kind == "peace" then " broke the peace with " elseif b.kind == "alliance" then " broke its alliance with " else " broke its promise to " ) .. fname(map, b.against) .. ".",
-			chip = "💔",
-		})
+	-- broken promises: only the two powers involved see them
+	for _, b in report.broken or {} do
+		if viewer == nil or viewer == b.by or viewer == b.against then
+			table.insert(scenes, {
+				kind = "promise",
+				focus = { b.at },
+				text = "Broken promise! " .. fname(map, b.by) .. " said yes to " .. fname(map, b.against)
+					.. (if b.what then " (" .. b.what .. ")" else "") .. ", then did something else.",
+				chip = "💔",
+				onlyFor = { b.by, b.against },
+			})
+		end
 	end
 
 	local captured: { string } = {}

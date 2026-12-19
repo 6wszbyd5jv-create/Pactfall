@@ -882,7 +882,8 @@ export type Arc = { a: Vector3, b: Vector3, h: number }
 
 -- One arrow, drawn into `parent`: outline, core and shadow segments, and (if `head`) a flat
 -- arrowhead at the end. width(t) gives the core width along the arc. Returns the arc.
-local function drawArc(parent: Instance, a: Vector3, b: Vector3, color: Color3, width: (number) -> number, head: boolean, dashed: boolean?): Arc
+local function drawArc(parent: Instance, a: Vector3, b: Vector3, color: Color3, width: (number) -> number, head: boolean, dashed: boolean?, alpha: number?): Arc
+	local fade = alpha or 0
 	local h = arcHeight(a, b)
 	local dir = Vector3.new(b.X - a.X, 0, b.Z - a.Z)
 	local flatDir = if dir.Magnitude > 1e-3 then dir.Unit else Vector3.new(0, 0, -1)
@@ -898,14 +899,19 @@ local function drawArc(parent: Instance, a: Vector3, b: Vector3, color: Color3, 
 		end
 		local p0, p1 = arcPoint(a, b, h, t0), arcPoint(a, b, h, t1)
 		local w = width((t0 + t1) / 2)
-		place(segPart(parent, edge, Enum.Material.SmoothPlastic), p0 - Vector3.new(0, 0.12, 0), p1 - Vector3.new(0, 0.12, 0), w + 0.55, 0.3)
-		place(segPart(parent, core, Enum.Material.Neon), p0, p1, w, 0.36)
+		local e = segPart(parent, edge, Enum.Material.SmoothPlastic)
+		place(e, p0 - Vector3.new(0, 0.12, 0), p1 - Vector3.new(0, 0.12, 0), w + 0.55, 0.3)
+		local c = segPart(parent, core, Enum.Material.Neon)
+		place(c, p0, p1, w, 0.36)
+		if fade > 0 then
+			e.Transparency, c.Transparency = math.max(e.Transparency, fade), math.max(c.Transparency, fade)
+		end
 		-- shadow straight below on the board
 		local s0 = Vector3.new(p0.X, 1.62, p0.Z) + Vector3.new(0.6, 0, 0.6)
 		local s1 = Vector3.new(p1.X, 1.62, p1.Z) + Vector3.new(0.6, 0, 0.6)
 		local sh = segPart(parent, Color3.new(0, 0, 0), Enum.Material.SmoothPlastic)
 		place(sh, s0, s1, w * 0.9, 0.05)
-		sh.Transparency = 0.72
+		sh.Transparency = 0.72 + 0.28 * fade
 	end
 	if head then
 		local tip = arcPoint(a, b, h, 1)
@@ -915,10 +921,12 @@ local function drawArc(parent: Instance, a: Vector3, b: Vector3, color: Color3, 
 		local y = Vector3.new(0, 0.18, 0)
 		for _, w in triangle(parent, tip + y, back + side * (hw + 0.4) + y - flatDir * 0.3, back - side * (hw + 0.4) + y - flatDir * 0.3, edge, "", 0.3) do
 			w.CanQuery = false
+			w.Transparency = fade
 		end
 		for _, w in triangle(parent, tip - flatDir * 0.35 + y * 2, back + side * hw + y * 2, back - side * hw + y * 2, core, "", 0.32) do
 			w.Material = Enum.Material.Neon
 			w.CanQuery = false
+			w.Transparency = fade
 		end
 	end
 	return { a = a, b = b, h = h }
@@ -972,6 +980,49 @@ end
 -- support arcs into the middle of the arrow it backs, or to a shield ring for a hold; a
 -- ferry is a dashed arc with a ring on the fleet; a hold is a ring. An order may carry
 -- `color` (the owner's colour); otherwise `default` is used (your own colour).
+-- Unit requests (Core/Requests) carry a `style`:
+--   "ask"      grey, dashed, see-through, with a ? over the unit: waiting for an answer (or a
+--              request you're looking at before you answer it)
+--   "promised" solid in `color`, with a handshake over the unit: they said yes
+--   "ghost"    grey and see-through with a ! over the unit: a promise of yours that your real
+--              order for that unit breaks
+local GREY = Color3.fromRGB(196, 198, 210)
+type Style = { alpha: number, dashed: boolean, badge: string, badgeColor: Color3 }
+local STYLE: { [string]: Style } = {
+	ask = { alpha = 0.35, dashed = true, badge = "?", badgeColor = Color3.fromRGB(90, 92, 110) },
+	promised = { alpha = 0, dashed = false, badge = "🤝", badgeColor = Color3.fromRGB(60, 120, 70) },
+	ghost = { alpha = 0.55, dashed = true, badge = "!", badgeColor = Color3.fromRGB(226, 120, 30) },
+}
+
+local function badge(parent: Instance, at: Vector3, text: string, color: Color3)
+	local anchor = Instance.new("Part")
+	anchor.Anchored, anchor.CanCollide, anchor.CanQuery, anchor.CanTouch = true, false, false, false
+	anchor.Transparency = 1
+	anchor.Size = Vector3.new(0.2, 0.2, 0.2)
+	anchor.CFrame = CFrame.new(at + Vector3.new(0, 4.5, 0))
+	anchor.Parent = parent
+	local gui = Instance.new("BillboardGui")
+	gui.Size = UDim2.fromOffset(30, 30)
+	gui.AlwaysOnTop = true
+	gui.LightInfluence = 0
+	gui.Parent = anchor
+	local t = Instance.new("TextLabel")
+	t.Size = UDim2.fromScale(1, 1)
+	t.BackgroundColor3 = color
+	t.TextColor3 = Color3.new(1, 1, 1)
+	t.Font = Enum.Font.BuilderSansBold
+	t.TextScaled = true
+	t.Text = text
+	t.Parent = gui
+	local c = Instance.new("UICorner")
+	c.CornerRadius = UDim.new(1, 0)
+	c.Parent = t
+	local st = Instance.new("UIStroke")
+	st.Color = Color3.new(1, 1, 1)
+	st.Thickness = 2
+	st.Parent = t
+end
+
 function BoardView.setOrders(self: View, orders: { any }, default: Color3?)
 	self.arrowFolder:ClearAllChildren()
 	local fallback = default or Color3.new(1, 1, 1)
@@ -990,26 +1041,37 @@ function BoardView.setOrders(self: View, orders: { any }, default: Color3?)
 	-- moves first, so supports can find the arc they join
 	for _, o in orders do
 		if o.type == "move" and self.centers[o.unit] and self.centers[o.to] then
-			local color = o.color or fallback
+			local st: Style? = if o.style then STYLE[o.style] else nil
+			local color = if st and o.style ~= "promised" then GREY else (o.color or fallback)
 			local k = #(supportsFor[o.unit .. ">" .. o.to] or {})
 			local w0, w1 = 1.3, 1.3 + 0.75 * k
 			local arc = drawArc(self.arrowFolder, lifted(o.unit), lifted(o.to), color, function(t: number): number
 				return if t >= MERGE_T then w1 else w0
-			end, true, o.viaFerry)
-			moves[o.unit .. ">" .. o.to] = arc
-			addPulses(self.arrowFolder, arc, w1)
+			end, true, o.viaFerry or (if st then st.dashed else nil), if st then st.alpha else nil)
+			if moves[o.unit .. ">" .. o.to] == nil or st == nil then
+				moves[o.unit .. ">" .. o.to] = arc
+			end
+			if st == nil then
+				addPulses(self.arrowFolder, arc, w1)
+			end
 		end
 	end
 	for _, o in orders do
 		if self.centers[o.unit] == nil then
 			continue
 		end
-		local color = o.color or fallback
+		local st: Style? = if o.style then STYLE[o.style] else nil
+		local color = if st and o.style ~= "promised" then GREY else (o.color or fallback)
+		local dashed = if st then st.dashed else nil
+		local alpha = if st then st.alpha else nil
+		if st then
+			badge(self.arrowFolder, self.centers[o.unit], st.badge, st.badgeColor)
+		end
 		if o.type == "support" and o.target == nil and o.to and self.centers[o.to] then
 			-- "support a <nation> attack": a slim arrow into the territory with a ring there
 			drawArc(self.arrowFolder, lifted(o.unit), lifted(o.to), color, function(t: number): number
 				return 0.75 + 0.2 * t
-			end, true)
+			end, true, dashed, alpha)
 			ring(self.arrowFolder, self.centers[o.to] + Vector3.new(0, 0.5, 0), 5.2, brighten(color), 0.25)
 		elseif o.type == "support" and o.target and self.centers[o.target] then
 			if o.to and self.centers[o.to] then
@@ -1023,11 +1085,11 @@ function BoardView.setOrders(self: View, orders: { any }, default: Color3?)
 				local join = arcPoint(arc.a, arc.b, arc.h, MERGE_T)
 				drawArc(self.arrowFolder, lifted(o.unit), join, color, function(t: number): number
 					return 0.75 + 0.4 * t
-				end, false)
+				end, false, dashed, alpha)
 			else
 				drawArc(self.arrowFolder, lifted(o.unit), lifted(o.target), color, function()
 					return 0.8
-				end, false)
+				end, false, dashed, alpha)
 				ring(self.arrowFolder, self.centers[o.target] + Vector3.new(0, 0.5, 0), 4.2, brighten(color), 0.25)
 			end
 		elseif o.type == "ferry" and self.centers[o.target] then
@@ -1036,7 +1098,7 @@ function BoardView.setOrders(self: View, orders: { any }, default: Color3?)
 			end, false, true)
 			ring(self.arrowFolder, self.centers[o.unit] + Vector3.new(0, 0.5, 0), 3.8, brighten(color), 0.25)
 		elseif o.type == "hold" then
-			ring(self.arrowFolder, self.centers[o.unit] + Vector3.new(0, 0.4, 0), 3.8, brighten(color), 0.35)
+			ring(self.arrowFolder, self.centers[o.unit] + Vector3.new(0, 0.4, 0), 3.8, brighten(color), if alpha then 0.35 + 0.5 * alpha else 0.35)
 		end
 	end
 end

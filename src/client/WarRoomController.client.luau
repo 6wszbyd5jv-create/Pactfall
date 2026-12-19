@@ -77,6 +77,13 @@ gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = true
 gui.DisplayOrder = 5
 gui.Parent = player:WaitForChild("PlayerGui")
+-- silent games switch the war room off (GameService): everything happens on the map
+workspace:GetAttributeChangedSignal("WarRoom"):Connect(function()
+	gui.Enabled = workspace:GetAttribute("WarRoom") == true
+	if not gui.Enabled then
+		player:SetAttribute("CameraHeld", nil)
+	end
+end)
 
 local column = Instance.new("Frame")
 column.Name = "Column"

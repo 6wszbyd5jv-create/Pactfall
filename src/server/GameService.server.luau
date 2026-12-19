@@ -31,7 +31,6 @@ local Map = require(Core:WaitForChild("Map"))
 local Adjudicator = require(Core:WaitForChild("Adjudicator"))
 local Phases = require(Core:WaitForChild("Phases"))
 local Blitz = require(Core:WaitForChild("Blitz"))
-local Pacts = require(Core:WaitForChild("Pacts"))
 local Narrate = require(Core:WaitForChild("Narrate"))
 local Recap = require(Core:WaitForChild("Recap"))
 local Seats = require(Launch:WaitForChild("Seats"))
@@ -40,6 +39,7 @@ local Rating = require(Launch:WaitForChild("Rating"))
 local Matchmaker = require(Launch:WaitForChild("Matchmaker"))
 local Registry = require(Shared:WaitForChild("Maps"):WaitForChild("Registry"))
 local Negotiation = require(script.Parent:WaitForChild("Negotiation"))
+local RequestService = require(script.Parent:WaitForChild("RequestService"))
 local LaunchServer = script.Parent:WaitForChild("Launch")
 local Services = require(LaunchServer:WaitForChild("Services"))
 local Role = require(Launch:WaitForChild("Role"))
@@ -88,7 +88,28 @@ end
 local queue: string = (workspace:GetAttribute("Queue") :: string?) or "press"
 local expected: { number }? = nil -- reserved servers: the people matchmaking sent
 
+-- The war room is for talking games. Silent (gunboat) games skip it: no hall, no walking,
+-- everything happens on the map (Noah, 2026-12-18).
+local warRoomPlace = workspace:GetAttribute("WarRoom") == true
 local function applyQueue()
+	if warRoomPlace then
+		local on = queue ~= "gunboat"
+		if workspace:GetAttribute("WarRoom") ~= on then
+			workspace:SetAttribute("WarRoom", on)
+			Players.CharacterAutoLoads = on
+			for _, p in Players:GetPlayers() do
+				if on and p.Character == nil then
+					task.spawn(function()
+						pcall(function()
+							p:LoadCharacter()
+						end)
+					end)
+				elseif not on and p.Character then
+					p.Character:Destroy()
+				end
+			end
+		end
+	end
 	workspace:SetAttribute("Queue", queue)
 	workspace:SetAttribute("Press", queue ~= "gunboat") -- the war room and HUD read this
 	Negotiation.setPress(queue ~= "gunboat")
@@ -442,20 +463,36 @@ SetPeace.OnServerEvent:Connect(function(player: Player, peace: any)
 	end
 end)
 
--- Pacts ------------------------------------------------------------------------------
--- The pact cards themselves are run by the war room's pact server. If it publishes a
--- PactfallAcceptedPacts BindableFunction in ServerStorage, its accepted cards are checked
--- for betrayals after each round, so the replay can call them out.
-local function acceptedPacts(): { any }
-	local ok, list = pcall(function()
-		local fn = game:GetService("ServerStorage"):FindFirstChild("PactfallAcceptedPacts")
-		if fn and fn:IsA("BindableFunction") then
-			return fn:Invoke()
+-- Unit requests ---------------------------------------------------------------------------
+-- Ordering another power's unit asks its owner (see RequestService and Core/Requests).
+local requests = RequestService.new({
+	map = map,
+	game = function(): any
+		return match.game
+	end,
+	isOrders = function(): boolean
+		return match.game ~= nil and match.phase == "orders"
+	end,
+	factionOf = factionOf,
+	playerOf = function(f: string): Player?
+		local s = table_.seats[f]
+		if s and s.userId and not s.away then
+			return Players:GetPlayerByUserId(s.userId)
 		end
-		return {}
-	end)
-	return if ok and type(list) == "table" then list else {}
-end
+		return nil
+	end,
+	isBot = function(f: string): boolean
+		return not Seats.caretaker(table_, f)
+	end,
+	withdrawn = function(f: string): boolean
+		local s = table_.seats[f]
+		return s ~= nil and (s.away or s.withdrawn) == true
+	end,
+	relations = function(): any
+		return match.bots and match.bots.relations
+	end,
+	log = log,
+})
 
 -- Profiles and leaderboards ------------------------------------------------------------------
 local function loadProfile(player: Player)
@@ -784,6 +821,21 @@ local function runBlitz()
 		match.year = g.round
 		match.pending, match.builds, match.disbands, match.submitted = {}, {}, {}, {}
 		log("round", g.round, "of", g.config.maxRounds)
+		do
+			local people, bots = {}, {}
+			for f in Seats.humans(table_) do
+				if table.find(Blitz.survivors(g), f) then
+					table.insert(people, f)
+				end
+			end
+			for _, f in factionIds do
+				if not Seats.caretaker(table_, f) and table.find(Blitz.survivors(g), f) then
+					table.insert(bots, f)
+				end
+			end
+			local grace = if Seats.humanCount(table_) > 0 then match.replayGrace else 0
+			requests:startRound(g.round, people, bots, grace)
+		end
 		blitzWindow(g.config.roundSeconds, g.config.readyCountdown)
 
 		-- bots play empty, away and autopilot seats (and a joiner's first part-round)
@@ -793,26 +845,22 @@ local function runBlitz()
 				table.insert(botFactions, f)
 			end
 		end
-		local botSubs = BotSeats.submissions(match.bots, g, botFactions, isHumanSeat, isCaretakerSeat)
+		local botSubs = BotSeats.submissions(match.bots, g, botFactions, isHumanSeat, isCaretakerSeat, requests:pinsFor())
 		local subs = {}
 		for _, f in factionIds do
 			subs[f] = botSubs[f]
 				or { orders = match.pending[f], builds = match.builds[f], disbands = match.disbands[f] }
 		end
-		local startUnits, startOwners = table.clone(g.units), table.clone(g.owners)
-		local accepted = acceptedPacts()
+		local startUnits = table.clone(g.units)
 		local report = Blitz.resolveRound(g, subs)
-		local allOrders = {}
-		for _, sub in subs do
-			for _, o in sub.orders or {} do
-				table.insert(allOrders, o)
-			end
+		-- promises: a power whose player wasn't really playing (a bot stood in) keeps none
+		local botPlayed = {}
+		for _, f in botFactions do
+			botPlayed[f] = true
 		end
-		local betrayals = Pacts.checkBetrayals(accepted, startUnits :: any, startOwners, allOrders)
-		report.betrayals = betrayals
-		for _, b in betrayals do
-			log("  betrayal", b.by, "broke a", b.kind, "with", b.against, "at", b.at)
-		end
+		report.broken = requests:finishRound(subs, startUnits, function(f: string): boolean
+			return botPlayed[f] == true and Seats.caretaker(table_, f)
+		end)
 		for _, b in report.builds do
 			log("  build", b.faction, b.kind, b.at, if b.auto then "(auto)" else "")
 		end
@@ -922,7 +970,7 @@ local function recordResults()
 	for _, line in highlights do
 		log("  recap:", line)
 	end
-	match.results = { places = places, changes = changes, ranked = ranked, queue = queue, recap = Recap.public(match.recap) }
+	match.results = { places = places, changes = changes, ranked = ranked, queue = queue, recap = Recap.public(match.recap), promises = requests:totals() }
 	for f, uid in owners do
 		local p = Players:GetPlayerByUserId(uid)
 		if p then
@@ -1064,6 +1112,7 @@ task.spawn(function()
 		-- next game: everyone still here plays again with a fresh power
 		Seats.reshuffle(table_)
 		resetMatch()
+		requests:reset()
 		for _, p in Players:GetPlayers() do
 			dressSeat(p, factionOf(p))
 		end
