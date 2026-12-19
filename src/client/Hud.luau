@@ -30,6 +30,7 @@ export type Hud = {
 	overlay: Frame,
 	overlayTitle: TextLabel,
 	overlayBody: TextLabel,
+	overlayReplay: TextButton, -- "Watch the war again": BoardController wires it
 	helpButton: TextButton,
 	help: Frame,
 	splashTitle: TextLabel,
@@ -245,9 +246,14 @@ function Hud.new(parent: Instance): Hud
 		TextXAlignment = Enum.TextXAlignment.Center,
 		LayoutOrder = 2,
 	})
+	local overlayReplay = Ui.button(overlay, "▶ Watch the war again", "primary", function() end, {
+		Size = UDim2.fromOffset(240, 38),
+		LayoutOrder = 3,
+		Visible = false,
+	})
 	Ui.button(overlay, "Close", "ghost", function()
 		overlay.Visible = false
-	end, { Size = UDim2.fromOffset(140, 34), LayoutOrder = 3 })
+	end, { Size = UDim2.fromOffset(140, 34), LayoutOrder = 4 })
 
 	-- "?" help button beside the top bar, and the help card it toggles
 	local helpButton = Ui.button(gui, "?", "ghost", function() end, {
@@ -336,6 +342,7 @@ function Hud.new(parent: Instance): Hud
 		overlay = overlay,
 		overlayTitle = overlayTitle,
 		overlayBody = overlayBody,
+		overlayReplay = overlayReplay,
 	}
 end
 

@@ -249,7 +249,8 @@ render = function()
 	end
 	playButtons = {}
 	local between = state.phase == "lobby" or state.phase == "over"
-	play.Visible = between and JoinQueue ~= nil
+	-- not over the final replay or the war's timelapse (BoardController sets Watching)
+	play.Visible = between and JoinQueue ~= nil and player:GetAttribute("Watching") ~= true
 	if not play.Visible then
 		return
 	end
@@ -299,6 +300,10 @@ render = function()
 		end
 	end
 end
+
+player:GetAttributeChangedSignal("Watching"):Connect(function()
+	render()
+end)
 
 StateChanged.OnClientEvent:Connect(function(s: any)
 	local was = state.phase

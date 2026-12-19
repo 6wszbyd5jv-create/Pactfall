@@ -96,7 +96,7 @@ and oak doors with brass handles, knockers and levers.
   IN SESSION lamp lights outside.
 - Each room has a **map panel** on the wall: one framed locator map per power. Anyone inside
   can click a power's map to invite its player, wherever they are ("Aurelia wants to speak
-  with you in the North Room"). If that player is already inside, the moderator's click shows
+  with you in the North Room"); **Go there** on that notice moves them straight into the room. If that player is already inside, the moderator's click shows
   them out; they can walk back in while the door is open. **Show out** on the room card does
   the same. Outside, **Knock** pings everyone inside and the moderator can let you in past a
   shut door; an invited player's knock lets them straight in.
@@ -351,6 +351,6 @@ you ask for support. No ferries.
 - Client blitz controls (drag, builds, disbands, retreats, ready, peace, playback) type-check
   but are not yet confirmed in Studio.
 - Server loop, chat channels and the 3D board: not yet confirmed in Studio.
-- War room: room rules and layout tested outside Roblox (33 tests); the builder runs
-  under Lune; the server script passes a 53-check bot scenario on the Roblox mock. Real
+- War room: room rules and layout tested outside Roblox; the builder runs
+  under Lune; the server script passes a 57-check bot scenario on the Roblox mock. Real
   voice and the chat UI still need a multi-client Studio test.

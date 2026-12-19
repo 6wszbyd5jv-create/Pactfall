@@ -32,6 +32,7 @@ local Adjudicator = require(Core:WaitForChild("Adjudicator"))
 local Phases = require(Core:WaitForChild("Phases"))
 local Blitz = require(Core:WaitForChild("Blitz"))
 local Narrate = require(Core:WaitForChild("Narrate"))
+local Recap = require(Core:WaitForChild("Recap"))
 local Seats = require(Launch:WaitForChild("Seats"))
 local BotSeats = require(Launch:WaitForChild("BotSeats"))
 local Rating = require(Launch:WaitForChild("Rating"))
@@ -165,6 +166,7 @@ remotes.Parent = ReplicatedStorage
 local services = Services.get()
 local leaderboards: any = services.leaderboards
 local matchmaking: any = services.matchmaking
+local analytics: any = services.analytics
 
 -- Match state -----------------------------------------------------------------------
 local table_ = Seats.new(factionIds)
@@ -196,8 +198,15 @@ local match = {
 	disbands = {} :: { [string]: any }, -- faction -> units picked to disband
 	lastReport = nil :: any, -- Blitz.RoundReport of the last round (builds, explain, retreats)
 	eliminatedRound = {} :: { [string]: number },
-	results = nil :: any, -- after a game: places, rating changes, ranked
+	results = nil :: any, -- after a game: places, rating changes, ranked, recap
+	recap = nil :: any, -- Core/Recap: a frame per round for the end-of-game timelapse
+	players = {} :: { [number]: boolean }, -- people seated in this game at any point (analytics)
 }
+
+-- Analytics: one Match funnel session per game on this server.
+local function matchSession(): string
+	return (if game.JobId ~= "" then game.JobId else "studio") .. "#" .. match.number
+end
 
 local function resetMatch()
 	local init = Map.initialState(map)
@@ -213,6 +222,8 @@ local function resetMatch()
 	match.builds, match.disbands = {}, {}
 	match.eliminatedRound = {}
 	match.results = nil
+	match.recap = nil
+	match.players = {}
 end
 resetMatch()
 
@@ -354,6 +365,8 @@ SubmitOrders.OnServerInvoke = function(player: Player, payload: any)
 	end
 	if match.phase == "orders" then
 		markSubmitted(f)
+		analytics:onboarding(player, "First order")
+		analytics:funnel(player, "Match", matchSession(), "First order")
 		-- blitz payload: { orders = {...}?, builds = {...}?, disbands = {...}? }; a plain list is orders
 		local orderList = payload
 		if mode == "blitz" and (payload.orders ~= nil or payload.builds ~= nil or payload.disbands ~= nil) then
@@ -549,6 +562,9 @@ local function seat(player: Player)
 	dressSeat(player, f)
 	if f then
 		log("seated", player.Name, "as", f, "(" .. how .. ")")
+		analytics:onboarding(player, "Took a seat")
+		analytics:funnel(player, "Match", matchSession(), "Seated")
+		match.players[player.UserId] = true
 	else
 		log(player.Name, "is spectating (no seat free)")
 	end
@@ -556,6 +572,7 @@ local function seat(player: Player)
 end
 
 Players.PlayerAdded:Connect(function(player: Player)
+	analytics:onboarding(player, "Arrived")
 	readTeleportData(player)
 	task.spawn(checkChat, player)
 	task.spawn(loadProfile, player)
@@ -576,7 +593,12 @@ Players.PlayerRemoving:Connect(function(player: Player)
 			matchmaking:cancel(t)
 		end
 	end
+	local wasPlaying = inGame() and Seats.factionOf(table_, player.UserId) ~= nil
 	local f = Seats.leave(table_, player.UserId, inGame(), workspace:GetServerTimeNow())
+	if wasPlaying then
+		analytics:event(player, "LeftMidGame", if match.game then match.game.round else match.year)
+	end
+	analytics:forget(player.UserId)
 	if f then
 		log(player.Name, "left", f, if inGame() then "(withdrawn from negotiations: a caretaker bot keeps the seat until they return)" else "")
 		if match.clock then
@@ -792,6 +814,7 @@ end
 local function runBlitz()
 	local g = Blitz.newGame(map, { units = match.units, owners = match.owners })
 	match.game = g
+	match.recap = Recap.new(map :: any, g.owners, g.units)
 	while not g.over do
 		match.phase = "orders"
 		match.season = if Blitz.isFinalRound(g) then "Final round" else "Round"
@@ -881,7 +904,21 @@ local function runBlitz()
 			table.insert(people, f)
 		end
 		BotSeats.followPeace(g, botFactions, people)
-		Blitz.finishRound(g, choices)
+		local round = g.round
+		local finished = Blitz.finishRound(g, choices)
+		Recap.addRound(match.recap, map :: any, round, finished, g.owners, g.units)
+		for f, uid in Seats.humans(table_) do
+			local p = Players:GetPlayerByUserId(uid)
+			if p and match.submitted[f] then
+				if round == 1 then
+					analytics:onboarding(p, "Finished round 1")
+					analytics:funnel(p, "Match", matchSession(), "Round 1 done")
+				end
+				if round >= math.ceil(g.config.maxRounds / 2) then
+					analytics:funnel(p, "Match", matchSession(), "Halfway")
+				end
+			end
+		end
 		local switched = Seats.recordRound(table_, match.submitted, g.round - (if g.over then 0 else 1))
 		for _, f in switched do
 			log(f, "is on autopilot")
@@ -929,7 +966,19 @@ local function recordResults()
 		ratings[f] = if leaderboards then leaderboards:load(uid).rating[queue] else Rating.config.start
 	end
 	local changes = if ranked then Rating.changes(factionIds, places, ratings) else {}
-	match.results = { places = places, changes = changes, ranked = ranked, queue = queue, promises = requests:totals() }
+	local highlights = Recap.finish(match.recap, map :: any, result.winners)
+	for _, line in highlights do
+		log("  recap:", line)
+	end
+	match.results = { places = places, changes = changes, ranked = ranked, queue = queue, recap = Recap.public(match.recap), promises = requests:totals() }
+	for f, uid in owners do
+		local p = Players:GetPlayerByUserId(uid)
+		if p then
+			analytics:onboarding(p, "Finished a game")
+			analytics:funnel(p, "Match", matchSession(), "Game finished")
+			analytics:event(p, "GameFinished", places[f] or 0)
+		end
+	end
 	log("results:", HttpService:JSONEncode(places), if ranked then "(ranked)" else "(unranked)")
 	if leaderboards then
 		for f, uid in owners do
@@ -1015,6 +1064,13 @@ task.spawn(function()
 			end
 		end
 		log("game", match.number, "starts;", #bots, "bots:", table.concat(bots, ", "))
+		for _, uid in Seats.humans(table_) do
+			local p = Players:GetPlayerByUserId(uid)
+			local played = p and p:GetAttribute("GamesPlayed")
+			if p and type(played) == "number" and played >= 1 then
+				analytics:onboarding(p, "Started a second game")
+			end
+		end
 
 		if mode == "blitz" then
 			runBlitz()
@@ -1032,9 +1088,26 @@ task.spawn(function()
 			match.phase = "over"
 		end
 		log("winner:", match.winner)
-		match.deadline = workspace:GetServerTimeNow() + CONFIG.resultsSeconds
+		-- people watch the final round's replay and the war's timelapse before the results
+		local hold = CONFIG.resultsSeconds
+		if anyoneHere() then
+			hold += match.replayGrace
+			if match.results and match.results.recap then
+				hold += Recap.playbackSeconds(match.results.recap)
+			end
+		end
+		match.replayGrace = 0
+		match.deadline = workspace:GetServerTimeNow() + hold
 		broadcast()
-		task.wait(CONFIG.resultsSeconds)
+		task.wait(hold)
+		-- whoever is still here for the next game on this server stayed for another
+		local session = matchSession()
+		for uid in match.players do
+			local p = Players:GetPlayerByUserId(uid)
+			if p and Seats.factionOf(table_, uid) then
+				analytics:funnel(p, "Match", session, "Stayed for another")
+			end
+		end
 
 		-- next game: everyone still here plays again with a fresh power
 		Seats.reshuffle(table_)

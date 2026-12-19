@@ -169,6 +169,32 @@ if scenario == "public" then
 		end
 	end
 	check(firsts >= 1, "someone placed first")
+	-- the recap: a frame for the start and each round, a few headline lines
+	local recap = s.results and s.results.recap
+	check(recap ~= nil and #recap.frames == s.round + 1, "recap has a frame per round plus the start")
+	check(recap ~= nil and #recap.highlights >= 1 and #recap.highlights <= 5, "recap has 1-5 highlights")
+	for _, line in (recap and recap.highlights) or {} do
+		check(not string.find(line, "%u%u%u"), "no three-letter ids in the recap: " .. line)
+	end
+	-- the results stay up for the final replay and the timelapse
+	check(s.deadline - Sim.now > 30, "results held past the plain 30 s")
+	-- funnel steps from Ana's game
+	local function logged(uid, kind, name)
+		for _, e in Sim.analytics do
+			if e.userId == uid and e.kind == kind and e.name == name then
+				return true
+			end
+		end
+		return false
+	end
+	for _, step in { "Arrived", "Took a seat", "First order", "Finished round 1", "Finished a game" } do
+		check(logged(ana.UserId, "onboarding", step), "onboarding step " .. step)
+	end
+	for _, step in { "Seated", "First order", "Round 1 done", "Halfway", "Game finished" } do
+		check(logged(ana.UserId, "funnel", step), "match funnel step " .. step)
+	end
+	check(logged(ana.UserId, "event", "GameFinished"), "GameFinished event")
+	check(logged(ana.UserId, "event", "LeftMidGame"), "Ana's mid-game leave was logged")
 	Sim.advance(1)
 	check(ana:GetAttribute("GamesPlayed") == 1, "Ana's profile counts the game")
 	check(typeof(ana:GetAttribute("Rating")) == "number", "rating attribute set")
@@ -178,8 +204,9 @@ if scenario == "public" then
 	check(profile and profile.games == 1, "Cat's profile")
 
 	-- next game: everyone stays, fresh powers, bots again
-	Sim.advance(31)
+	Sim.advance(math.max(0, Sim.state().deadline - Sim.now) + 1)
 	s = Sim.state()
+	check(logged(ana.UserId, "funnel", "Stayed for another"), "match funnel: stayed for another")
 	check(s.phase == "lobby", "back to the lobby after results, got " .. tostring(s.phase))
 	h, b = countSeats()
 	check(h == 3, "all three still seated for the next game")
@@ -382,6 +409,19 @@ elseif scenario == "lobby" then
 	check(byUser.Eve and byUser.Dee and byUser.Eve.code == byUser.Dee.code, "silent players matched across booth and Play card")
 	check(byUser.Eve and byUser.Eve.data.queue == "gunboat" and byUser.Eve.data.bots == 3, "silent game with 3 bots")
 	check(byUser.Fay == nil, "the one who walked out stays in the lobby")
+	local function lobbySteps(pl)
+		local got = {}
+		for _, e in Sim.analytics do
+			if e.userId == pl.UserId and e.funnel == "Lobby" then
+				got[e.name] = true
+			end
+		end
+		return got
+	end
+	local anaSteps, faySteps, deeSteps = lobbySteps(P.Ana), lobbySteps(P.Fay), lobbySteps(P.Dee)
+	check(anaSteps["Entered lobby"] and anaSteps["Stepped in a booth"] and anaSteps["Match found"], "lobby funnel: Ana went all the way")
+	check(faySteps["Stepped in a booth"] and not faySteps["Match found"], "lobby funnel: Fay stepped in, then out")
+	check(deeSteps["Match found"] and not deeSteps["Stepped in a booth"], "lobby funnel: Dee queued from the Play card")
 	check(byUser.Ana and byUser.Ana.code ~= byUser.Eve.code, "talk and silent games are separate")
 	local sa2 = Sim.clientState(P.Ana)
 	check(sa2 and sa2.matchFound == true, "client told the game was found")

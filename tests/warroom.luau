@@ -157,6 +157,23 @@ test("invites: from inside only, rate-limited, and they let the moderator admit"
 	eq(Rooms.invited(s, C, "R1", 12), false)
 end)
 
+test("accepting an invite gives a pass past a shut door, once, while someone is inside", function()
+	local s = fresh()
+	Rooms.observe(s, A, "R1", 0, true)
+	assert(Rooms.setDoor(s, A, "R1", false, 1))
+	eq(select(2, Rooms.acceptInvite(s, C, "R1", 2)), "not invited")
+	assert(Rooms.invite(s, A, "R1", C, 2))
+	assert(Rooms.acceptInvite(s, C, "R1", 3))
+	eq(Rooms.observe(s, C, "R1", 4, true).refused, nil)
+	eq(Rooms.spaceOf(s, C), "R1")
+	eq(select(2, Rooms.acceptInvite(s, C, "R1", 5)), "not invited")
+	-- the room empties before D answers
+	assert(Rooms.invite(s, A, "R1", D, 6))
+	Rooms.observe(s, A, nil, 7, true)
+	Rooms.observe(s, C, nil, 7, true)
+	eq(select(2, Rooms.acceptInvite(s, D, "R1", 8)), "empty")
+end)
+
 test("with blockSeconds set, a kicked player is blocked even with the door open", function()
 	local s = Rooms.new({ "R1", "R2" }, { blockSeconds = 30 })
 	Rooms.observe(s, A, "R1", 0, true)
