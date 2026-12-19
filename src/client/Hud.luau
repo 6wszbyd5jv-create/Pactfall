@@ -410,7 +410,7 @@ function Hud.setTop(self: Hud, round: string, phase: string, secondsLeft: number
 end
 
 -- Faction chips: { name, color, count, you, out, winner }
-export type FactionRow = { name: string, color: Color3, count: number, you: boolean, out: boolean, winner: boolean, flag: string?, trim: Color3?, tag: string? }
+export type FactionRow = { id: string?, name: string, color: Color3, count: number, you: boolean, out: boolean, winner: boolean, flag: string?, trim: Color3?, tag: string? }
 
 -- A round flag like the ones on the map's forts: field in the power's colour, a bold band in
 -- its trim, clipped to the circle.
@@ -447,8 +447,9 @@ function Hud.flagDisc(parent: Instance, size: number, color: Color3, trim: Color
 	return disc
 end
 
--- Scoreboard: a flag disc and a fort count per power, leader on top.
-function Hud.setFactions(self: Hud, rows: { FactionRow })
+-- Scoreboard: a flag disc and a fort count per power, leader on top. onClick(id), if given,
+-- runs when a power's row is clicked (the promise tally).
+function Hud.setFactions(self: Hud, rows: { FactionRow }, onClick: ((string) -> ())?)
 	Hud.clear(self.strip)
 	local sorted = table.clone(rows)
 	table.sort(sorted, function(a: FactionRow, b: FactionRow): boolean
@@ -458,7 +459,19 @@ function Hud.setFactions(self: Hud, rows: { FactionRow })
 		return a.name < b.name
 	end)
 	for i, r in sorted do
-		local row = Instance.new("Frame")
+		local row: GuiObject
+		if onClick and r.id and not r.you then
+			local b = Instance.new("TextButton")
+			b.Text = ""
+			b.AutoButtonColor = false
+			local id = r.id :: string
+			b.Activated:Connect(function()
+				onClick(id)
+			end)
+			row = b
+		else
+			row = Instance.new("Frame")
+		end
 		row.BackgroundTransparency = 1
 		row.Size = UDim2.fromOffset(0, 34)
 		row.AutomaticSize = Enum.AutomaticSize.X

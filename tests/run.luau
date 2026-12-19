@@ -1309,39 +1309,18 @@ test("bot: every Fivefold region sees units in at least 15% of games", function(
 	end
 end)
 
-local Pacts = require("../src/shared/Core/Pacts")
-
-test("pacts: attacking a peace partner's unit or fort is a betrayal", function()
-	local cards = { { id = 1, from = "VEL", to = "SUN", template = "peace" } }
-	local units = { HMR = { faction = "VEL", kind = "army" }, STN = { faction = "SUN", kind = "army" } }
-	eq(#Pacts.checkBetrayals(cards, units, {}, { { unit = "HMR", type = "move", to = "PIN" } }), 0)
-	local b = Pacts.checkBetrayals(cards, units, { MOR = "SUN" }, { { unit = "HMR", type = "move", to = "MOR" } })
-	eq(#b, 1)
-	eq(b[1].by, "VEL")
-	eq(b[1].against, "SUN")
-	eq(b[1].kind, "peace")
-end)
-
-test("pacts: supporting an attack on your ally counts; stay-out binds the one who accepted", function()
-	local units = { HMR = { faction = "VEL", kind = "army" }, STN = { faction = "SUN", kind = "army" }, BRP = { faction = "TAR", kind = "army" } }
-	local ally = { { id = 2, from = "SUN", to = "VEL", template = "ally", arg = "KES" } }
-	eq(#Pacts.checkBetrayals(ally, units, {}, { { unit = "HMR", type = "support", target = "BRP", to = "STN" } }), 1)
-	local keep = { { id = 3, from = "SUN", to = "VEL", template = "keepout", arg = "PIN" } }
-	eq(#Pacts.checkBetrayals(keep, units, {}, { { unit = "HMR", type = "move", to = "PIN" } }), 1)
-	eq(#Pacts.checkBetrayals(keep, units, {}, { { unit = "STN", type = "move", to = "PIN" } }), 0)
-	-- one card breaks once, however many orders hit it
-	local cards = { { id = 4, from = "VEL", to = "SUN", template = "peace" } }
-	eq(#Pacts.checkBetrayals(cards, units, {}, { { unit = "HMR", type = "move", to = "STN" }, { unit = "HMR", type = "support", target = "BRP", to = "STN" } }), 1)
-end)
-
-test("narrate: a broken pact gets its own scene", function()
+test("narrate: a broken promise gets its own scene, shown only to the two powers", function()
 	local d = run({ VHA = "VEL A" }, { "VHA - HMR" })
-	local sc = Narrate.scenes(map, { resolution = d, betrayals = { { by = "VEL", against = "SUN", kind = "peace", at = "HMR", pact = 1 } } })
+	local rep = { resolution = d, broken = { { by = "VEL", against = "SUN", at = "HMR", unit = "HMR", order = { unit = "HMR", type = "hold" } } } }
+	for _, x in Narrate.scenes(map, rep, "TAR") do
+		assert(x.kind ~= "promise", "a third power doesn't see it")
+	end
+	local sc = Narrate.scenes(map, rep, "SUN")
 	local found = false
 	for _, x in sc do
-		if x.kind == "betrayal" then
+		if x.kind == "promise" then
 			found = true
-			assert(string.find(x.text, "broke the peace"), x.text)
+			assert(string.find(x.text, "Broken promise"), x.text)
 		end
 	end
 	assert(found)

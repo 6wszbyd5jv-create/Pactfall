@@ -50,7 +50,7 @@ function OrderBuilder.factionName(map: MapLike, f: string): string
 	return fn(map, f)
 end
 
-export type Choice = { label: string, orders: { Order }, faction: string? } -- faction: whose side the choice takes
+export type Choice = { label: string, orders: { Order }, faction: string?, request: boolean? } -- faction: whose side the choice takes; request: asks another power's unit
 
 export type Builder = typeof(setmetatable(
 	{} :: {
@@ -65,6 +65,7 @@ export type Builder = typeof(setmetatable(
 		choices: { Choice }?, -- pending "attack or support?" choice after a drop
 		builds: { [string]: string }, -- province -> "army" | "fleet"
 		disbands: { [string]: boolean },
+		request: Order?, -- the order asked of another power's unit by the last requestDrop/choose
 	},
 	OrderBuilder
 ))
@@ -82,6 +83,7 @@ function OrderBuilder.new(map: MapLike, units: Units, faction: string?): Builder
 		choices = nil :: { Choice }?,
 		builds = {} :: { [string]: string },
 		disbands = {} :: { [string]: boolean },
+		request = nil :: Order?,
 	}, OrderBuilder)
 	self.message = self:hint()
 	return self
@@ -493,8 +495,105 @@ function OrderBuilder.choose(self: Builder, index: number): boolean
 	if c == nil then
 		return false
 	end
+	if c.request then
+		self.request = c.orders[1]
+		self.selected, self.target, self.mode, self.choices = nil, nil, "move", nil
+		self.message = OrderBuilder.describe(c.orders[1], self.map) .. "?"
+		return true
+	end
 	apply(self, c.orders)
 	return true
+end
+
+-- Requests: dragging another power's unit asks its owner for that order (Core/Requests).
+-- Same drop rules as your own units, seen from your side: drop it where one of your units is
+-- moving and it backs your attack; on one of your units that stays and it backs your defence.
+-- No ferries. The order ends up in self.request (or self.choices, each with request = true).
+
+function OrderBuilder.requestTargets(self: Builder, from: string): { [string]: boolean }
+	local out: { [string]: boolean } = {}
+	local me = self.units[from]
+	if me == nil or self.faction == nil or me.faction == self.faction then
+		return out
+	end
+	out[from] = true
+	for to in (if me.kind == "army" then self.map.armyAdj[from] else self.map.fleetAdj[from]) do
+		out[to] = true
+	end
+	return out
+end
+
+function OrderBuilder.requestDrop(self: Builder, from: string, to: string): boolean
+	local u = self.units[from]
+	self.choices, self.request = nil, nil
+	if u == nil or self.faction == nil or u.faction == self.faction or self.map.provinces[to] == nil then
+		self.message = "Drag another power's unit to ask for its help."
+		return false
+	end
+	local owner = u.faction
+	if to == from then
+		self.request = { unit = from, type = "hold" }
+		return true
+	end
+	if not adjacent(self.map, u.kind, from, to) then
+		self.message = pn(self.map, from) .. " can't reach " .. pn(self.map, to) .. "."
+		return false
+	end
+	local there = self.units[to]
+	local mine = self.orders[to]
+	if there and there.faction == owner then
+		self.request = { unit = from, type = "support", target = to }
+		return true
+	end
+	if there and there.faction == self.faction and not (mine and mine.type == "move") then
+		self.request = { unit = from, type = "support", target = to }
+		return true
+	end
+	if ownMoverInto(self, to, from) then
+		self.request = { unit = from, type = "support", to = to, faction = self.faction }
+		return true
+	end
+	local nations: { string } = {}
+	for at, v in self.units do
+		if at ~= to and at ~= from and v.faction ~= owner and (there == nil or v.faction ~= there.faction)
+			and adjacent(self.map, v.kind, at, to) and not table.find(nations, v.faction) then
+			table.insert(nations, v.faction)
+		end
+	end
+	table.sort(nations, function(a: string, b: string): boolean
+		if (a == self.faction) ~= (b == self.faction) then
+			return a == self.faction -- your own side first
+		end
+		return a < b
+	end)
+	local move: Order = { unit = from, type = "move", to = to }
+	if #nations == 0 then
+		self.request = move
+		return true
+	end
+	local choices: { Choice } = {
+		{ label = if there then "Ask them to attack" else "Ask them to move here", orders = { move }, faction = owner, request = true },
+	}
+	if there then
+		table.insert(choices, {
+			label = if there.faction == self.faction then "Ask them to support your defense" else "Ask them to support " .. fn(self.map, there.faction) .. "'s defense",
+			orders = { { unit = from, type = "support", target = to } },
+			faction = there.faction,
+			request = true,
+		})
+	end
+	for _, f in nations do
+		table.insert(choices, {
+			label = if f == self.faction then "Ask them to support your attack" else "Ask them to support a " .. fn(self.map, f) .. " attack",
+			orders = { { unit = from, type = "support", to = to, faction = f } },
+			faction = f,
+			request = true,
+		})
+	end
+	self.choices = choices
+	self.selected = from
+	self.message = "What should they do?"
+	return false
 end
 
 function OrderBuilder.clearOrder(self: Builder, unit: string)

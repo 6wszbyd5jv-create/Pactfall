@@ -258,6 +258,67 @@ local function describe(o: any): string
 	return o.unit
 end
 
+-- Where a drag of this unit can land: your own unit's moves, or for another power's unit the
+-- places you can ask it to go or support (a request, see RequestsUi).
+local function targetsFor(from: string): { [string]: boolean }
+	local u = state.units[from]
+	if u and state.you and u.faction ~= state.you then
+		return builder:requestTargets(from)
+	end
+	return builder:dropTargets(from)
+end
+
+-- Pan (and zoom in a little) to frame these provinces.
+local function focusOn(ids: { string })
+	local sum, n = Vector3.zero, 0
+	for _, id in ids do
+		local c = view:centerOf(id)
+		if c then
+			sum += c
+			n += 1
+		end
+	end
+	if n > 0 then
+		cameraTarget = sum / n
+		zoomTarget = math.min(zoom, 110)
+	end
+end
+
+local RequestsUi = require(script.Parent:WaitForChild("RequestsUi"))
+local requestsUi = RequestsUi.new({
+	gui = hud.gui,
+	map = map,
+	colors = factionColors,
+	flag = function(parent: Instance, size: number, f: string): GuiObject
+		local ch = Characters.get(f)
+		return Hud.flagDisc(parent, size, factionColors[f] or C.muted, Color3.fromRGB(ch.trim.r, ch.trim.g, ch.trim.b), ch.flag)
+	end,
+	units = function(): any
+		return state.units or {}
+	end,
+	you = function(): string?
+		return state.you
+	end,
+	focus = function(ids: { string })
+		focusOn(ids)
+	end,
+	onYes = function(order: any)
+		if state.phase == "orders" and state.units[order.unit] and state.units[order.unit].faction == state.you then
+			builder.orders[order.unit] = table.clone(order)
+			builder.disbands[order.unit] = nil
+			sendOrders()
+		end
+	end,
+	changed = function()
+		if refresh then
+			refresh()
+		end
+	end,
+	toast = function(text: string)
+		toast(text)
+	end,
+})
+
 local cardOrder = 0
 local function card(title: string?): Frame
 	cardOrder += 1
@@ -280,12 +341,27 @@ local function renderSheet()
 	if choices == nil then
 		return
 	end
-	Ui.text(sheet, "Attack or support?", { Font = Ui.fonts.title, TextSize = 20, LayoutOrder = 0 })
-	Ui.text(sheet, "Others could also move here.", { TextColor3 = C.muted, TextSize = 14, LayoutOrder = 1 })
+	local asking = choices[1] and (choices[1].request or (choices[1] :: any).withdraw)
+	local u = builder.selected and state.units[builder.selected]
+	Ui.text(sheet, if asking and u then "Ask " .. fname(u.faction) else "Attack or support?", { Font = Ui.fonts.title, TextSize = 20, LayoutOrder = 0 })
+	Ui.text(sheet, if asking then "They'll see your request and answer yes or no." else "Others could also move here.", { TextColor3 = C.muted, TextSize = 14, LayoutOrder = 1 })
 	for i, c in choices do
 		local tint = if c.faction then factionColors[c.faction] else nil
 		Ui.button(sheet, c.label, tint or (if i == 1 then "bad" else "primary"), function()
+			local withdraw = (c :: any).withdraw
+			if withdraw then
+				builder:cancel()
+				requestsUi:withdraw(withdraw)
+				refresh()
+				return
+			end
 			builder:choose(i)
+			if c.request then
+				requestsUi:send(builder.request)
+				builder.request = nil
+				refresh()
+				return
+			end
 			sendOrders()
 		end, { LayoutOrder = 1 + i, Size = UDim2.new(1, 0, 0, 44), TextSize = 16 })
 	end
@@ -321,6 +397,7 @@ local function renderFactions()
 			else ""
 		local ch = Characters.get(f.id)
 		table.insert(rows, {
+			id = f.id,
 			name = f.name,
 			tag = tag,
 			flag = ch.flag,
@@ -332,7 +409,9 @@ local function renderFactions()
 			winner = winners[f.id] == true,
 		})
 	end
-	Hud.setFactions(hud, rows)
+	Hud.setFactions(hud, rows, function(id: string)
+		requestsUi:toggleTally(id)
+	end)
 end
 
 -- READY check: before ending your turn, say what's still undone.
@@ -357,6 +436,9 @@ local function readyWarning(): string?
 	end
 	if buildsLeft > 0 then
 		table.insert(parts, string.format("🏗️ <b>%d new unit%s</b> not placed (auto-placed)", buildsLeft, if buildsLeft == 1 then "" else "s"))
+	end
+	for _, r in requestsUi:breaking(builder.orders) do
+		table.insert(parts, string.format("❗ You promised %s something else for %s", fname(r.from), pname(r.unit)))
 	end
 	return if #parts > 0 then table.concat(parts, "\n") else nil
 end
@@ -633,6 +715,7 @@ local function startTour()
 		end },
 		{ icon = "🤝", title = "Two beats one", body = "Drag a second unit onto the space your first one is attacking, and it helps. The side with more help wins." },
 		{ icon = "🏰", title = "Forts make units", body = "Hold more forts than you have units, and you build a new one on an empty fort you own. Lose forts and you'll have to send units home." },
+		{ icon = "🙏", title = "Ask for help", body = "Drag another power's unit to ask them for that move. A grey arrow means they haven't answered, a solid one means they said yes. They might not keep their word!" },
 		{ icon = "💬", title = "Talk, then press READY", body = "Everyone moves at the same time. Make deals, then press READY at the bottom right. When everyone is ready, the round ends early." },
 		{ icon = "🎬", title = "Watch it play out", body = "Then every move plays back one at a time, so you can see who went where." },
 	}, function()
@@ -792,7 +875,11 @@ refresh = function()
 	end
 	lastHighlights = highlights
 	view:highlight(highlights, builder.selected or hoverId)
-	view:setOrders(builder:list(), if state.you then factionColors[state.you] else nil)
+	local shown = builder:list()
+	for _, o in requestsUi:arrows(builder.orders) do
+		table.insert(shown, o)
+	end
+	view:setOrders(shown, if state.you then factionColors[state.you] else nil)
 	view:setDisbands(builder.disbands)
 	view:setUnits(boardUnits(), factionColors)
 	updateCoach()
@@ -869,6 +956,23 @@ local function renderTop()
 				if not res.ranked then
 					body ..= "\n<font size=\"13\" color=\"#B2B8DC\">Unranked: ranked games need 2+ people.</font>"
 				end
+				-- promises: who kept the most, who broke the most
+				local best, bestN, worst, worstN = nil, 0, nil, 0
+				for f, t in res.promises or {} do
+					if t.kept > bestN or (t.kept == bestN and best and t.broken < res.promises[best].broken) then
+						best, bestN = f, t.kept
+					end
+					if t.broken > worstN then
+						worst, worstN = f, t.broken
+					end
+				end
+				if best and bestN > 0 then
+					local t = res.promises[best]
+					body ..= string.format("\n\n🤝 Most promises kept: <font color=\"%s\">%s</font> (%d of %d)", hex(factionColors[best] or C.text), fname(best), t.kept, t.kept + t.broken)
+				end
+				if worst and worstN > 0 then
+					body ..= string.format("\n💔 Most promises broken: <font color=\"%s\">%s</font> (%d)", hex(factionColors[worst] or C.text), fname(worst), worstN)
+				end
 			end
 			hud.overlayBody.Text = body
 			hud.overlay.Visible = true
@@ -943,7 +1047,7 @@ playReport = function(report: any, force: boolean?)
 		return
 	end
 	lastPlayed = report.round
-	local scenes = Narrate.scenes(map, report)
+	local scenes = Narrate.scenes(map, report, state.you or "")
 	local startUnits = reportStart[report.round]
 	playing += 1
 	local id = playing
@@ -1208,7 +1312,7 @@ local function landing(from: string, pos: Vector2?, touch: boolean): string?
 	if touch then
 		point -= Vector2.new(0, TOUCH_LIFT)
 	end
-	local targets = builder:dropTargets(from)
+	local targets = targetsFor(from)
 	local over = provinceUnderMouse(point)
 	if over and targets[over] then
 		return over
@@ -1508,14 +1612,15 @@ UserInputService.InputBegan:Connect(function(input, processed)
 		if id and state.phase == "orders" and not isBuildClick and not disbandMode and not aiming then
 			buildKind = nil -- dragging a unit leaves build mode
 			local u = state.units[id]
-			if u and u.faction == state.you then
+			local foreign = u ~= nil and blitz and state.you ~= nil and u.faction ~= state.you
+			if u and (u.faction == state.you or foreign) then
 				dragFrom = id
 				dragStart = UserInputService:GetMouseLocation()
 				if input.UserInputType == Enum.UserInputType.Touch then
 					dragStart = pos
 				end
 				-- show where it can go while dragging
-				view:highlight(builder:dropTargets(id), id)
+				view:highlight(targetsFor(id), id)
 				Sounds.play("pick")
 			end
 		end
@@ -1575,7 +1680,29 @@ UserInputService.InputEnded:Connect(function(input)
 		dragFrom, dragStart = nil, nil
 		local touch = input.UserInputType == Enum.UserInputType.Touch
 		local to = landing(from, if touch then pos else nil, touch)
-		if moved and to then
+		local fu = state.units[from]
+		if fu and fu.faction ~= state.you then
+			-- another power's unit: a request to its owner
+			if moved and to then
+				if builder:requestDrop(from, to) then
+					Sounds.play("drop")
+					requestsUi:send(builder.request)
+					builder.request = nil
+				end
+				refresh()
+			else
+				local mine = requestsUi:outgoingFor(from)
+				if mine then
+					builder:cancel()
+					builder.selected = from
+					builder.choices = { { label = "Take back my request", orders = {}, withdraw = mine.id } :: any }
+					refresh()
+				else
+					toast("Drag " .. fname(fu.faction) .. "'s unit to ask them for a move.")
+					refresh()
+				end
+			end
+		elseif moved and to then
 			if builder:drop(from, to) then
 				Sounds.play("drop")
 				sendOrders()
@@ -1624,7 +1751,7 @@ UserInputService.InputChanged:Connect(function(input, processed)
 		local from = dragFrom :: string
 		local pos = if input.UserInputType == Enum.UserInputType.Touch then Vector2.new(input.Position.X, input.Position.Y) else nil
 		local over = landing(from, pos, pos ~= nil)
-		local targets = builder:dropTargets(from)
+		local targets = targetsFor(from)
 		-- the live arrow itself is drawn by the aim step
 		view:highlight(targets, if over and targets[over] then over else from)
 	end
@@ -1643,7 +1770,8 @@ RunService.RenderStepped:Connect(function()
 	local pending = builder.choices and builder.choices[1] and builder.choices[1].orders[1]
 	if sel and pending and pending.to and not revealing then
 		-- the attack-or-support menu is open: keep the arrow on the target it was dropped on
-		view:aim(sel, view:centerOf(pending.to), if state.you then factionColors[state.you] else nil, true)
+		local su = state.units[sel]
+		view:aim(sel, view:centerOf(pending.to), if su and su.faction ~= state.you then Color3.fromRGB(196, 198, 210) elseif state.you then factionColors[state.you] else nil, true)
 	elseif from and not revealing then
 		local m = UserInputService:GetMouseLocation()
 		local over = landing(from, nil, false)
@@ -1657,7 +1785,9 @@ RunService.RenderStepped:Connect(function()
 				point = ray.Origin + ray.Direction * t
 			end
 		end
-		view:aim(from, point, if state.you then factionColors[state.you] else nil, over ~= nil and over ~= from)
+		local fu = state.units[from]
+		local asking = fu ~= nil and fu.faction ~= state.you
+		view:aim(from, point, if asking then Color3.fromRGB(196, 198, 210) elseif state.you then factionColors[state.you] else nil, over ~= nil and over ~= from)
 	else
 		view:aim(nil, nil)
 	end
