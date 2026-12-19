@@ -70,7 +70,7 @@ SEEDS = [
     ("WMR", "Westmarch", 150, 82, L, False, None),
     ("OST", "Ostra", 147, 102, L, True, None),
     ("MOR", "Moorland", 180, 80, L, False, None),
-    ("MRW", "Mardale", 182, 123, L, False, None),
+    ("MRW", "Mardale", 183, 122, L, False, None),
     ("ESK", "Eskdale", 153, 124, L, True, None),
     ("THW", "Thornwick", 162, 145, L, True, None),
     # Aurelia: the peninsula
@@ -82,11 +82,11 @@ SEEDS = [
     ("SOL", "Solenne", 131, 245, L, True, None),
     # Volskaya: landlocked
     ("LSK", "Lesk", 252, 153, L, False, None),
-    ("SKR", "Skerra", 197, 73, L, False, None),
+    ("SKR", "Skerra", 201, 71, L, False, None),
     ("KOR", "Korvet", 225, 39, L, False, None),
-    ("KRA", "Kravets", 186, 76, L, True, "VOL"),
-    ("VOL", "Volsk", 205, 107, L, True, "VOL"),
-    ("ZEM", "Zemlya", 198, 123, L, True, "VOL"),
+    ("KRA", "Kravets", 188, 75, L, True, "VOL"),
+    ("VOL", "Volsk", 206, 106, L, True, "VOL"),
+    ("ZEM", "Zemlya", 208, 119, L, True, "VOL"),
     ("DUN", "Dunholm", 196, 156, L, False, None),
     # The north cape
     ("TRN", "Tarnholm", 249, 39, L, False, None),
@@ -117,7 +117,7 @@ SEEDS = [
 # Seas that may spread into the ocean ring around the continent (the rest are inland or enclosed)
 OUTER = {"WLD", "WON", "GRS", "NRW", "FRS", "EOC", "MDE", "MDW", "SUS", "WOC"}
 
-MOUNTAINS = [(168, 126)]  # one massif where the west, Aurelia and Volskaya meet
+MOUNTAINS = [(169, 127)]  # one massif where the west, Aurelia and Volskaya meet
 
 # Starting units: province -> "army" | "fleet"
 START = {
@@ -154,7 +154,7 @@ LOST = []          # seeds whose own spot was taken by a neighbour (a layout err
 SEA_IDX = set()    # filled by build_graph: indices of sea seeds
 OUTER_IDX = set()  # ... and of seas allowed into the ocean ring
 WARP_SEED = 11
-SIZES = {}         # province id -> weight in studs (bigger = larger cell)
+SIZES = {"SKR": -1.79, "#0": -0.46, "VOL": -0.31, "KRA": 0.07, "ZEM": -0.82}  # province id (or "#0" for a massif) -> weight (bigger = larger cell)
 
 
 def _fbm(xs, ys, octaves, seed):
@@ -314,7 +314,11 @@ def build_graph():
             SEA_IDX.add(i)
             if s[0] in OUTER:
                 OUTER_IDX.add(i)
-    cells = voronoi(pts, {i: SIZES[s[0]] for i, s in enumerate(SEEDS) if s[0] in SIZES})
+    weights = {i: SIZES[s[0]] for i, s in enumerate(SEEDS) if s[0] in SIZES}
+    for k in range(len(MOUNTAINS)):  # massifs can be weighted too, as "#0", "#1", ...
+        if "#%d" % k in SIZES:
+            weights[len(SEEDS) + k] = SIZES["#%d" % k]
+    cells = voronoi(pts, weights)
     prov = {s[0]: {"id": s[0], "name": s[1], "x": s[2], "y": s[3], "base": s[4], "sc": s[5], "home": s[6], "cell": cells[i]}
             for i, s in enumerate(SEEDS)}
     touch = {}
